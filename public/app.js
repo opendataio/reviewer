@@ -491,7 +491,7 @@ function reviewDayPage() {
   const ended=row=>row.state && row.state!=='OPEN';
   const best=row=>ended(row)?0:row.stale || row.draft?1:row.merge==='conflicting'?2:row.merge==='unknown'?3:
     row.ready?7:row.approved && row.ci!=='failed'?6:row.ci!=='failed'?5:4;
-  const reviewRank=row=>row.draft?0:row.approved?3:row.decision==='CHANGES_REQUESTED'?1:2;
+  const reviewRank=row=>row.draft?0:row.approved?3:row.authorFollowup || row.decision==='CHANGES_REQUESTED'?1:2;
   const ciRank={passed:0,none:0,unknown:1,pending:2,failed:3};
   const priorities={
     pr:(a,b)=>a.title.localeCompare(b.title,language,{numeric:true,sensitivity:'base'}),
@@ -532,6 +532,7 @@ function reviewDayPage() {
     const tracked=state.pullRequests.find(item=>item.id===row.id && item.head===row.head);
     const slackAdmitted=source && tracked?.triggers.some(event=>event.kind==='reviewDaySlack' && event.head===row.head);
     const queued=tracked && ['queued','checking','ready'].includes(tracked.phase) && state.quotaExempt.includes(row.id);
+    const followup=!ended(row) && !row.stale && github(row.authorFollowup?.url);
     const reviewers=row.reviewers || [];
     const recentReviews=reviewers.map(item=>{
       const url=github(item.commentUrl || item.reviewUrl);
@@ -547,9 +548,10 @@ function reviewDayPage() {
       <td>${source?`${slackURL?`<a href="${slackURL}" target="_blank" rel="noreferrer" data-no-translate>${sourceLabel} ↗</a>`:sourceLabel}
         ${row.githubSource?' · GitHub':''}${source.name?`<div class="pr-meta">${escape(source.name)}</div>`:''}`:'GitHub'}</td>
       <td>${row.changedLines ?? '—'}</td>
-      <td>${row.approved?'<span class="chip approved">已批准</span>':'待审查'}
+      <td>${row.approved?'<span class="chip approved">已批准</span>':''}
+        ${followup?`<a class="chip author" href="${followup}" target="_blank" rel="noreferrer">已评论，等作者修改 ↗</a>`:
+          row.decision==='CHANGES_REQUESTED'?'<span class="chip author">还有修改请求</span>':row.approved?'':'待审查'}
         ${row.draft?'<span class="chip draftPR">Draft PR</span>':''}
-        ${row.decision==='CHANGES_REQUESTED'?'<div class="pr-meta">还有修改请求</div>':''}
         ${recentReviews.slice(0,3).join('')}${recentReviews.length>3?`<details><summary>更多审查者</summary>${recentReviews.slice(3).join('')}</details>`:''}</td>
       <td><span class="chip ${kind}">${status}</span>${!row.stale && row.approved && !row.ready && row.merge==='clear' && !row.draft?
         `<div class="description">${row.fullMissing?'缺少 full 标签':'还有合并条件待满足'}</div>`:''}</td>

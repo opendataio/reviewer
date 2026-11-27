@@ -24,6 +24,26 @@ export const bindingApproval = review => review?.state==='APPROVED' && review.au
 export const hasBindingApproval = row => row.state==='OPEN' && (row.latestOpinionatedReviews?.nodes || []).some(review=>
   bindingApproval(review) && (row.reviewDecision==='APPROVED' || review.commit?.oid===row.headRefOid));
 
+export function authorFollowup(row, login) {
+  const reviewer=login?.toLowerCase();
+  const author=row.author?.login?.toLowerCase();
+  if (row.state!=='OPEN' || row.isDraft || !row.headRefOid || !reviewer || !author || reviewer===author) return null;
+  const lastApproval=(row.reviews?.nodes || []).findLast(review=>review?.state==='APPROVED' &&
+    review.author?.login?.toLowerCase()===reviewer)?.submittedAt || '';
+  let pending=null;
+  for (const thread of row.reviewThreads?.nodes || []) {
+    if (!thread || thread.isResolved || thread.isOutdated) continue;
+    const comments=(thread.comments?.nodes || []).filter(Boolean);
+    const index=comments.findLastIndex(comment=>comment.author?.login?.toLowerCase()===reviewer);
+    const feedback=comments[index];
+    if (!feedback?.url || !feedback.createdAt || feedback.createdAt<=lastApproval ||
+        feedback.pullRequestReview?.commit?.oid!==row.headRefOid) continue;
+    const authorReplied=comments.slice(index+1).some(comment=>comment.author?.login?.toLowerCase()===author);
+    if (!authorReplied && (!pending || feedback.createdAt>pending.at)) pending={at:feedback.createdAt,url:feedback.url};
+  }
+  return pending;
+}
+
 export function requiredReviewDayCI(rollup) {
   const contexts=rollup?.contexts;
   const required=(contexts?.nodes || []).filter(check=>check?.isRequired===true);
@@ -122,12 +142,15 @@ async function inspect(repo,numbers,now) {
         }
       }}}}}
       latestOpinionatedReviews(first:30,writersOnly:true){nodes{state authorCanPushToRepository commit{oid}}}
+      reviewThreads(last:20){nodes{isResolved isOutdated comments(last:10){nodes{
+        author{login} createdAt url pullRequestReview{commit{oid}}
+      }}}}
       reviews(last:20,states:[COMMENTED,APPROVED,CHANGES_REQUESTED]){nodes{
         author{login __typename} state authorCanPushToRepository submittedAt url body comments(last:2){nodes{author{login} createdAt url}}
       }}
       comments(last:20){nodes{author{login} createdAt url}}
     }`).join('\n');
-    const result=await gh('graphql',{query:`query{repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){${aliases}}}`});
+    const result=await gh('graphql',{query:`query{viewer{login} repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){${aliases}}}`});
     if (!result.data?.repository || result.errors?.length) throw Error('GitHub 未能读取 PR 状态');
     for (const row of Object.values(result.data.repository)) {
       if (!row || (row.baseRepository?.isPrivate && !settings().private)) continue;
@@ -152,6 +175,7 @@ async function inspect(repo,numbers,now) {
         private:row.baseRepository?.isPrivate===true,draft:row.isDraft,small,approved:Boolean(approved),merge,
         ready:!row.isDraft && approved && merge==='clear' && mergeStatusReady && !fullMissing,
         state:row.state,ci,ciFailures,fullMissing,decision:row.reviewDecision,reviewers:recentReviewers(row,now),
+        authorFollowup:authorFollowup(row,result.data.viewer?.login),
         labels:row.labels?.nodes?.map(label=>label.name) || []});
     }
   }

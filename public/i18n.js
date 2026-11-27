@@ -35,7 +35,7 @@ const phrases = {
   '近两周小 PR':'Small PRs from the past two weeks','已批准未合并':'Approved and unmerged',
   '筛选合并状态':'Filter merge status','所有合并状态':'All merge statuses',
   '可合并':'Ready to merge','无冲突':'No conflicts','待核对':'Awaiting confirmation','审查状态':'Review status','下一步':'Next step',
-  '还有修改请求':'Changes requested','还有合并条件待满足':'Merge requirements remain',
+  '还有修改请求':'Changes requested','已评论，等作者修改 ↗':'Commented. Waiting for author ↗','还有合并条件待满足':'Merge requirements remain',
   '上次评论':'Last comment','上次审查':'Last review','更多审查者':'More reviewers',
   '累计趋势':'Cumulative trends','截至':'Through','合并 PR':'Merged PRs','审查 PR':'Reviewed PRs','批准 PR':'Approved PRs','Slack PR 进度':'Slack PR progress',
   '全部合并':'All merges','我本人合并':'My merges','全部批准':'All approvals','我本人批准':'My approvals',

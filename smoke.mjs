@@ -117,7 +117,7 @@ history.changeReviewHistory({id:one.id,op:'restore'});
 assert.equal(history.reviewedRows([{...one,phase:'merged'}])[0].phase,'merged');
 checks.push('persisted review history, ordering, removal, restore, and sent receipts');
 
-const {bindingApproval,hasBindingApproval,recentReviewers,requiredReviewDayCI,reviewDaySlackConfig,reviewDaySnapshot,saveReviewDaySlack}=await import('./review-day.mjs');
+const {authorFollowup,bindingApproval,hasBindingApproval,recentReviewers,requiredReviewDayCI,reviewDaySlackConfig,reviewDaySnapshot,saveReviewDaySlack}=await import('./review-day.mjs');
 const optionalFailure={name:'Optional benchmark',conclusion:'FAILURE',isRequired:false};
 const requiredCheck={context:'Build',state:'SUCCESS',isRequired:true};
 const requiredCI=(nodes,hasNextPage=false)=>requiredReviewDayCI({contexts:{nodes,pageInfo:{hasNextPage}}});
@@ -142,6 +142,20 @@ const inlineComment='2026-11-26T09:00:00Z';
 const threadComment='2026-11-26T10:00:00Z';
 const review=(login,submittedAt,body='')=>({author:{login},submittedAt,body,url:'https://github.com/example/project/pull/1#pullrequestreview-1'});
 const comment=(login,createdAt,id)=>({author:{login},createdAt,url:'https://github.com/example/project/pull/1#'+id});
+const feedback={...comment('Reviewer',inlineComment,'discussion_r1'),pullRequestReview:{commit:{oid:'head'}}};
+const reply=comment('owner',inlineComment,'discussion_r2');
+const pendingFeedback=(thread={},row={})=>authorFollowup({author:{login:'owner'},state:'OPEN',headRefOid:'head',
+  reviewThreads:{nodes:[{comments:{nodes:[feedback]},...thread}]},...row},'reviewer');
+assert.deepEqual(pendingFeedback(),{at:inlineComment,url:feedback.url});
+assert.deepEqual(pendingFeedback({comments:{nodes:[reply,feedback]}}),{at:inlineComment,url:feedback.url});
+assert.equal(pendingFeedback({comments:{nodes:[feedback,reply]}}),null);
+assert.equal(pendingFeedback({comments:{nodes:[comment('another-reviewer',inlineComment,'discussion_r3')]}}),null);
+assert.equal(pendingFeedback({isResolved:true}),null);
+assert.equal(pendingFeedback({isOutdated:true}),null);
+assert.equal(pendingFeedback({},{headRefOid:'updated-head'}),null);
+assert.equal(pendingFeedback({},{state:'MERGED'}),null);
+assert.equal(pendingFeedback({},{reviews:{nodes:[{...review('Reviewer',threadComment),state:'APPROVED'}]}}),null);
+checks.push('Review Day shows current unanswered feedback from the signed-in reviewer');
 const discussions=recentReviewers({author:{login:'owner'},reviews:{nodes:[review('owner',recentReview),review('bot[bot]',recentReview),
   review('inactive',lastWeek),review('approval-only',recentReview),review('Reviewer',lastWeek,'Please update this'),
   {...review('reviewer',recentReview),comments:{nodes:[comment('reviewer',inlineComment,'discussion_r1')]}}]},
