@@ -9,8 +9,6 @@ const definitions={
     members:['SLACK_USER_IDS',/^[UW][A-Z0-9]{3,}(?:,[UW][A-Z0-9]{3,})*$/] },
   doubao:{ key:['ARK_API_KEY',/^[\w.-]{8,500}$/], model:['ARK_MODEL',/^[\w./:-]{2,160}$/] },
   buildkite:{ token:['BUILDKITE_API_TOKEN',/^[\w.-]{8,500}$/] },
-  jira:{email:['REVIEWER_JIRA_EMAIL',/^[a-zA-Z0-9.+_-]+@[a-zA-Z0-9.-]+$/],
-    token:['REVIEWER_JIRA_TOKEN',/^[A-Za-z0-9._+=/-]{8,800}$/]},
 };
 let saving=false;
 export async function saveConnection(app, input) {

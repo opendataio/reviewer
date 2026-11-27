@@ -8,14 +8,16 @@ import { checkedProject, projectAllowed } from './projects.mjs';
 import { authorStatus, pollAuthor, nextAuthor, pauseOwn, applyLabels, runAuthor } from './author.mjs';
 import { activityFloor, newestTrigger, trackingTrigger, quota, inRange, reviewQueue, setReviewMode } from './review.mjs';
 import { backfillReviewHistory, reviewedRows, changeReviewHistory } from './review-history.mjs';
-import { checkRate } from './github.mjs';
+import { checkRate, viewer } from './github.mjs';
 import { saveConnection } from './connection-config.mjs';
 import { nextApproval } from './approval.mjs';
 import { approvalReviewNotes, nextApprovalReviews, refreshApprovalReviews } from './approval-reviews.mjs';
 import { analyzeReviewDayCI, askReviewDayRebase, assignedPRSnapshot, importReviewDaySlack, removeReviewDayRows, reviewDaySnapshot,
-  reviewDaySlackConfig, reviewDaySlackOutbox, reviewDaySlackReceipt, saveReviewDaySlack, syncAssignedPRs, syncReviewDay } from './review-day.mjs';
+  reviewDaySlackConfig, reviewDaySlackOutbox, reviewDaySlackReceipt, saveReviewDaySlack, syncAssignedPRs, syncReviewDay,
+  syncReviewDayAutomatically } from './review-day.mjs';
+import { pendingReviewDayReport, queueReviewDayReport, reviewDayReportActive, reviewDayWindow, saveReviewDayWindow, updateReviewDayReport } from './review-day-window.mjs';
 import { runBackground } from './background.mjs';
-import { actOnCIIncident, ciIncidentSnapshot, nextRequiredCIScan, scanRequiredCI } from './ci-incidents.mjs';
+import { actOnCIIncident, ciIncidentSnapshot, jiraConfigFor, nextRequiredCIScan, pendingCIJira, saveCIJira, scanRequiredCI, updateCIJira } from './ci-incidents.mjs';
 import { manualPriority, quotaExempt, quotaPartition, reviewPriority, outsideReviewScope } from './review-policy.mjs';
 import { slack, slackStatus, slackConfigured, slackBridgeConfigured, importSlackMentions } from './slack.mjs';
 import { codexModels } from './model-options.mjs';
@@ -91,14 +93,26 @@ function snapshot() {
     manualPriority:pullRequests.filter(manualPriority).map(x=>x.id),
     reviewHistory:reviewedRows(pullRequests),
     approvals:list('approval').map(item=>({...item,reviewEvidence:approvalReviewNotes(item)})),ciIncidents:ciIncidentSnapshot(),
+    ciJiraTargets:Object.fromEntries(config.repos.filter(repo=>repo!=='*').map(repo=>[repo,jiraConfigFor(repo)])),
     profile: list('profile'), proposals: list('proposal'),
     activity: list('activity').slice(0,35), feedback: list('feedback').slice(0,30),
     connections: { slackConfigured, slackStatus, slackBridgeConfigured, slackBridgeRuns:list('slackBridgeRun'),
       buildkiteConfigured:Boolean(process.env.BUILDKITE_API_TOKEN),
-      jiraConfigured:Boolean(process.env.REVIEWER_JIRA_EMAIL && process.env.REVIEWER_JIRA_TOKEN),
       slackMembers:process.env.SLACK_USER_IDS || '', doubao: Boolean(runtime.doubaoEndpoint && process.env.ARK_API_KEY && process.env.ARK_MODEL) } };
 }
+async function requestReviewDayReport(manual=false) {
+  const window=reviewDayWindow();
+  const due=manual?['active','ended'].includes(window.state):window.autoReport && window.state==='ended';
+  if (due && !status.login) status.login=(await viewer()).login;
+  const task=queueReviewDayReport(manual,status.login);
+  if (manual && !task) throw Error('报告窗口尚未开始');
+}
 async function route(action, input) {
+  if (action==='ci-jira-settings') { saveCIJira(input); return; }
+  if (action==='ci-jira-receipt') { updateCIJira(input); return; }
+  if (action==='review-day-window') { saveReviewDayWindow(input); background(syncReviewDayAutomatically); return; }
+  if (action==='review-day-report') { await requestReviewDayReport(true); return; }
+  if (action==='review-day-report-receipt') { updateReviewDayReport(input); return; }
   if (action==='ci-incident-action') { await actOnCIIncident(input.id,input.kind); return; }
   if (action==='ci-incident-scan') {
     const current=get('pr',input.id) || get('own',input.id);
@@ -349,6 +363,10 @@ async function handleRequest(req, res, remote) {
     if (url.pathname === '/api/slack-bridge' && !remote)
       return send(res,200,{nonce,slackSeen:recentSlackProfiles(),reviewDay:{slack:reviewDaySlackConfig()}});
     if (url.pathname === '/api/review-day-slack-outbox' && !remote) return send(res,200,reviewDaySlackOutbox());
+    if (url.pathname === '/api/review-day-report-outbox' && !remote) return send(res,200,pendingReviewDayReport());
+    if (url.pathname === '/api/review-day-report-check' && !remote)
+      return send(res,200,{active:reviewDayReportActive(url.searchParams.get('id'))});
+    if (url.pathname === '/api/ci-jira-outbox' && !remote) return send(res,200,pendingCIJira());
     const asset = assets[url.pathname];
     if (!asset) return send(res, 404, { error: '页面不存在' });
     try {
@@ -361,6 +379,7 @@ async function handleRequest(req, res, remote) {
       req.headers['x-reviewer-token'] !== nonce ||
       ((remote || req.headers.origin) && req.headers.origin!==origin)) return send(res, 403, { error: '请求无权操作' });
   try {
+    if (remote && ['/api/review-day-report-receipt','/api/ci-jira-receipt'].includes(url.pathname)) return send(res,403,{error:'仅允许本机入口'});
     await route(url.pathname.slice(5), await body(req));
     return send(res, 200, { ok: true });
   } catch (error) { return send(res, 400, { error: error.message }); }
@@ -381,7 +400,8 @@ createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', (
   const jobs=[
     [poll,runtime.intervals.reviewSync,true],
     [pollAuthor,runtime.intervals.authorSync,true],
-    [syncReviewDay,reviewDayPolicy.refreshMs,true,[false]],
+    [syncReviewDayAutomatically,reviewDayPolicy.refreshMs,true],
+    [requestReviewDayReport,Math.min(reviewDayPolicy.refreshMs,60000),true],
     [syncAssignedPRs,Math.max(300000,reviewDayPolicy.refreshMs),true],
     [nextAuthor,runtime.intervals.author],
     [nextReview,runtime.intervals.review],

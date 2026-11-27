@@ -157,6 +157,35 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   assert.ok(await evaluate("document.querySelector('.ci-incident [disabled]').textContent.includes('Submit fix PR')"));
   await evaluate("document.querySelector('[data-action=ci-incident-issue]').click()");
   await until(()=>evaluate("Boolean(document.querySelector('.ci-incident a[href$=\"/issues/3\"]'))"));
+  await evaluate("document.querySelector('[data-action=ci-jira-config]').click()");
+  await evaluate(`(() => {
+    const form=document.querySelector('[data-form=ci-jira-settings]');
+    form.elements.url.value='https://example.atlassian.net';
+    form.elements.project.value='ENG';
+    form.requestSubmit(form.querySelector('button'));
+  })()`);
+  await until(()=>evaluate("Boolean(document.querySelector('[data-action=ci-incident-jira]'))"));
+  await evaluate("document.querySelector('[data-action=ci-incident-jira]').click()");
+  const jira=await until(()=>fetch(base+'/api/ci-jira-outbox').then(r=>r.json()));
+  assert.equal(jira.project,'ENG');
+  assert.equal(jira.issueType,'Bug');
+  await evaluate("document.querySelector('[data-tab=reviewDay]').click()");
+  await evaluate(`(() => {
+    const form=document.querySelector('[data-form=review-day-window]');
+    form.elements.timezone.value='America/Los_Angeles';
+    form.elements.startLocal.value='2026-11-27 16:00';
+    form.elements.endLocal.value='2026-11-27 20:00';
+    form.elements.wiki.value='https://example.atlassian.net/wiki/spaces/EX/pages/123';
+    form.elements.destination.value='https://example.atlassian.net/wiki/spaces/EX/pages/456';
+    form.elements.repo.value='example/project';
+    form.elements.displayName.value='Reviewer test';
+    form.elements.autoReport.checked=true;
+    form.requestSubmit(form.querySelector('button'));
+  })()`);
+  const window=await until(()=>fetch(base+'/api/state').then(r=>r.json()).then(s=>s.reviewDay.window.id && s.reviewDay.window));
+  assert.equal(window.windowStart,'2026-11-28T00:00:00.000Z');
+  assert.equal(window.windowEnd,'2026-11-28T04:00:00.000Z');
+  assert.equal(window.autoReport,true);
   console.log('PASS: focused search defers updates, the workspace time zone is stable, and the connection notice recovers');
 } finally {
   socket?.close();

@@ -25,7 +25,9 @@ The PR lists accept filters such as `is:open ci:failed -is:draft` and `assignee:
 
 **Failed CI** groups failed required checks on tracked PRs by repository, check, test or step, and failure signature. Reviewer alerts in automatic publishing mode are deduplicated per check run and commit. The board distinguishes infrastructure symptoms, reproducible error signatures, and unconfirmed causes. Shared signatures alone do not prove the current PR introduced the failure.
 
-Set `repositoryPolicies[repo].ciTriage.fixHeadRepo` to a fork owned by the authenticated GitHub user to enable verified repair PRs. The repair must reproduce on the current target branch and pass after the patch. For Jira Cloud, set `repositoryPolicies[repo].ciTriage.jira` to an object with `url` (the workspace's HTTPS Atlassian URL), `project` (project key), and `issueType` (issue type name). Save the Atlassian email and API token through **Connections & settings**.
+Set `repositoryPolicies[repo].ciTriage.fixHeadRepo` to a fork owned by the authenticated GitHub user to enable verified repair PRs. The repair must reproduce on the current target branch and pass after the patch. Configure the Jira site, project, and issue type in **Failed CI**. The Codex automation creates queued Jira issues using its connected Atlassian account.
+
+**Review Day** uses a single explicit start and end date and an IANA time zone. Enter the date and time in 24-hour format. Automatic GitHub discovery and Slack intake stop when the window ends. Existing rows and reports remain visible. Configure the instructions wiki, destination page, repository, and display name to queue an automatic end-of-window report or request one manually. A manual report during the window covers the elapsed part. The local service queues the task, and the Codex automation collects evidence and publishes using its connected accounts.
 
 ## Local configuration
 

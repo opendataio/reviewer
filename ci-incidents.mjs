@@ -136,11 +136,44 @@ export async function nextRequiredCIScan(busy=[]) {
   if (candidates.length) await scanRequiredCI(candidates[0].pr);
 }
 
-function jiraConfigFor(repo) {
-  const jira=repositoryPolicy(repo)?.ciTriage?.jira;
+export function jiraConfigFor(repo) {
+  const jira=get('ciJiraConfig',repo.toLowerCase()) || repositoryPolicy(repo)?.ciTriage?.jira;
   if (!jira || !/^https:\/\/[\w-]+\.atlassian\.net$/i.test(jira.url) || !/^[A-Z][A-Z0-9_]{1,30}$/.test(jira.project) ||
-      !jira.issueType || !process.env.REVIEWER_JIRA_EMAIL || !process.env.REVIEWER_JIRA_TOKEN) return null;
+      typeof jira.issueType!=='string' || !jira.issueType.trim() || jira.issueType.length>60) return null;
   return jira;
+}
+
+export function saveCIJira({repo,url,project,issueType}) {
+  if (typeof repo!=='string' || !/^[\w.-]+\/[\w.-]+$/.test(repo) || !available({repo}) ||
+      !/^https:\/\/[\w-]+\.atlassian\.net$/i.test(url) || !/^[A-Z][A-Z0-9_]{1,30}$/.test(project) ||
+      typeof issueType!=='string' || !issueType.trim() || issueType.length>60) throw Error('请输入有效的 Jira 站点、项目和工单类型');
+  put('ciJiraConfig',repo.toLowerCase(),{url,project,issueType:issueType.trim()});
+}
+
+export function pendingCIJira(now=Date.now()) {
+  return list('reviewerJiraTask').find(job=>available(job) && (!job.private || settings().private) &&
+    (job.status==='pending' || (job.status==='running' && now-Date.parse(job.startedAt)>25*60000))) || null;
+}
+
+export function updateCIJira({id,status,url,error}) {
+  const job=get('reviewerJiraTask',id);
+  if (!job || job.status==='published') return;
+  if (status==='running' && pendingCIJira()?.id===id) {
+    put('reviewerJiraTask',id,{...job,status,startedAt:time()});
+    return;
+  }
+  if (job.status!=='running') throw Error('Jira 任务未在处理中');
+  if (status==='blocked') {
+    put('reviewerJiraTask',id,{...job,status,error:String(error || '').slice(0,280)});
+    put('ciTriageReceipt',id,{error:String(error || '').slice(0,280)});
+    return;
+  }
+  const link=typeof url==='string'?URL.parse(url):null;
+  const issueKey=link?.pathname.match(/^\/browse\/([A-Z][A-Z0-9_]*-\d+)$/)?.[1];
+  if (status!=='published' || link?.origin!==job.site || !issueKey?.startsWith(job.project+'-'))
+    throw Error('Jira 发布回执无效');
+  put('reviewerJiraTask',id,{...job,status,url,at:time()});
+  put('ciTriageReceipt',id,{url,at:time()});
 }
 
 export function ciIncidentSnapshot() {
@@ -156,7 +189,7 @@ export function ciIncidentSnapshot() {
     const sharedFix=rows.find(row=>row.active && row.check.conclusion.onCurrentBase && row.check.test && !row.private);
     return {id,repo:latest.repo,kind:latest.kind,signature:latest.signature,name:latest.check.name,at:latest.at,rows,
       issue:get('ciTriageReceipt',id+':issue'),jira:get('ciTriageReceipt',id+':jira'),fix:get('ciTriageReceipt',id+':fix'),
-      canIssue:rows.every(row=>!row.private),canJira:Boolean(jiraConfigFor(latest.repo)),
+      canIssue:rows.every(row=>!row.private),canJira:Boolean(jiraConfigFor(latest.repo)),jiraConfig:jiraConfigFor(latest.repo),
       canFix:Boolean(sharedFix && repositoryPolicy(latest.repo)?.ciTriage?.fixHeadRepo)};
   }).sort((a,b)=>b.at.localeCompare(a.at));
 }
@@ -193,18 +226,10 @@ export async function actOnCIIncident(id,kind) {
       }
     } else if (kind==='jira' && group.canJira) {
       const jira=jiraConfigFor(group.repo);
-      const description={type:'doc',version:1,content:lines.filter(Boolean).map(text=>({type:'paragraph',content:[{type:'text',text}]}))};
-      const authorization='Basic '+Buffer.from(process.env.REVIEWER_JIRA_EMAIL+':'+process.env.REVIEWER_JIRA_TOKEN).toString('base64');
+      put('reviewerJiraTask',receipt,{id:receipt,repo:group.repo,private:group.rows.some(row=>row.private),site:jira.url,
+        project:jira.project,issueType:jira.issueType,summary,description:lines.join('\n'),status:'pending',at:time()});
       put('ciTriageReceipt',receipt,{pending:true});
-      const response=await fetch(jira.url+'/rest/api/3/issue',{method:'POST',redirect:'error',signal:AbortSignal.timeout(20000),
-        headers:{authorization,'content-type':'application/json'},body:JSON.stringify({fields:{project:{key:jira.project},
-          issuetype:{name:jira.issueType},summary,description}})});
-      if (!response.ok) {
-        if (response.status<500) put('ciTriageReceipt',receipt,{pending:false});
-        throw Error('Jira HTTP '+response.status);
-      }
-      const added=await response.json();
-      if (/^[A-Z][A-Z0-9_]*-\d+$/.test(added.key)) url=jira.url+'/browse/'+added.key;
+      return;
     } else if (kind==='fix' && group.canFix) {
       const row=group.rows.find(row=>row.active && row.check.conclusion.onCurrentBase && row.check.test && !row.private);
       const current=await context(row);

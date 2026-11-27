@@ -32,6 +32,33 @@ const {labelPlan,fullConclusion}=await import('./author-policy.mjs');
 const store=await import('./store.mjs');
 const ids=await import('./identity.mjs');
 const checks = [];
+const {localWindowInstant,pendingReviewDayReport,queueReviewDayReport,reviewDayReportActive,reviewDayWindow,
+  saveReviewDayWindow,updateReviewDayReport}=await import('./review-day-window.mjs');
+assert.equal(localWindowInstant('2026-11-27 16:00','Asia/Shanghai'),'2026-11-27T08:00:00.000Z');
+assert.equal(localWindowInstant('2026-11-27 16:00','America/Los_Angeles'),'2026-11-28T00:00:00.000Z');
+assert.throws(()=>localWindowInstant('2026-11-01 01:30','America/Los_Angeles'));
+assert.throws(()=>localWindowInstant('2026-03-08 02:30','America/Los_Angeles'));
+assert.throws(()=>localWindowInstant('2026-02-30 08:00','Asia/Shanghai'));
+const setupWindow=saveReviewDayWindow({timezone:'Asia/Shanghai',startLocal:'2026-11-27 08:00',endLocal:'2026-11-27 10:00',
+  wiki:'https://example.atlassian.net/wiki/spaces/EX/pages/123',destination:'https://example.atlassian.net/wiki/spaces/EX/pages/456',
+  repo,displayName:'Fixture',autoReport:true});
+const start=Date.parse(setupWindow.windowStart),end=Date.parse(setupWindow.windowEnd);
+assert.equal(reviewDayWindow(start-1).state,'scheduled');
+assert.equal(reviewDayWindow(start).windowActive,true);
+assert.equal(reviewDayWindow(end).windowActive,false);
+assert.equal(queueReviewDayReport(false,'viewer',end-1),undefined);
+assert.equal(queueReviewDayReport(true,'viewer',end-60000).partial,true);
+const finalReport=queueReviewDayReport(false,'viewer',end);
+assert.equal(finalReport.partial,false);
+assert.equal(queueReviewDayReport(false,'viewer',end+1000).id,finalReport.id);
+assert.equal(pendingReviewDayReport().id,finalReport.id);
+updateReviewDayReport({id:finalReport.id,status:'running'});
+assert.equal(reviewDayReportActive(finalReport.id),true);
+assert.throws(()=>updateReviewDayReport({id:finalReport.id,status:'published',url:setupWindow.wiki,version:4}));
+updateReviewDayReport({id:finalReport.id,status:'published',url:setupWindow.destination,version:4});
+assert.equal(queueReviewDayReport(false,'viewer',end+1000).status,'published');
+store.del('reviewDayBoard','window');
+checks.push('explicit Review Day window, daylight saving validation and durable report receipts');
 const {ciReminderText,incidentIdentity}=await import('./ci-incidents.mjs');
 const {compareBuildkiteFailurePriority}=await import('./author-ci-policy.mjs');
 const prCI={id:repo+'#1',repo,head:'first'};

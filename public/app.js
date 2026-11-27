@@ -114,7 +114,7 @@ async function refresh(force = false) {
   }
   const focus = document.activeElement;
   if (force || (!drawer.open && !focus?.matches('input,textarea,select') &&
-      (!['settings','reviewDay'].includes(active) || !content.querySelector('form')?.dataset.dirty))) {
+      (!['settings','reviewDay'].includes(active) || !content.querySelector('form[data-dirty]')))) {
     if (force || JSON.stringify(renderedState) !== JSON.stringify(state)) render();
   } else if (drawer.open && drawer.dataset.own && JSON.stringify(previous?.own)!==JSON.stringify(state.own)) {
     authorDetail(drawer.dataset.own);
@@ -174,14 +174,15 @@ function updateReviewDayCharts() {
   if (!chartModule) return;
   const {drawReviewDayCharts,hourlyReviewDay}=chartModule;
   const board=state.reviewDay;
-  const bins=hourlyReviewDay(board.rows.filter(matchesProject),board.slack,state.status.login);
-  drawReviewDayCharts(content,bins,{language,timeZone:state.quotaTimeZone,dark:theme==='dark',throughLabel:translate('截至')});
+  const bins=hourlyReviewDay(board.rows.filter(matchesProject),board.window,state.status.login);
+  drawReviewDayCharts(content,bins,{language,timeZone:board.window?.timezone || state.quotaTimeZone,dark:theme==='dark',throughLabel:translate('截至')});
 }
 
 function reviewDayCharts(board) {
-  if (!chartModule || !board.slack.windowStart || !board.slack.windowEnd) return '';
+  if (!chartModule || !board.window?.id) return '';
   const {seriesNames}=chartModule;
-  const time=new Intl.DateTimeFormat(language,{timeZone:state.quotaTimeZone,month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+  const {windowStart,windowEnd,timezone}=board.window;
+  const time=new Intl.DateTimeFormat(language,{timeZone:timezone,month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
   const chart=(title,keys)=>`<section class="panel trend-card" data-review-day-chart>
     <h3>${title}</h3><div class="trend-legend">${keys.map(key=>`<label><input type="checkbox" data-review-day-series="${key}"
       ${hiddenReviewDaySeries.includes(key)?'':'checked'}><span>${seriesNames[key]}</span></label>`).join('')}</div>
@@ -189,7 +190,7 @@ function reviewDayCharts(board) {
       <div class="trend-tooltip" aria-hidden="true" hidden></div></div><output></output>
   </section>`;
   return `<section class="review-day-trends"><div class="trend-heading"><h2>累计趋势</h2>
-    <span>${time.formatRange(new Date(board.slack.windowStart),new Date(board.slack.windowEnd))} · ${escape(state.quotaTimeZone)}</span></div>
+    <span>${time.formatRange(new Date(windowStart),new Date(windowEnd))} · ${escape(timezone)}</span></div>
     <div class="trend-grid">${chart('合并 PR',['merged','myMerges'])}${chart('审查 PR',['reviewed'])}
       ${chart('批准 PR',['approved','myApprovals'])}${chart('Slack PR 进度',['slackShared','slackReviewed','slackMerged'])}</div></section>`;
 }
@@ -435,7 +436,7 @@ function settingsPage() {
       : connections.slackConfigured ? (connections.slackStatus.error || '正在连接') : '待配置 Slack App 凭证'],
     ['豆包', connections.doubao ? '方舟凭证已配置' : '待配置火山方舟凭证'],
     ['Buildkite', connections.buildkiteConfigured ? '日志凭证已配置' : 'Buildkite 尚未连接'],
-    ['Jira', connections.jiraConfigured ? 'Jira 凭证已配置' : 'Jira 尚未连接'],
+    ['Jira', '通过 Codex 的 Atlassian 连接创建'],
     ['WorkBuddy', '本机 MCP 可读取队列和画像，支持提交反馈'],
   ];
   return hero('连接与设置','设置更改后自动保存并立即生效。') +
@@ -692,6 +693,36 @@ function boardCIStatus(row) {
   return `<span class="chip ${row.ci==='failed'?'error':row.ci==='passed'?'watching':'checking'}">${{failed:'必需检查失败',passed:'必需检查通过',pending:'必需检查进行中',none:'暂无必需检查',unknown:'必需检查待核对'}[row.ci] || '必需检查待核对'}</span>
         ${row.ciFailures?.length?`<div class="pr-meta">${escape(row.ciFailures.slice(0,2).join(' · '))}</div>`:''}`;
 }
+function reviewDayWindowMarkup(board) {
+  const window=board.window;
+  if (!window) return '';
+  const statuses={unset:'尚未设置窗口',scheduled:'等待窗口开始',active:'正在自动收录',ended:'窗口已结束，自动收录已停止'};
+  const reportStatuses={pending:'报告已排队',running:'正在生成报告',blocked:'报告生成受阻',published:'报告已发布'};
+  const jobRows=(board.reports || []).map(job=>`<li>${reportStatuses[job.status]} · ${when(job.requestedAt)}
+    ${job.partial?' · 阶段报告':''} ${job.url?`<a href="${escape(job.url)}" target="_blank" rel="noreferrer">查看报告 ↗</a>`:''}
+    ${job.error?`<div class="description">${escape(job.error)}</div>`:''}</li>`).join('');
+  const reportReady=window.id && window.state!=='scheduled' && window.wiki && window.destination && window.repo && window.displayName;
+  return `<details class="panel review-day-source" ${!window.id?'open':''}>
+    <summary>时间窗口与报告 <span class="description">· ${statuses[window.state]}
+      ${window.id?` · <time>${escape(window.startLocal.replace('T',' '))}</time> → <time>${escape(window.endLocal.replace('T',' '))}</time> · <span data-no-translate>${escape(window.timezone)}</span>`:''}
+    </span></summary><form class="form review-day-window-form" data-form="review-day-window">
+      <label>时区 <small>例如 Asia/Shanghai</small><input name="timezone" value="${escape(window.timezone)}" required></label>
+      <div class="actions">
+        <label>开始日期和时间<input name="startLocal" value="${escape(window.startLocal.replace('T',' '))}" placeholder="YYYY-MM-DD HH:mm" required></label>
+        <label>结束日期和时间<input name="endLocal" value="${escape(window.endLocal.replace('T',' '))}" placeholder="YYYY-MM-DD HH:mm" required></label>
+      </div>
+      <label>报告规范 Wiki<input type="url" name="wiki" value="${escape(window.wiki)}"></label>
+      <label>报告目标页面<input type="url" name="destination" value="${escape(window.destination)}"></label>
+      <div class="actions">
+      <label>GitHub 仓库<select name="repo"><option value="">选择仓库</option>${projectOptions().map(repo=>`<option value="${escape(repo)}" ${window.repo===repo?'selected':''}>${escape(repo)}</option>`).join('')}</select></label>
+      <label>报告显示名称<input name="displayName" maxlength="80" value="${escape(window.displayName)}"></label></div>
+      ${check('autoReport','窗口结束后自动生成并发布报告',window.autoReport)}
+      <div class="actions"><button class="button primary">保存时间窗口</button>
+      ${reportReady?action('生成并发布报告','review-day-report'):'<button type="button" class="button" disabled>生成并发布报告</button>'}</div>
+      <small>报告通过 Codex 连接发布。窗口内手动生成时，统计截至当前时间。</small>
+      ${jobRows?`<ul class="details-list">${jobRows}</ul>`:''}
+    </form></details>`;
+}
 function reviewDayPage() {
   const board=state.reviewDay;
   const projects=board.rows.filter(matchesProject);
@@ -749,22 +780,15 @@ function reviewDayPage() {
   const slack=board.slack;
   const slackStatus=!slack.enabled?'Slack 收录未开启':!slack.windowActive?'当前不在收录时段':
     slack.since?'上次 Slack 同步 '+when(slack.since):'等待本时段首次同步';
-  const nextDay=slack.endTime<=slack.startTime;
   const sources=board.slackWorkspaces.length?`<details class="panel review-day-source" ${slack.enabled?'open':''}>
-    <summary>Slack PR 来源 <span class="description">· <time>${escape(slack.startTime)}</time> → ${nextDay?'次日 ':''}<time>${escape(slack.endTime)}</time> · ${slackStatus}</span></summary>
+    <summary>Slack PR 来源 <span class="description">· ${slackStatus}</span></summary>
     <form class="form" data-form="review-day-slack">
       <label><input name="enabled" type="checkbox" ${slack.enabled?'checked':''}>优先审查 Slack 频道新发的 PR</label>
       <label>Slack 工作区<select name="workspace">${board.slackWorkspaces.map(item=>`<option value="${escape(item.workspace)}" ${slack.workspace===item.workspace?'selected':''}>${escape(item.name)}</option>`).join('')}</select></label>
       <label>Slack 频道 <small>频道名称或 ID</small><input name="channel" value="${escape(slack.channel)}" required></label>
-      <div class="actions">
-        <label>开始时间<input name="startTime" type="time" value="${escape(slack.startTime)}" required></label>
-        <label>结束时间 <small data-slack-end-day="next" ${nextDay?'':'hidden'}>（次日）</small><small data-slack-end-day="same" ${nextDay?'hidden':''}>（当天）</small>
-          <input name="endTime" type="time" value="${escape(slack.endTime)}" required></label>
-      </div>
-      <small>每日时段 · ${escape(state.quotaTimeZone)} · 结束时间不晚于开始时间时，次日结束。</small>
       <div><button class="button">保存 Slack 来源</button></div>
     </form></details>`:'';
-  return hero('Review Day','手动收录小 PR 和已批准未合并的 PR。已收录的状态会自动更新。',refresh)+sources+
+  return hero('Review Day','在指定时间窗口内自动收录 GitHub 和 Slack 的 PR。',refresh)+reviewDayWindowMarkup(board)+sources+
     (board.error?`<p class="notice">${escape(board.error)}</p>`:'')+
     reviewDayCharts(board)+
     `<section class="panel"><div class="panel-heading"><div class="actions">${tabs}
@@ -792,7 +816,7 @@ function ciIncidentsPage() {
   const task=(group,kind,create,open,available)=>{
     const receipt=group[kind];
     if (receipt?.url) return external(receipt.url,open);
-    if (receipt?.pending) return '<span class="chip checking">创建结果待核对</span>';
+    if (receipt?.pending) return `<span class="chip checking">${kind==='jira'?'等待 Codex 创建 Jira':'创建结果待核对'}</span>`;
     return available?action(create,'ci-incident-'+kind,group.id,'ghost'):
       `<button class="button ghost" type="button" disabled>${create}</button>`;
   };
@@ -817,13 +841,26 @@ function ciIncidentsPage() {
       <div class="actions">${task(group,'issue','创建 GitHub Issue','查看 GitHub Issue',group.canIssue)}
         ${task(group,'fix','提交修复 PR','查看修复 PR',group.canFix)}
         ${task(group,'jira','创建 Jira','查看 Jira',group.canJira)}</div>
+      ${group.jira?.error?`<p class="notice">${escape(group.jira.error)}</p>`:''}
       ${!group.canFix || !group.canJira?`<p class="description">${!group.canFix?'自动修复需能在目标分支复现，并配置可写 fork。':''}
-        ${!group.canJira?'Jira 需要配置项目和凭证。':''}</p>`:''}
+        ${!group.canJira?'Jira 需要配置目标项目。':''}</p>`:''}
     </details>`;
   }).join('');
-  return hero('Failed CI','仅收录必需检查的失败。展开查看受影响的 PR、分类依据和修复入口。')+
+  return hero('Failed CI','仅收录必需检查的失败。展开查看受影响的 PR、分类依据和修复入口。',action('配置 Jira 目标','ci-jira-config'))+
     `<section class="panel"><div class="panel-heading"><div class="actions">${filters}</div></div>
       ${list || '<p class="empty">当前没有符合条件的 CI 记录。</p>'}</section>`;
+}
+function editCIJira() {
+  const repos=projectOptions();
+  const repo=selectedProject || repos[0];
+  const jira=state.ciJiraTargets?.[repo];
+  openDrawer('配置 Jira 目标','',`<form class="form" data-form="ci-jira-settings">
+    <label>GitHub 仓库<select name="repo" required>${repos.map(item=>`<option ${item===repo?'selected':''} value="${escape(item)}">${escape(item)}</option>`).join('')}</select></label>
+    <label>Jira 站点<input type="url" name="url" value="${escape(jira?.url)}" placeholder="https://example.atlassian.net" required></label>
+    <label>Jira 项目键<input name="project" value="${escape(jira?.project)}" placeholder="PROJECT" required></label>
+    <label>Jira 工单类型<input name="issueType" value="${escape(jira?.issueType || 'Bug')}" required></label>
+    <p class="description">通过 Codex 的 Atlassian 连接创建</p>
+    <div><button class="button primary">保存 Jira 目标</button></div></form>`);
 }
 const assignedAdvice={
   merge:['merge','approved','建议合并','有效批准，合并条件已满足'],
@@ -924,9 +961,7 @@ function connectionGuide(name) {
       form('doubao','<label>API Key<input name="key" type="password" autocomplete="off"></label><label>模型或接入点 ID<input name="model"></label>')],
     Buildkite:['创建允许读取目标组织 builds 的 API Token。保存后，Reviewer 会读取失败 job 的日志。','https://buildkite.com/docs/apis/managing-api-tokens',
       form('buildkite','<label>Buildkite API Token<input name="token" type="password" autocomplete="off"></label>')],
-    Jira:['保存 Atlassian 邮箱和 API Token，并在本地项目的 ciTriage.jira 配置中指定 Jira 站点、项目和工单类型。',
-      'https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issues/#api-rest-api-3-issue-post',
-      form('jira','<label>Atlassian email<input name="email" type="email" autocomplete="off"></label><label>Jira API Token<input name="token" type="password" autocomplete="off"></label>')],
+    Jira:['通过 Codex 的 Atlassian 连接创建','',action('配置 Jira 目标','ci-jira-config')],
     WorkBuddy:['打开 WorkBuddy 的自定义连接器，找到 local-reviewer，首次使用点信任。','https://www.codebuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/MCP-Guide'],
   }[name];
   if (!guide) return;
@@ -1053,6 +1088,7 @@ document.addEventListener('click', async event => {
   if (name==='theme') { theme=theme==='dark'?'light':'dark';persistPreference({theme});display();return; }
   if (name==='language') { language=language==='en'?'zh':'en';persistPreference({language});display();return; }
   if (name==='project-edit') { editProject(id);return; }
+  if (name==='ci-jira-config') { editCIJira();return; }
   if (name==='close') { drawer.close(); return; }
   if (name==='rule') { editRule(id); return; }
   if (name==='track-open') {
@@ -1108,10 +1144,16 @@ document.addEventListener('click', async event => {
   if (name==='identity-new') { editIdentity('',id); return; }
   button.disabled = true;
   try {
+    if (name==='review-day-report') {
+      await request(name,{});
+      await refresh(true);
+      toast('报告已排队');
+      return;
+    }
     if (['ci-incident-issue','ci-incident-fix','ci-incident-jira'].includes(name)) {
       await request('ci-incident-action',{id,kind:name.split('-').at(-1)});
       await refresh(true);
-      toast('已创建 CI 修复任务');
+      toast(name==='ci-incident-jira'?'Jira 任务已排队':'已创建 CI 修复任务');
       return;
     }
     if (name==='ci-incident-scan') {
@@ -1285,6 +1327,13 @@ function saveSettings(form,names) {
 
 document.addEventListener('change', event => {
   const field=event.target;
+  if (field.name==='repo' && field.form?.dataset.form==='ci-jira-settings') {
+    const target=state.ciJiraTargets?.[field.value];
+    field.form.elements.url.value=target?.url || '';
+    field.form.elements.project.value=target?.project || '';
+    field.form.elements.issueType.value=target?.issueType || 'Bug';
+    return;
+  }
   if (field.dataset.reviewDaySeries) {
     const hidden=new Set(hiddenReviewDaySeries);
     if (field.checked) hidden.delete(field.dataset.reviewDaySeries);
@@ -1319,17 +1368,8 @@ document.addEventListener('change', event => {
   if (event.target.id==='project-filter') { leaveLinkedSearch();selectedProject=event.target.value; persistPreference({project:selectedProject}); render(); }
 });
 content.addEventListener('input', event => {
-  const slackForm=event.target.closest('[data-form=review-day-slack]');
-  if (slackForm) {
-    slackForm.dataset.dirty='1';
-    if (['startTime','endTime'].includes(event.target.name)) {
-      const {startTime,endTime}=slackForm.elements;
-      const valid=Boolean(startTime.value && endTime.value);
-      const next=valid && endTime.value<=startTime.value;
-      slackForm.querySelector('[data-slack-end-day=next]').hidden=!next;
-      slackForm.querySelector('[data-slack-end-day=same]').hidden=!valid || next;
-    }
-  }
+  const boardForm=event.target.closest('[data-form=review-day-slack],[data-form=review-day-window]');
+  if (boardForm) boardForm.dataset.dirty='1';
   if (event.target.id==='queue-search') {
     const hadLinkedQuery=linkedQuery!==undefined;
     leaveLinkedSearch();
@@ -1432,6 +1472,15 @@ document.addEventListener('submit',async event => {
   const {form:kind,id,version} = form.dataset;
   button.disabled = true;
   try {
+    if (kind==='review-day-window') {
+      await request(kind,{...Object.fromEntries(data),autoReport:data.has('autoReport')});
+      toast('已保存时间窗口');
+    }
+    if (kind==='ci-jira-settings') {
+      await request(kind,Object.fromEntries(data));
+      drawer.close();
+      toast('已保存 Jira 目标');
+    }
     if (kind==='track') {
       const urgent=button.value==='urgent';
       await request('track',{pr:data.get('pr'),urgent,repo:selectedProject});
