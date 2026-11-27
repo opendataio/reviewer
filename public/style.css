@@ -155,6 +155,20 @@ th:last-child,td:last-child { width:135px; }
 .review-day-source { margin-bottom:16px; }
 .review-day-source > summary { cursor:pointer; padding:14px 18px; font-weight:650; }
 .review-day-source > form { padding:0 18px 16px; max-width:420px; }
+.review-day-table { min-width:1130px; table-layout:fixed; }
+.review-day-table th:first-child { width:44px; }
+.review-day-table th:nth-child(2) { width:22%; }
+.review-day-table th:nth-child(3) { width:11%; }
+.review-day-table th:nth-child(4) { width:82px; }
+.review-day-table th:nth-child(5) { width:14%; }
+.review-day-table th:nth-child(6) { width:112px; }
+.review-day-table th:nth-child(7) { width:14%; }
+.review-day-table th:nth-child(8) { width:100px; }
+.review-day-table th:last-child { width:143px; }
+.review-day-table td { width:auto; overflow-wrap:anywhere; }
+.review-day-table td:nth-child(8) { white-space:nowrap; }
+.review-day-table .chip,.review-day-table .row-actions .button { white-space:normal; }
+.review-day-table .row-actions .button { max-width:100%; text-align:left; }
 .column-sort { display:inline-flex; align-items:center; gap:5px; border:0; padding:3px 0; color:inherit; background:none; font-weight:inherit; text-align:left; white-space:nowrap; }
 .column-sort:hover { text-decoration:underline; }
 .column-sort span { opacity:.65; }

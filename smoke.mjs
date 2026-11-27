@@ -117,7 +117,16 @@ history.changeReviewHistory({id:one.id,op:'restore'});
 assert.equal(history.reviewedRows([{...one,phase:'merged'}])[0].phase,'merged');
 checks.push('persisted review history, ordering, removal, restore, and sent receipts');
 
-const {bindingApproval,hasBindingApproval,recentReviewers,reviewDaySlackConfig,reviewDaySnapshot,saveReviewDaySlack}=await import('./review-day.mjs');
+const {bindingApproval,hasBindingApproval,recentReviewers,requiredReviewDayCI,reviewDaySlackConfig,reviewDaySnapshot,saveReviewDaySlack}=await import('./review-day.mjs');
+const optionalFailure={name:'Optional benchmark',conclusion:'FAILURE',isRequired:false};
+const requiredCheck={context:'Build',state:'SUCCESS',isRequired:true};
+const requiredCI=(nodes,hasNextPage=false)=>requiredReviewDayCI({contexts:{nodes,pageInfo:{hasNextPage}}});
+assert.deepEqual(requiredCI([optionalFailure,requiredCheck]),{ci:'passed',ciFailures:[]});
+assert.deepEqual(requiredCI([optionalFailure]),{ci:'none',ciFailures:[]});
+assert.deepEqual(requiredCI([optionalFailure,{...requiredCheck,state:'PENDING'}]),{ci:'pending',ciFailures:[]});
+assert.deepEqual(requiredCI([optionalFailure,{...requiredCheck,state:'ERROR'}]),{ci:'failed',ciFailures:['Build']});
+assert.deepEqual(requiredCI([requiredCheck],true),{ci:'unknown',ciFailures:[]});
+checks.push('Review Day ignores optional CI failures and reports required checks');
 const approval={state:'APPROVED',authorCanPushToRepository:true,commit:{oid:'head'}};
 assert.equal(bindingApproval({...approval,authorCanPushToRepository:false}),false);
 assert.equal(bindingApproval({...approval,state:'DISMISSED'}),false);

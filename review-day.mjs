@@ -12,7 +12,8 @@ const {days,lineLimit}=reviewDayPolicy;
 const windowMs = days * 86400000;
 const reviewerWindowMs = 7 * 86400000;
 const boardBucket = 'reviewDayBoard';
-const ciFailuresSet=new Set(['FAILURE','ERROR','TIMED_OUT','ACTION_REQUIRED','STARTUP_FAILURE']);
+const ciFailuresSet=new Set(['FAILURE','ERROR','TIMED_OUT','ACTION_REQUIRED','STARTUP_FAILURE','CANCELLED','STALE']);
+const ciPassingSet=new Set(['SUCCESS','NEUTRAL','SKIPPED']);
 const inFlight = new Set();
 const status = { running: false, discovering:false, error: '' };
 let discoverPending=false;
@@ -22,6 +23,16 @@ const reviewerActivityAt = reviewer => reviewer.lastCommentAt > reviewer.lastRev
 export const bindingApproval = review => review?.state==='APPROVED' && review.authorCanPushToRepository===true;
 export const hasBindingApproval = row => row.state==='OPEN' && (row.latestOpinionatedReviews?.nodes || []).some(review=>
   bindingApproval(review) && (row.reviewDecision==='APPROVED' || review.commit?.oid===row.headRefOid));
+
+export function requiredReviewDayCI(rollup) {
+  const contexts=rollup?.contexts;
+  const required=(contexts?.nodes || []).filter(check=>check?.isRequired===true);
+  const result=check=>check.conclusion || check.state;
+  const failed=required.filter(check=>ciFailuresSet.has(result(check)));
+  const ci=failed.length?'failed':!contexts || contexts.pageInfo?.hasNextPage?'unknown':!required.length?'none':
+    required.some(check=>!ciPassingSet.has(result(check)))?'pending':'passed';
+  return {ci,ciFailures:[...new Set(failed.map(check=>check.name || check.context).filter(Boolean))]};
+}
 
 function localReviewTime(id) {
   const draft=get('draft',id);
@@ -103,10 +114,13 @@ async function inspect(repo,numbers,now) {
       number title url state isDraft createdAt updatedAt mergedAt mergedBy{login} additions deletions headRefOid baseRefName mergeable mergeStateStatus
       reviewDecision author{login} baseRepository{isPrivate}
       labels(first:30){nodes{name}}
-      commits(last:1){nodes{commit{oid statusCheckRollup{state contexts(first:30){nodes{
-        ... on CheckRun{name conclusion}
-        ... on StatusContext{context state}
-      }}}}}}
+      commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){
+        pageInfo{hasNextPage}
+        nodes{
+          ... on CheckRun{name conclusion isRequired(pullRequestNumber:${n})}
+          ... on StatusContext{context state isRequired(pullRequestNumber:${n})}
+        }
+      }}}}}
       latestOpinionatedReviews(first:30,writersOnly:true){nodes{state authorCanPushToRepository commit{oid}}}
       reviews(last:20,states:[COMMENTED,APPROVED,CHANGES_REQUESTED]){nodes{
         author{login __typename} state authorCanPushToRepository submittedAt url body comments(last:2){nodes{author{login} createdAt url}}
@@ -126,10 +140,9 @@ async function inspect(repo,numbers,now) {
       const fullMissing=Boolean(approved && full && !row.labels?.nodes?.some(label=>label.name===full));
       const commit=row.commits?.nodes?.[0]?.commit;
       const rollup=commit?.oid===row.headRefOid?commit?.statusCheckRollup:null;
-      const ciFailures=(rollup?.contexts?.nodes || []).filter(check=>ciFailuresSet.has(check?.conclusion || check?.state))
-        .map(check=>check.name || check.context).filter(Boolean);
-      const ci=ciFailuresSet.has(rollup?.state) || ciFailures.length?'failed':
-        rollup?.state==='SUCCESS'?'passed':rollup?'pending':'unknown';
+      const {ci,ciFailures}=requiredReviewDayCI(rollup);
+      const mergeStatusReady=row.mergeStateStatus==='CLEAN' && !['failed','pending'].includes(ci) ||
+        row.mergeStateStatus==='UNSTABLE' && ['passed','none'].includes(ci);
       rows.push({id:key(repo,row.number),repo,number:row.number,title:row.title,url:row.url,author:row.author?.login,
         created:row.createdAt,updated:row.updatedAt,mergedAt:row.mergedAt,mergedBy:row.mergedBy?.login,
         reviewEvents:(row.reviews?.nodes || []).filter(review=>review?.submittedAt && review.author?.login)
@@ -137,7 +150,7 @@ async function inspect(repo,numbers,now) {
             automated:reviewOrigin(review,review.author.login)==='reviewer'})),
         head:row.headRefOid,baseRef:row.baseRefName,changedLines:size,
         private:row.baseRepository?.isPrivate===true,draft:row.isDraft,small,approved:Boolean(approved),merge,
-        ready:!row.isDraft && approved && merge==='clear' && row.mergeStateStatus==='CLEAN' && !fullMissing && ci!=='failed',
+        ready:!row.isDraft && approved && merge==='clear' && mergeStatusReady && !fullMissing,
         state:row.state,ci,ciFailures,fullMissing,decision:row.reviewDecision,reviewers:recentReviewers(row,now),
         labels:row.labels?.nodes?.map(label=>label.name) || []});
     }

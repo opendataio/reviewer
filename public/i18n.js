@@ -24,6 +24,8 @@ const phrases = {
   '请选择 Slack 工作区并输入频道名称或 ID':'Choose a Slack workspace and enter a channel name or ID.',
   '选择可见 PR':'Select visible PRs','移除已选':'Remove selected','恢复已选':'Restore selected','来源':'Source',
   'CI 失败':'CI failed','CI 通过':'CI passed','CI 进行中':'CI running','CI 待核对':'CI unconfirmed',
+  '必需检查失败':'Required checks failed','必需检查通过':'Required checks passed','必需检查进行中':'Required checks pending',
+  '暂无必需检查':'No required checks reported','必需检查待核对':'Required checks unconfirmed',
   '提醒作者查看 CI':'Ask author to check CI','已提醒作者查看 CI':'Asked the author to check CI',
   '当前 PR 没有已确认的 CI 失败':'No confirmed CI failure for this PR.','正在发送提醒':'Sending reminder',
   'PR 状态已变化，请先同步':'The PR status changed. Sync first.',

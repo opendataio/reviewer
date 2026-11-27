@@ -492,7 +492,7 @@ function reviewDayPage() {
   const best=row=>ended(row)?0:row.stale || row.draft?1:row.merge==='conflicting'?2:row.merge==='unknown'?3:
     row.ready?7:row.approved && row.ci!=='failed'?6:row.ci!=='failed'?5:4;
   const reviewRank=row=>row.draft?0:row.approved?3:row.decision==='CHANGES_REQUESTED'?1:2;
-  const ciRank={passed:0,unknown:1,pending:2,failed:3};
+  const ciRank={passed:0,none:0,unknown:1,pending:2,failed:3};
   const priorities={
     pr:(a,b)=>a.title.localeCompare(b.title,language,{numeric:true,sensitivity:'base'}),
     merge:(a,b)=>best(b)-best(a),
@@ -553,7 +553,7 @@ function reviewDayPage() {
         ${recentReviews.slice(0,3).join('')}${recentReviews.length>3?`<details><summary>更多审查者</summary>${recentReviews.slice(3).join('')}</details>`:''}</td>
       <td><span class="chip ${kind}">${status}</span>${!row.stale && row.approved && !row.ready && row.merge==='clear' && !row.draft?
         `<div class="description">${row.fullMissing?'缺少 full 标签':'还有合并条件待满足'}</div>`:''}</td>
-      <td><span class="chip ${row.ci==='failed'?'error':row.ci==='passed'?'watching':'checking'}">${{failed:'CI 失败',passed:'CI 通过',pending:'CI 进行中',unknown:'CI 待核对'}[row.ci] || 'CI 待核对'}</span>
+      <td><span class="chip ${row.ci==='failed'?'error':row.ci==='passed'?'watching':'checking'}">${{failed:'必需检查失败',passed:'必需检查通过',pending:'必需检查进行中',none:'暂无必需检查',unknown:'必需检查待核对'}[row.ci] || '必需检查待核对'}</span>
         ${row.ciFailures?.length?`<div class="pr-meta">${escape(row.ciFailures.slice(0,2).join(' · '))}</div>`:''}
         ${ciPlanMarkup(row.validation)}
         ${row.canAnalyzeCI && !row.removed?action(row.validation?'重新分析 CI 范围':'分析 CI 范围','review-day-ci-plan',row.id,'ghost'):''}</td>
@@ -594,7 +594,7 @@ function reviewDayPage() {
     `<section class="panel"><div class="panel-heading"><div class="actions">${tabs}
       ${list?`<button type="button" id="review-day-remove-selected" class="button" data-action="review-day-remove" disabled>${reviewDayGroup==='removed'?'恢复已选':'移除已选'}<span></span></button>`:''}</div>
       <div class="queue-tools">${select}${toolsMarkup()}</div></div>
-      ${list?`<div class="table-wrap"><table><thead><tr><th scope="col"><input type="checkbox" id="review-day-select-all" aria-label="选择可见 PR"></th>
+      ${list?`<div class="table-wrap"><table class="review-day-table"><thead><tr><th scope="col"><input type="checkbox" id="review-day-select-all" aria-label="选择可见 PR"></th>
         ${header('pr','Pull request')}${header('source','来源')}${header('size','改动行数')}${header('review','审查状态')}
         ${header('merge','合并状态')}${header('ci','CI')}${header('updated','最近活动')}<th scope="col">下一步</th></tr></thead><tbody>${list}</tbody></table></div>`:
       `<p class="empty">${!board.configured?'请在项目中添加要跟进的 GitHub 仓库。':board.running?'正在读取 GitHub PR…':'当前筛选下没有 PR。'}</p>`}</section>
