@@ -160,7 +160,7 @@ function applyRowSearch() {
     }
   }
 }
-const searchable=pr=>escape([pr.repo+'#'+pr.number,pr.title,pr.author,pr.headRef].filter(Boolean).join(' ').toLowerCase());
+const searchable=(pr,...extra)=>escape([pr.repo+'#'+pr.number,pr.title,pr.author,pr.headRef,...extra].filter(Boolean).join(' ').toLowerCase());
 const confirmUI=message=>confirm(translate(message));
 function hero(title, description, right = '') {
   return `<div class="hero"><div><h1>${title}</h1><p>${description}</p></div>${right}</div>`;
@@ -493,16 +493,17 @@ function reviewDayPage() {
     const status=ended(row)?row.state==='MERGED'?'已合并':'已关闭':row.stale?'待核对':row.ready?'可合并':merges[row.merge];
     const kind=ended(row)?'closed':row.stale||row.merge==='unknown'?'checking':row.ready?'approved':row.merge==='conflicting'?'error':'watching';
     const source=row.slackSource;
+    const sourceLabel=source?'Slack: #'+escape(source.channel):'';
     const slackURL=/^https:\/\/[a-zA-Z0-9-]+\.slack\.com\/archives\/[CG][A-Z0-9]+\/p\d+$/.test(source?.url || '')?escape(source.url):'';
     const tracked=state.pullRequests.find(item=>item.id===row.id && item.head===row.head);
     const queued=tracked && ['queued','checking','ready'].includes(tracked.phase) && state.quotaExempt.includes(row.id);
-    return `<tr data-search="${searchable(row)}">
+    return `<tr data-search="${searchable(row,source && 'slack:#'+source.channel,source && 'slack:'+source.channel,source?.name)}">
       <td><input type="checkbox" data-review-day-select="${escape(row.id)}" aria-label="${escape(label(row))}" ${reviewDaySelection.has(row.id)?'checked':''}></td>
       <td><a class="pr-title" href="${link}" target="_blank" rel="noreferrer" data-no-translate>${escape(row.title)} ↗</a>
         <div class="pr-meta">${escape(label(row))}${row.author?' · @'+escape(row.author):''} · ${escape(row.baseRef)}</div>
         ${action(row.removed?'恢复显示':'移除','review-day-remove',row.id,'ghost review-day-row-remove')}</td>
-      <td>${source?`${slackURL?`<a href="${slackURL}" target="_blank" rel="noreferrer">Slack ↗</a>`:'Slack'}
-        ${row.githubSource?' · GitHub':''}<div class="pr-meta">${escape(source.name || '')} · #${escape(source.channel)}</div>`:'GitHub'}</td>
+      <td>${source?`${slackURL?`<a href="${slackURL}" target="_blank" rel="noreferrer" data-no-translate>${sourceLabel} ↗</a>`:sourceLabel}
+        ${row.githubSource?' · GitHub':''}${source.name?`<div class="pr-meta">${escape(source.name)}</div>`:''}`:'GitHub'}</td>
       <td>${row.changedLines ?? '—'}</td>
       <td>${row.approved?'<span class="chip approved">已批准</span>':'待审查'}
         ${row.draft?'<span class="chip draftPR">Draft PR</span>':''}
@@ -526,13 +527,14 @@ function reviewDayPage() {
   const refresh=`<button type="button" class="button primary" data-action="review-day-sync" ${board.discovering?'disabled':''}>
     ${board.discovering?'正在收录 PR':'手动收录 PR'}</button>`;
   const slack=board.slack;
-  const sources=board.slackWorkspaces.length?`<details class="panel review-day-source" ${slack.enabled?'open':''}><summary>Slack PR 来源</summary>
+  const slackStatus=!slack.enabled?'Slack 收录未开启':slack.lastSync?'上次 Slack 同步 '+when(slack.lastSync):'等待首次 Slack 同步';
+  const sources=board.slackWorkspaces.length?`<details class="panel review-day-source" ${slack.enabled?'open':''}>
+    <summary>Slack PR 来源 <span class="description">· ${slackStatus}</span></summary>
     <form class="form" data-form="review-day-slack">
       <label><input name="enabled" type="checkbox" ${slack.enabled?'checked':''}>同步 Slack 频道里的 PR</label>
       <label>Slack 工作区<select name="workspace">${board.slackWorkspaces.map(item=>`<option value="${escape(item.workspace)}" ${slack.workspace===item.workspace?'selected':''}>${escape(item.name)}</option>`).join('')}</select></label>
       <label>Slack 频道 <small>频道名称或 ID</small><input name="channel" value="${escape(slack.channel)}" required></label>
       <div><button class="button">保存 Slack 来源</button></div>
-      ${slack.lastSync?`<small>上次 Slack 同步 ${when(slack.lastSync)}</small>`:''}
     </form></details>`:'';
   return hero('Review Day','手动收录小 PR 和已批准未合并的 PR。已收录的状态会自动更新。',refresh)+sources+
     (board.error?`<p class="notice">${escape(board.error)}</p>`:'')+

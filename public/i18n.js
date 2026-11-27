@@ -14,6 +14,7 @@ const phrases = {
   'Slack PR 来源':'Slack PR source','同步 Slack 频道里的 PR':'Import PRs shared in a Slack channel',
   'Slack 工作区':'Slack workspace','Slack 频道':'Slack channel','频道名称或 ID':'Channel name or ID',
   '保存 Slack 来源':'Save Slack source','已保存 Slack 来源':'Saved Slack source','上次 Slack 同步':'Last Slack sync',
+  'Slack 收录未开启':'Slack import is off','等待首次 Slack 同步':'Waiting for the first Slack sync',
   '请选择 Slack 工作区并输入频道名称或 ID':'Choose a Slack workspace and enter a channel name or ID.',
   '选择可见 PR':'Select visible PRs','移除已选':'Remove selected','恢复已选':'Restore selected','来源':'Source',
   'CI 失败':'CI failed','CI 通过':'CI passed','CI 进行中':'CI running','CI 待核对':'CI unconfirmed',
@@ -241,12 +242,14 @@ const phrases = {
   '候选修复已部署并通过健康检查':'Repair deployed and passed its health check',
 };
 const escaped = value => value.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
-const pattern = new RegExp(Object.keys(phrases).sort((a,b)=>b.length-a.length).map(escaped).join('|'),'g');
+const pattern = new RegExp(Object.keys(phrases).filter(key=>key.length>1).sort((a,b)=>b.length-a.length).map(escaped).join('|'),'g');
 let language='zh';
 const originals=new WeakMap();
 export function setLanguage(value) { language=value; }
 export function translate(value) {
   if (typeof value!=='string' || language!=='en') return value;
+  const label=value.trim();
+  if (Object.hasOwn(phrases,label)) return value.replace(label,phrases[label]);
   return value
     .replace(/最近 (\d+) 天创建且最多 (\d+) 行的小 PR，以及所有已批准未合并的 PR。/g,'PRs opened in the past $1 days with up to $2 changed lines, plus all approved and unmerged PRs.')
     .replace(/(\d+) 个 PR 符合自动处理条件/g,'$1 PRs eligible for automatic review')
