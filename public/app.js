@@ -711,7 +711,7 @@ function reviewDayDateTimeFields(name, title, value) {
 function reviewDayWindowMarkup(board) {
   const window=board.window;
   if (!window) return '';
-  const statuses={unset:'尚未设置窗口',scheduled:'等待窗口开始',active:'正在自动收录',ended:'窗口已结束，自动收录已停止'};
+  const statuses={unset:'尚未设置窗口',scheduled:'等待窗口开始',active:'正在同步 PR',ended:'窗口已结束，PR 同步已停止'};
   const reportStatuses={pending:'报告已排队',running:'正在生成报告',blocked:'报告生成受阻',published:'报告已发布'};
   const jobRows=(board.reports || []).map(job=>`<li>${reportStatuses[job.status]} · ${when(job.requestedAt)}
     ${job.partial?' · 阶段报告':''} ${job.url?`<a href="${escape(job.url)}" target="_blank" rel="noreferrer">查看报告 ↗</a>`:''}
@@ -790,7 +790,9 @@ function reviewDayPage() {
           action('提醒作者查看 CI','review-day-ci',row.id,'ghost')):''}`}</div></td>
       </tr>`;
   }).join('');
-  const refresh=`<button type="button" class="button primary" data-action="review-day-sync" ${board.discovering?'disabled':''}>
+  const canSync=board.window?.windowActive && !board.discovering;
+  const refresh=`<button type="button" class="button primary" data-action="review-day-sync" ${canSync?'':'disabled'}
+    ${board.window?.windowActive?'':`title="${translate('只能在 Review Day 时间窗口内同步 PR')}"`}>
     ${board.discovering?'正在收录 PR':'手动收录 PR'}</button>`;
   const slack=board.slack;
   const slackStatus=!slack.enabled?'Slack 收录未开启':!slack.windowActive?'当前不在收录时段':

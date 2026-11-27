@@ -13,8 +13,7 @@ import { saveConnection } from './connection-config.mjs';
 import { nextApproval } from './approval.mjs';
 import { approvalReviewNotes, nextApprovalReviews, refreshApprovalReviews } from './approval-reviews.mjs';
 import { analyzeReviewDayCI, askReviewDayRebase, assignedPRSnapshot, importReviewDaySlack, removeReviewDayRows, reviewDaySnapshot,
-  reviewDaySlackConfig, reviewDaySlackOutbox, reviewDaySlackReceipt, saveReviewDaySlack, syncAssignedPRs, syncReviewDay,
-  syncReviewDayAutomatically } from './review-day.mjs';
+  reviewDaySlackConfig, reviewDaySlackOutbox, reviewDaySlackReceipt, saveReviewDaySlack, syncAssignedPRs, syncReviewDay } from './review-day.mjs';
 import { pendingReviewDayReport, queueReviewDayReport, reviewDayReportActive, reviewDayWindow, saveReviewDayWindow, updateReviewDayReport } from './review-day-window.mjs';
 import { runBackground } from './background.mjs';
 import { actOnCIIncident, ciIncidentSnapshot, jiraConfigFor, nextRequiredCIScan, pendingCIJira, saveCIJira, scanRequiredCI, updateCIJira } from './ci-incidents.mjs';
@@ -110,7 +109,7 @@ async function requestReviewDayReport(manual=false) {
 async function route(action, input) {
   if (action==='ci-jira-settings') { saveCIJira(input); return; }
   if (action==='ci-jira-receipt') { updateCIJira(input); return; }
-  if (action==='review-day-window') { saveReviewDayWindow(input); background(syncReviewDayAutomatically); return; }
+  if (action==='review-day-window') { saveReviewDayWindow(input); background(syncReviewDay); return; }
   if (action==='review-day-report') { await requestReviewDayReport(true); return; }
   if (action==='review-day-report-receipt') { updateReviewDayReport(input); return; }
   if (action==='ci-incident-action') { await actOnCIIncident(input.id,input.kind); return; }
@@ -121,7 +120,11 @@ async function route(action, input) {
     return;
   }
   if (action==='approval-review-refresh') { await refreshApprovalReviews(input.id,input.force===true); return; }
-  if (action==='review-day-sync') { background(syncReviewDay,true); return; }
+  if (action==='review-day-sync') {
+    if (!reviewDayWindow().windowActive) throw Error('只能在 Review Day 时间窗口内同步 PR');
+    background(syncReviewDay,true);
+    return;
+  }
   if (action==='assigned-sync') { background(syncAssignedPRs); return; }
   if (action==='review-day-conflict') { await askReviewDayRebase(input.id,input.kind); return; }
   if (action==='review-day-ci-plan') { await analyzeReviewDayCI(input.id); return; }
@@ -400,7 +403,7 @@ createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', (
   const jobs=[
     [poll,runtime.intervals.reviewSync,true],
     [pollAuthor,runtime.intervals.authorSync,true],
-    [syncReviewDayAutomatically,reviewDayPolicy.refreshMs,true],
+    [syncReviewDay,reviewDayPolicy.refreshMs,true],
     [requestReviewDayReport,Math.min(reviewDayPolicy.refreshMs,60000),true],
     [syncAssignedPRs,Math.max(300000,reviewDayPolicy.refreshMs),true],
     [nextAuthor,runtime.intervals.author],

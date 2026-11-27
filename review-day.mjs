@@ -18,7 +18,6 @@ const ciPassingSet=new Set(['SUCCESS','NEUTRAL','SKIPPED']);
 const inFlight = new Set();
 const status = { running: false, discovering:false, error: '' };
 const assignedStatus = { running:false,error:'' };
-let discoverPending=false;
 const key = (repo, number) => repo.toLowerCase() + '#' + number;
 const eligibleProject = repo => projectAllowed(repo,'review');
 const reviewerActivityAt = reviewer => reviewer.lastCommentAt > reviewer.lastReviewAt ? reviewer.lastCommentAt : reviewer.lastReviewAt;
@@ -135,11 +134,12 @@ async function targets(repo, cutoff) {
   return [...new Set(pages.flatMap(page=>page.items.map(item=>parsePR(item.html_url)?.number).filter(Boolean)))];
 }
 
-async function inspect(repo,numbers,now,assignee) {
+async function inspect(repo,numbers,now,assignee,isActive=()=>true) {
   const [owner,name]=repo.split('/');
   const rows=[];
   let batchSize=10;
   for (let offset=0;offset<numbers.length;) {
+    if (!isActive()) break;
     const batch=numbers.slice(offset,offset+batchSize);
     const aliases=batch.map(n=>`p${n}:pullRequest(number:${n}){
       number title url state isDraft createdAt updatedAt mergedAt mergedBy{login} additions deletions headRefOid baseRefName mergeable mergeStateStatus
@@ -264,18 +264,20 @@ export async function syncAssignedPRs() {
 function savedRows() {
   return new Map((get(boardBucket,'current')?.rows || []).map(row=>[row.id,row]));
 }
-export async function syncReviewDay(discover = true,windowId) {
-  const currentWindow=()=>{const window=reviewDayWindow();return !windowId || (window.windowActive && window.id===windowId);};
-  if (!currentWindow()) return;
-  if (status.running) { if (discover && !windowId) discoverPending=true; return; }
+export async function syncReviewDay(manual=false) {
+  const window=reviewDayWindow();
+  if (!window.windowActive || status.running) return;
+  const currentWindow=()=>{
+    const current=reviewDayWindow();
+    return current.windowActive && current.id===window.id;
+  };
   const projects=projectList();
   if (!projects.length) {status.error='';return;}
   const existing=get(boardBucket,'current');
   const rows=savedRows();
   const slack=reviewDaySlackConfig();
-  if (!discover && ![...rows.values()].some(row=>visibleSource(row,slack) && !get('reviewDayRemoved',row.id))) return;
   status.running=true;
-  status.discovering=discover;
+  status.discovering=true;
   try {
     const now=Date.now();
     const cutoff=new Date(now-windowMs).toISOString().slice(0,10);
@@ -284,16 +286,15 @@ export async function syncReviewDay(discover = true,windowId) {
       if (!currentWindow()) return;
       const tracked=[...rows.values()].filter(row=>row.repo.toLowerCase()===repo.toLowerCase() &&
         visibleSource(row,slack) && !get('reviewDayRemoved',row.id) && (!row.private || settings().private));
-      if (!discover && !tracked.length) continue;
       try {
-        const candidates=discover?await targets(repo,cutoff):[];
+        const candidates=await targets(repo,cutoff);
         const numbers=[...new Set([...tracked.map(row=>row.number),...candidates])];
-        const window=windowId && reviewDayWindow(now);
-        for (const row of await inspect(repo,numbers,now)) {
-          if (!currentWindow()) return;
+        const inspected=await inspect(repo,numbers,now,undefined,currentWindow);
+        if (!currentWindow()) return;
+        for (const row of inspected) {
           const previous=rows.get(row.id);
-          const inWindow=at=>at>=window?.windowStart && at<window?.windowEnd;
-          if (window && !previous && !inWindow(row.created) && !row.reviewEvents.some(event=>event.bindingApproval && inWindow(event.at))) continue;
+          const inWindow=at=>at>=window.windowStart && at<window.windowEnd;
+          if (!manual && !previous && !inWindow(row.created) && !row.reviewEvents.some(event=>event.bindingApproval && inWindow(event.at))) continue;
           if (get('reviewDayRemoved',row.id) || (!previous && (row.draft || row.state!=='OPEN' || (!row.small && !row.approved)))) continue;
           rows.set(row.id,{...previous,...row,
             githubSource:Boolean(previous?.githubSource || !previous?.slackSource || candidates.includes(row.number)),stale:false});
@@ -311,17 +312,11 @@ export async function syncReviewDay(discover = true,windowId) {
       if (row.slackSource || !previous) rows.set(row.id,previous?{...previous,slackSource:row.slackSource}:row);
     }
     const at=failures.length===projects.length?existing?.at || '':time();
-    put(boardBucket,'current',{at,discovery:discover && failures.length<projects.length ? at : existing?.discovery || '',rows:[...rows.values()]});
+    put(boardBucket,'current',{at,discovery:failures.length<projects.length ? at : existing?.discovery || '',rows:[...rows.values()]});
   } finally {
     status.running=false;
     status.discovering=false;
-    if (discoverPending) { discoverPending=false; void syncReviewDay(true); }
   }
-}
-
-export async function syncReviewDayAutomatically() {
-  const window=reviewDayWindow();
-  if (window.windowActive) await syncReviewDay(true,window.id);
 }
 
 export function removeReviewDayRows(ids, removed=true) {
@@ -400,7 +395,7 @@ export async function importReviewDaySlack({workspace,channel,links,through,comp
       cutoff>Date.now()+60000 || cutoff<start || cutoff>end) throw Error('Slack PR 来源参数无效');
   const sourceName=localConfig.slackAccounts.find(account=>account.workspace===workspace)?.name;
   const automaticSince=config.automaticSince || config.since || through;
-  if (!config.automaticSince) put(boardBucket,'slack',{enabled:true,workspace,channel,automaticSince,startTime:config.startTime,endTime:config.endTime});
+  const sameWindow=latest=>latest.enabled && latest.windowActive && cursorKey(latest)===cursorKey(config);
   const selected=new Map(projectList().map(repo=>[repo.toLowerCase(),repo]));
   const sources=new Map();
   const firstShares=new Map();
@@ -428,10 +423,12 @@ export async function importReviewDaySlack({workspace,channel,links,through,comp
   const inspected=[];
   for (const repo of selected.values()) {
     const numbers=[...sources.values()].filter(row=>row.repo.toLowerCase()===repo.toLowerCase()).map(row=>row.number);
-    inspected.push(...await inspect(repo,numbers,Date.now()));
+    if (!sameWindow(reviewDaySlackConfig())) return;
+    inspected.push(...await inspect(repo,numbers,Date.now(),undefined,()=>sameWindow(reviewDaySlackConfig())));
   }
   const latest=reviewDaySlackConfig();
-  if (!latest.enabled || !latest.windowActive || cursorKey(latest)!==cursorKey(config) || latest.windowStart!==config.windowStart) return;
+  if (!sameWindow(latest)) return;
+  if (!latest.automaticSince) put(boardBucket,'slack',{enabled:true,workspace,channel,automaticSince,startTime:config.startTime,endTime:config.endTime});
   const rows=savedRows();
   for (const row of inspected) {
     const previous=rows.get(row.id);
@@ -475,9 +472,9 @@ const activeSlackTask=(task,config)=>config.enabled && task.workspace===config.w
 
 export function reviewDaySlackOutbox() {
   const config=reviewDaySlackConfig();
-  if (!config.enabled) return [];
+  if (!config.enabled || !config.windowActive) return [];
   const rows=savedRows();
-  return list('reviewDaySlackWork').filter(task=>activeSlackTask(task,config) && (config.windowActive || task.seen) && !rows.get(task.pr)?.draft)
+  return list('reviewDaySlackWork').filter(task=>activeSlackTask(task,config) && !rows.get(task.pr)?.draft)
     .flatMap(task=>{
       const outcome=slackOutcome(task);
       const step=!task.seen?'seen':outcome && !task.replied?'reply':task.replied && !task.reacted?'react':
@@ -494,6 +491,11 @@ export async function reviewDaySlackReceipt({id,step}) {
   if (!task || !activeSlackTask(task,config)) return;
   if (step==='seen' && !task.seen) {
     if (!config.windowActive) return;
+    const canQueue=()=>{
+      const current=reviewDaySlackConfig();
+      return current.windowActive && cursorKey(current)===cursorKey(config) &&
+        activeSlackTask(task,current) && !get('reviewDaySlackWork',id)?.seen;
+    };
     const previous=savedRows().get(task.pr);
     if (!previous || get('reviewDayRemoved',task.pr) || !eligibleProject(previous.repo)) {
       put('reviewDaySlackWork',id,{...task,seen:true});
@@ -501,8 +503,7 @@ export async function reviewDaySlackReceipt({id,step}) {
     }
     if (!settings().scan) return;
     const [[row],account]=await Promise.all([inspect(previous.repo,[previous.number],Date.now()),viewer()]);
-    const current=reviewDaySlackConfig();
-    if (!current.windowActive || !activeSlackTask(task,current) || get('reviewDaySlackWork',id)?.seen) return;
+    if (!canQueue()) return;
     const pr=get('pr',task.pr);
     if (!row || row.state!=='OPEN' || row.draft || row.changedLines===0 || pr?.paused || row.author?.toLowerCase()===account.login?.toLowerCase() ||
         settings().ignore.some(login=>login.toLowerCase()===row.author?.toLowerCase())) {
@@ -510,7 +511,8 @@ export async function reviewDaySlackReceipt({id,step}) {
       return;
     }
     const outcome=row.merge==='conflicting'?'conflict':row.changedLines>settings().autoReviewMaxLines?'manual review needed':'';
-    const trigger=outcome?'':await enqueueManual(row.url,false,row.repo,{id,at:task.at});
+    const trigger=outcome?'':await enqueueManual(row.url,false,row.repo,{id,at:task.at},{canQueue});
+    if (!trigger && !canQueue()) return;
     const head=trigger?get('pr',task.pr)?.head:row.head;
     put('reviewDaySlackWork',id,{...task,seen:true,head,trigger,outcome});
     if (trigger) void nextReview();

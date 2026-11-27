@@ -203,7 +203,8 @@ assert.equal(history.reviewedRows([{...one,phase:'merged'}])[0].phase,'merged');
 checks.push('persisted review history, ordering, removal, restore, and sent receipts');
 
 const {assignedRecommendation,authorFollowup,bindingApproval,hasBindingApproval,mergeReady,recentReviewers,requiredReviewDayCI,
-  reviewDaySlackConfig,reviewDaySnapshot,saveReviewDaySlack}=await import('./review-day.mjs');
+  importReviewDaySlack,reviewDaySlackConfig,reviewDaySlackOutbox,reviewDaySlackReceipt,reviewDaySnapshot,saveReviewDaySlack,
+  syncReviewDay}=await import('./review-day.mjs');
 const clean={approved:true,merge:'clear',mergeState:'CLEAN',ci:'passed'};
 assert.equal(mergeReady(clean),true);
 for (const blocked of [{decision:'CHANGES_REQUESTED'},{authorFollowup:{url:'thread'}},{draft:true},{fullMissing:true},
@@ -315,6 +316,30 @@ assert.equal(reviewDaySlackConfig().endTime,'17:00');
 assert.throws(()=>saveReviewDaySlack({enabled:true,workspace:'T1234',channel:'reviews',startTime:'29:30'}));
 checks.push('Slack window bounds, configuration, source pruning, and draft exclusion');
 
+const shutdownWindow=saveReviewDayWindow({timezone:'UTC',startLocal:'2020-01-02T08:00',endLocal:'2020-01-02T12:00'});
+store.put('reviewDayBoard','slack',{enabled:true,workspace:'T1234',channel:'reviews',automaticSince:shutdownWindow.windowStart});
+const pendingSlack={id:'fixture-reply',workspace:'T1234',channel:'reviews',channelId:'C1234',pr:repo+'#1',
+  ts:'1577959200.000000',at:'2020-01-02T10:00:00.000Z',url:'https://github.com/'+repo+'/pull/1',seen:true,outcome:'approved'};
+store.put('reviewDaySlackWork',pendingSlack.id,pendingSlack);
+const pendingSeen={...pendingSlack,id:'fixture-seen',seen:false};
+store.put('reviewDaySlackWork',pendingSeen.id,pendingSeen);
+const savedBoard=store.get('reviewDayBoard','current');
+const now=Date.now;
+try {
+  Date.now=()=>Date.parse(shutdownWindow.windowEnd)-1;
+  assert.deepEqual(reviewDaySlackOutbox().map(item=>item.step).sort(),['reply','seen']);
+  Date.now=()=>Date.parse(shutdownWindow.windowEnd);
+  await syncReviewDay();
+  await importReviewDaySlack({workspace:'T1234',channel:'reviews',through:shutdownWindow.windowEnd,links:[]});
+  assert.equal(reviewDaySlackConfig().since,'');
+  assert.deepEqual(reviewDaySlackOutbox(),[]);
+  await reviewDaySlackReceipt({id:pendingSeen.id,step:'seen'});
+  assert.deepEqual(store.get('reviewDaySlackWork',pendingSeen.id),pendingSeen);
+  assert.deepEqual(store.get('reviewDayBoard','current'),savedBoard);
+} finally {
+  Date.now=now;
+}
+checks.push('Review Day stops GitHub and Slack sync at the exclusive end');
 
 const network=createServer();
 await new Promise(resolve=>network.listen(0,'127.0.0.1',resolve));
@@ -363,6 +388,10 @@ try {
   assert.deepEqual(Object.keys(bridge).sort(),['nonce','reviewDay','slackSeen']);
   assert.equal(bridge.nonce,result.nonce);
   assert.deepEqual(bridge.reviewDay.slack,result.reviewDay.slack);
+  const stopped=await fetch(base+'/api/review-day-sync',{method:'POST',
+    headers:{'content-type':'application/json','x-reviewer-token':result.nonce},body:'{}'});
+  assert.equal(stopped.status,400);
+  assert.match((await stopped.json()).error,/只能在 Review Day 时间窗口内同步 PR/);
   const preferences=await fetch(base+'/api/preferences',{method:'POST',
     headers:{'content-type':'application/json','x-reviewer-token':result.nonce},
     body:JSON.stringify({filter:'quotaFree',reviewDaySort:'review',reviewDaySortReverse:true,view:'assigned',

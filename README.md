@@ -27,7 +27,7 @@ The PR lists accept filters such as `is:open ci:failed -is:draft` and `assignee:
 
 Set `repositoryPolicies[repo].ciTriage.fixHeadRepo` to a fork owned by the authenticated GitHub user to enable verified repair PRs. The repair must reproduce on the current target branch and pass after the patch. Configure the Jira site, project, and issue type in **Failed CI**. The Codex automation creates queued Jira issues using its connected Atlassian account.
 
-**Review Day** uses a single explicit start and end date and an IANA time zone. Enter the date and time in 24-hour format. Automatic GitHub discovery and Slack intake stop when the window ends. Existing rows and reports remain visible. Configure the instructions wiki, destination page, repository, and display name to queue an automatic end-of-window report or request one manually. A manual report during the window covers the elapsed part. The local service queues the task, and the Codex automation collects evidence and publishes using its connected accounts.
+**Review Day** uses a single explicit start and end date and an IANA time zone. Select the dates and times in 24-hour format. GitHub discovery, tracked PR refresh, manual imports, and Slack PR intake and acknowledgements operate only during this window. Existing rows and reports remain visible after it ends. Configure the instructions wiki, destination page, repository, and display name to queue an automatic end-of-window report or request one manually. A manual report during the window covers the elapsed part. The local service queues the task, and the Codex automation collects evidence and publishes using its connected accounts.
 
 ## Local configuration
 
@@ -66,7 +66,7 @@ Use **Review profile** to edit rules and accept or reject suggestions. Feedback 
 
 ## Review Day
 
-Use **Import PRs** to collect open PRs created in the last 14 days with up to 100 changed lines, plus approved and unmerged PRs of any age. The defaults can be changed in `runtime.reviewDay`. Reviewer periodically refreshes PRs already on the board.
+During the window, use **Import PRs** to collect open PRs created in the last 14 days with up to 100 changed lines, plus approved and unmerged PRs of any age. Change the defaults in `runtime.reviewDay`. Automatic discovery qualifies new rows through their creation or binding approval in the window. Reviewer also refreshes PRs already on the board during the window.
 
 Draft PRs are excluded from GitHub and Slack intake. A tracked PR is hidden while it is a draft and can reappear after it is marked ready for review.
 
@@ -84,7 +84,7 @@ New requests in the configured review channel can enter the priority review queu
 
 Select **Requests without quota limit** in the review queue to see these requests and their outcomes while the PRs are still open. Review Day links admitted Slack requests directly to this view.
 
-The daily Slack window defaults to 08:00 through 08:00 the next day in the configured quota time zone. Edit **Start time** and **End time** to change it. Only messages in that window are read and displayed. Slack-only entries outside the window drop off the board. Entries also collected from GitHub stay under their GitHub source.
+Slack channel intake uses the same explicit window as GitHub. Slack-only entries outside the selected window drop off the board. Entries also collected from GitHub stay under their GitHub source.
 
 **Analyze CI scope** uses the current PR file list and repository policy to suggest a validation scope. Check how your repository's skip label affects smoke coverage. Configure `repositoryPolicies.<repo>.skip.smokePattern` and `smokeBlockPattern` to specify the lightweight and full-validation boundaries. Before asking an author about conflicts or CI, Reviewer checks the current head and status.
 

@@ -90,7 +90,7 @@ export function trigger(target, event) {
     notify(target.repo+'#'+target.number+' · 作者再次 @ 你');
   }
 }
-export async function enqueueManual(value,urgent = false,selectedRepo,channelEvent,{assigned=false} = {}) {
+export async function enqueueManual(value,urgent = false,selectedRepo,channelEvent,{assigned=false,canQueue=()=>true} = {}) {
   const input=String(value ?? '').trim();
   const number=input.match(/^#?([1-9]\d{0,8})$/)?.[1];
   const repos=number ? projectRepos('review') : [];
@@ -100,6 +100,7 @@ export async function enqueueManual(value,urgent = false,selectedRepo,channelEve
   if (!allowed(target.repo)) throw Error('请先在设置里添加该仓库');
   const key=keyFor(target);
   const [remote,account]=await Promise.all([pull(target.repo,target.number),status.login ? {login:status.login} : viewer()]);
+  if (!canQueue()) return false;
   const pr=get('pr',key);
   if (!allowed(target.repo)) throw Error('请先在设置里添加该仓库');
   if (remote.state!=='open' || remote.draft) throw Error('只能审查开放且非 Draft 的 PR');
