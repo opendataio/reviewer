@@ -1,0 +1,219 @@
+import { createHash } from 'node:crypto';
+import { gh, pull, viewer } from './github.mjs';
+import { requiredFailures } from './approval.mjs';
+import { repairTrackedCI, reviewRequiredFailures } from './author.mjs';
+import { get, list, log, put, settings, time } from './store.mjs';
+import { projectAllowed, projectDays } from './projects.mjs';
+import { trackingTrigger } from './review-policy.mjs';
+import { repositoryPolicy } from './local-config.mjs';
+
+const scans=new Map(),actions=new Set();
+const scanAge=6*60000;
+const keepAge=30*86400000;
+const key=(...parts)=>createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0,24);
+const clean=value=>String(value || '').replace(/[^\x20-\x7e]|[<>`@;]/g,'').trim();
+const keyFor=pr=>pr.repo.toLowerCase()+'#'+pr.number;
+const available=pr=>projectAllowed(pr.repo,'review') || projectAllowed(pr.repo,'author');
+const currentOpen=pr=>!pr.paused && !['closed','merged','old','draftPR','private','ignored'].includes(pr.phase) &&
+  Date.parse(pr.remoteUpdated || pr.updated)>=Date.now()-projectDays(pr.repo)*86400000;
+
+export function incidentIdentity(pr,check) {
+  const origin=check.conclusion.origin;
+  const kind=origin==='transient'?'flaky':check.signature || origin==='pr'?'failure':'unknown';
+  const signature=check.signature || (origin==='transient'?check.conclusion.reason:'');
+  return {kind,signature,id:key(pr.repo.toLowerCase(),check.name,check.test || check.step || '',signature || check.url || pr.id)};
+}
+
+export function ciReminderText(check) {
+  const name=clean(check.name).slice(0,90);
+  const cause=check.conclusion;
+  const path=clean(cause.changedFile).match(/^[A-Za-z0-9_./-]{1,100}$/)?.[0];
+  const lead=name?`The required check ${name} failed.`:'A required CI check failed.';
+  const hint=cause.action==='retried'?'It looks transient, so I requested a rerun.':
+    cause.origin==='transient'?'The log points to a runner or network error.':
+    cause.origin==='base'?'The target branch hit the same error, so this may be unrelated.':
+    cause.origin==='shared'?'Other PRs hit the same error, so this may be unrelated.':
+    cause.origin==='pr'?path?`It looks related to this PR. Could you check the change in ${path}?`:
+      'It may be related to this PR. Could you check the failing step?':
+      /L2 performance verification FAILED/i.test(check.signature || '')?
+        'The L2 performance check failed. I could not confirm whether it is related to this PR.':
+      check.signature?'The failing step is in the build log. I could not confirm whether it is related to this PR.':
+        'Could you take a look? I could not confirm the cause yet.';
+  return lead+' '+hint;
+}
+
+async function context(target,checks) {
+  const {repo,number}=target;
+  const first=await pull(repo,number);
+  if (!available(target) || first.state!=='open' || first.draft || first.head.sha!==target.head ||
+      (first.base.repo.private && !settings().private)) return null;
+  const currentChecks=checks ?? await requiredFailures(target);
+  if (!currentChecks) throw Error('无法读取必需 CI 状态');
+  const [base,files]=currentChecks.length?await Promise.all([
+    gh(`repos/${repo}/git/ref/heads/${encodeURIComponent(first.base.ref)}`),
+    gh(`repos/${repo}/pulls/${number}/files?per_page=100`,undefined,true).then(pages=>pages.flat()),
+  ]):[null,[]];
+  const pr={...target,id:keyFor(target),author:first.user.login,baseRef:first.base.ref,baseSha:base?.object?.sha,
+    private:first.base.repo.private,files:files.map(file=>file.filename)};
+  return {pr,checks:currentChecks,files};
+}
+
+function notifyAllowed(pr) {
+  const config=settings();
+  const tracked=get('pr',pr.id);
+  return config.scan && config.reviewMode==='running' && config.mode==='auto' &&
+    trackingTrigger(tracked) && currentOpen(tracked) && tracked.head===pr.head && projectAllowed(pr.repo,'review') &&
+    !config.ignore.some(login=>login.toLowerCase()===pr.author.toLowerCase());
+}
+
+async function notifyFailure(pr,check) {
+  if (!notifyAllowed(pr)) return;
+  const id=key(pr.id,pr.head,check.name,check.url);
+  if (get('ciReminderReceipt',id)?.url) return;
+  const draft=get('draft',pr.id);
+  if (draft?.head===pr.head && draft.state==='sent' && draft.failedRequired?.some(item=>item.url===check.url && item.name===check.name)) return;
+  const marker='<!-- local-reviewer-ci:'+id+' -->';
+  const endpoint=`repos/${pr.repo}/issues/${pr.number}/comments`;
+  const [current,live,account,comments]=await Promise.all([
+    pull(pr.repo,pr.number),requiredFailures(pr),viewer(),gh(endpoint+'?per_page=100',undefined,true),
+  ]);
+  if (!notifyAllowed(pr) || current.state!=='open' || current.draft || current.head.sha!==pr.head ||
+      (current.base.repo.private && !settings().private) || !live?.some(item=>item.url===check.url && item.name===check.name) ||
+      account.login.toLowerCase()===current.user.login.toLowerCase()) return;
+  const existing=comments.flat().find(comment=>comment.user?.login?.toLowerCase()===account.login.toLowerCase() && comment.body?.includes(marker));
+  const sent=existing || await gh(endpoint,{body:ciReminderText(check)+'\n\n'+marker});
+  if (sent?.html_url) put('ciReminderReceipt',id,{url:sent.html_url,at:time()});
+}
+
+export async function scanRequiredCI(target,{notify=true,force=false}={}) {
+  const id=keyFor(target);
+  if (scans.has(id)) return scans.get(id);
+  const task=(async()=>{
+    const previous=get('ciScan',id);
+    put('ciScan',id,{...previous,attempted:time()});
+    const result=await context(target);
+    if (!result) return [];
+    const {pr,checks,files}=result;
+    const fingerprint=key(pr.head,pr.baseSha,checks);
+    const cached=!force && previous?.fingerprint===fingerprint && Date.now()-Date.parse(previous.checked)<30*60000;
+    const findings=cached?previous.findings:await reviewRequiredFailures(pr,checks,files,()=>Boolean(notify && notifyAllowed(pr)));
+    const current=await pull(pr.repo,pr.number);
+    if (current.head.sha!==pr.head || current.state!=='open' || current.draft) return [];
+    const observedAt=time();
+    put('ciScan',id,{attempted:observedAt,checked:cached?previous.checked:observedAt,fingerprint,findings,rollup:target.ciRollup,head:pr.head});
+    const active=new Set();
+    for (const check of findings) {
+      const group=incidentIdentity(pr,check);
+      const occurrence=key(group.id,pr.id,pr.head);
+      active.add(occurrence);
+      put('ciOccurrence',occurrence,{...group,id:occurrence,group:group.id,repo:pr.repo,number:pr.number,head:pr.head,
+        baseRef:pr.baseRef,baseSha:pr.baseSha,private:pr.private,pr:pr.id,check,active:true,at:observedAt});
+    }
+    for (const old of list('ciOccurrence').filter(row=>row.pr===id && row.active && !active.has(row.id)))
+      put('ciOccurrence',old.id,{...old,active:false});
+    if (notify && findings.length) {
+      const selected=findings.find(item=>item.conclusion.origin==='pr') || findings[0];
+      await notifyFailure(pr,selected);
+    }
+    return findings;
+  })();
+  scans.set(id,task);
+  try {return await task;} finally {scans.delete(id);}
+}
+
+export async function nextRequiredCIScan(busy=[]) {
+  if (!settings().scan || scans.size) return;
+  const candidates=[...new Map([...list('own').filter(pr=>settings().authorEnabled && projectAllowed(pr.repo,'author')),
+    ...list('pr').filter(pr=>trackingTrigger(pr) && projectAllowed(pr.repo,'review'))].map(pr=>[pr.id,pr])).values()]
+    .filter(pr=>pr.head && currentOpen(pr) && !busy.includes(pr.id))
+    .map(pr=>{
+      const previous=get('ciScan',pr.id);
+      const hot=['ERROR','FAILURE'].includes(pr.ciRollup) && (previous?.rollup!==pr.ciRollup || previous?.head!==pr.head);
+      return {pr,at:Date.parse(previous?.attempted) || 0,hot};
+    })
+    .filter(item=>Date.now()-item.at>=(item.hot?45000:scanAge))
+    .sort((a,b)=>Number(b.hot)-Number(a.hot) || a.at-b.at);
+  if (candidates.length) await scanRequiredCI(candidates[0].pr);
+}
+
+function jiraConfigFor(repo) {
+  const jira=repositoryPolicy(repo)?.ciTriage?.jira;
+  if (!jira || !/^https:\/\/[\w-]+\.atlassian\.net$/i.test(jira.url) || !/^[A-Z][A-Z0-9_]{1,30}$/.test(jira.project) ||
+      !jira.issueType || !process.env.REVIEWER_JIRA_EMAIL || !process.env.REVIEWER_JIRA_TOKEN) return null;
+  return jira;
+}
+
+export function ciIncidentSnapshot() {
+  const latestPRs=new Map([...list('own'),...list('pr')].map(pr=>[pr.id,pr]));
+  const rows=list('ciOccurrence').filter(row=>available(row) && (!row.private || settings().private) &&
+    Date.parse(row.at)>Date.now()-keepAge).map(row=>{
+    const pr=latestPRs.get(row.pr);
+    return {...row,active:row.active && (!pr || (pr.head===row.head && !['closed','merged'].includes(pr.phase)))};
+  });
+  const groups=Map.groupBy(rows,row=>row.group);
+  return [...groups].map(([id,rows])=>{
+    const latest=rows.slice().sort((a,b)=>b.at.localeCompare(a.at))[0];
+    const sharedFix=rows.find(row=>row.active && row.check.conclusion.onCurrentBase && row.check.test && !row.private);
+    return {id,repo:latest.repo,kind:latest.kind,signature:latest.signature,name:latest.check.name,at:latest.at,rows,
+      issue:get('ciTriageReceipt',id+':issue'),jira:get('ciTriageReceipt',id+':jira'),fix:get('ciTriageReceipt',id+':fix'),
+      canIssue:rows.every(row=>!row.private),canJira:Boolean(jiraConfigFor(latest.repo)),
+      canFix:Boolean(sharedFix && repositoryPolicy(latest.repo)?.ciTriage?.fixHeadRepo)};
+  }).sort((a,b)=>b.at.localeCompare(a.at));
+}
+
+function ticket(group) {
+  const summary='CI: '+(clean(group.name) || 'Required check failure')+' ['+group.id.slice(0,8)+']';
+  const prRows=[...new Map(group.rows.map(row=>[row.pr,row])).values()];
+  const tests=[...new Set(group.rows.map(row=>clean(row.check.test || row.check.step).slice(0,150)).filter(Boolean))];
+  // Public issues get links and scope, never private logs or raw CI output.
+  const lines=[`Required check: ${clean(group.name)}`,`Classification: ${group.kind}`,...tests.map(test=>'Failing step: '+test),'','Affected pull requests:',
+    ...prRows.flatMap(row=>[`https://github.com/${row.repo}/pull/${row.number}`,
+      /^https:\/\/(?:github\.com|buildkite\.com)\//i.test(row.check.url || '')?row.check.url:'']).filter(Boolean)];
+  return {summary:summary.slice(0,150),lines};
+}
+
+export async function actOnCIIncident(id,kind) {
+  const group=ciIncidentSnapshot().find(item=>item.id===id);
+  if (!group || !['issue','jira','fix'].includes(kind)) throw Error('CI 记录已变化，请刷新');
+  const receipt=id+':'+kind;
+  if (actions.has(receipt)) throw Error('正在创建 CI 修复任务');
+  if (get('ciTriageReceipt',receipt)?.url) return;
+  if (get('ciTriageReceipt',receipt)?.pending) throw Error('上次创建结果待核对');
+  actions.add(receipt);
+  try {
+    let url;
+    const {summary,lines}=ticket(group);
+    if (kind==='issue' && group.canIssue) {
+      put('ciTriageReceipt',receipt,{pending:true});
+      try { url=(await gh(`repos/${group.repo}/issues`,{title:summary,body:lines.join('\n')}))?.html_url; }
+      catch (error) {
+        if (/^GitHub (?:400|401|403|404|422)$|GitHub 暂时限制请求频率|GitHub REST 配额/.test(error.message))
+          put('ciTriageReceipt',receipt,{pending:false});
+        throw error;
+      }
+    } else if (kind==='jira' && group.canJira) {
+      const jira=jiraConfigFor(group.repo);
+      const description={type:'doc',version:1,content:lines.filter(Boolean).map(text=>({type:'paragraph',content:[{type:'text',text}]}))};
+      const authorization='Basic '+Buffer.from(process.env.REVIEWER_JIRA_EMAIL+':'+process.env.REVIEWER_JIRA_TOKEN).toString('base64');
+      put('ciTriageReceipt',receipt,{pending:true});
+      const response=await fetch(jira.url+'/rest/api/3/issue',{method:'POST',redirect:'error',signal:AbortSignal.timeout(20000),
+        headers:{authorization,'content-type':'application/json'},body:JSON.stringify({fields:{project:{key:jira.project},
+          issuetype:{name:jira.issueType},summary,description}})});
+      if (!response.ok) {
+        if (response.status<500) put('ciTriageReceipt',receipt,{pending:false});
+        throw Error('Jira HTTP '+response.status);
+      }
+      const added=await response.json();
+      if (/^[A-Z][A-Z0-9_]*-\d+$/.test(added.key)) url=jira.url+'/browse/'+added.key;
+    } else if (kind==='fix' && group.canFix) {
+      const row=group.rows.find(row=>row.active && row.check.conclusion.onCurrentBase && row.check.test && !row.private);
+      const current=await context(row);
+      if (!current?.checks.some(check=>check.url===row.check.url && check.name===row.check.name))
+        throw Error('PR 状态已变化，请先同步');
+      url=await repairTrackedCI(current.pr,row.check,row.signature,()=>available(row));
+    } else throw Error('请先配置此 CI 操作的目标或凭证');
+    if (!url) throw Error('CI 修复任务的创建结果待核对');
+    put('ciTriageReceipt',receipt,{url,at:time()});
+    log('已创建 CI 修复任务',group.rows[0].pr);
+  } finally {actions.delete(receipt);}
+}

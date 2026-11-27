@@ -1,4 +1,13 @@
 const phrases = {
+  '仅收录必需检查的失败。展开查看受影响的 PR、分类依据和修复入口。':'Only failed required checks. Expand a group for affected PRs, evidence, and repair actions.',
+  '疑似 Flaky':'Likely flaky','测试或构建失败':'Test or build failure','原因待确认':'Cause unconfirmed','个受影响的 PR':'affected PRs',
+  '仍记录为失败':'Last seen failing','非当前失败':'No longer current','查看失败日志':'Open failure log','目标分支检查':'Base branch run','其他 PR 检查':'Other PR run',
+  '创建 GitHub Issue':'Create GitHub issue','查看 GitHub Issue':'Open GitHub issue','提交修复 PR':'Submit fix PR','查看修复 PR':'Open fix PR',
+  '创建 Jira':'Create Jira issue','查看 Jira':'Open Jira issue','已创建 CI 修复任务':'Created CI follow-up',
+  '创建结果待核对':'Creation result needs verification','自动修复需能在目标分支复现，并配置可写 fork。':'Automatic repairs require a reproducible failure on the base branch and a writable fork.',
+  'Jira 需要配置项目和凭证。':'Configure a Jira project and credentials.','当前没有符合条件的 CI 记录。':'No matching CI findings.',
+  'Jira 凭证已配置':'Jira credentials configured','Jira 尚未连接':'Jira is not connected','检查必需 CI':'Check required CI',
+  '保存 Atlassian 邮箱和 API Token，并在本地项目的 ciTriage.jira 配置中指定 Jira 站点、项目和工单类型。':'Save an Atlassian email and API token. Set the Jira site, project, and issue type in the local ciTriage.jira policy.',
   '改动支持已处理':'Addressed in the diff','是否已处理待确认':'Needs verification','查看改动依据':'View diff evidence',
   '已核对处理结果':'Verified as addressed','后续事项已跟踪':'Follow-up tracked','合并顺序已明确':'Merge order documented',
   '有反馈待确认，可邀请该 reviewer 复审。':'Some feedback needs verification. Consider requesting another review.',

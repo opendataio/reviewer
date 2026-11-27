@@ -51,7 +51,15 @@ try {
       {resolved:false,outdated:true,text:'Please check the new path',url:'https://github.com/example/project/pull/2#discussion_r123'},
       {resolved:true,text:'Please check the old path',url:'https://github.com/example/project/pull/2#discussion_r124'},
     ]}]});
-  children.push(spawn(process.execPath,['server.mjs'],{stdio:'ignore',env:{...process.env,REVIEWER_NO_BACKGROUND:'1'}}));
+  put('ciOccurrence','fixture-run',{id:'fixture-run',group:'fixture-group',repo,number:1,pr:repo+'#1',head:'fixture-head',
+    at:new Date().toISOString(),active:true,kind:'flaky',signature:'econnreset',check:{name:'Required fixture',
+      url:'https://github.com/example/project/actions/runs/1/job/2',conclusion:{origin:'transient'}}});
+  await writeFile(join(temp,'gh'),`#!${process.execPath}
+if (!process.argv.includes('repos/example/project/issues')) process.exit(1);
+console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/3'}));
+`,{mode:0o700});
+  children.push(spawn(process.execPath,['server.mjs'],{stdio:'ignore',env:{...process.env,
+    PATH:temp+':'+process.env.PATH,REVIEWER_NO_BACKGROUND:'1'}}));
   const base='http://127.0.0.1:'+port;
   await until(()=>fetch(base+'/health').then(response=>response.ok));
   children.push(spawn(browser,['--headless=new','--remote-debugging-port=0','--user-data-dir='+join(temp,'chrome'),'--no-first-run','about:blank'],
@@ -142,6 +150,13 @@ try {
   assert.match(await evidence(),/Outdated/);
   assert.match(await evidence(),/Addressed in the diff/);
   assert.ok(await evaluate("Boolean(document.querySelector('[data-approval-review] a[href$=discussion_r123]'))"));
+  await evaluate("document.querySelector('#detail').close(); document.querySelector('[data-tab=failedCI]').click()");
+  await evaluate("document.querySelector('[data-action=ci-incident-filter][data-id=flaky]').click()");
+  await evaluate("document.querySelector('.ci-incident summary').click()");
+  assert.match(await evaluate("document.querySelector('.ci-incident').textContent"),/Likely flaky/);
+  assert.ok(await evaluate("document.querySelector('.ci-incident [disabled]').textContent.includes('Submit fix PR')"));
+  await evaluate("document.querySelector('[data-action=ci-incident-issue]').click()");
+  await until(()=>evaluate("Boolean(document.querySelector('.ci-incident a[href$=\"/issues/3\"]'))"));
   console.log('PASS: focused search defers updates, the workspace time zone is stable, and the connection notice recovers');
 } finally {
   socket?.close();

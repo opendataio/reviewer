@@ -153,6 +153,10 @@ th:last-child,td:last-child { width:135px; }
 .approval-review-evidence { margin:14px 0; padding-top:10px; border-top:1px solid var(--line); overflow-wrap:anywhere; }
 .approval-review-evidence h4 { margin:0; }
 .approval-review-evidence ul ul { padding-left:18px; }
+.ci-incident { padding:14px 18px; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
+.ci-incident summary { cursor:pointer; }
+.ci-incident summary .chip { margin:0 6px; }
+.ci-incident .actions { margin-top:10px; }
 @media(max-width:550px) { .summary-languages{grid-template-columns:1fr;} }
 .review-outcome { display:grid; gap:5px; justify-items:start; }
 .review-outcome a { font-size:11px; white-space:nowrap; }

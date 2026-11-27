@@ -4,7 +4,7 @@ const chartModule=await import('/review-day-charts.js').catch(()=>null);
 const content = document.querySelector('#content');
 const drawer = document.querySelector('#detail');
 const connectionStatus = document.querySelector('#connection-status');
-const navNames = {queue:'PR 队列',reviewDay:'Review Day',assigned:'分配给我',approvals:'批准总结',author:'我的 PR',identity:'人物与身份',projects:'项目',profile:'审查画像',activity:'活动记录',settings:'连接与设置'};
+const navNames = {queue:'PR 队列',reviewDay:'Review Day',assigned:'分配给我',approvals:'批准总结',author:'我的 PR',failedCI:'Failed CI',identity:'人物与身份',projects:'项目',profile:'审查画像',activity:'活动记录',settings:'连接与设置'};
 const phases = {checking:'读取中',queued:'等我 Review',ready:'草稿待看',reviewer:'等我 Review',author:'等作者',quiet:'已审查，无评论',
   approved:'已批准',merged:'已合并',paused:'已暂停',ignored:'已忽略',closed:'已关闭',draftPR:'Draft PR',private:'私有仓库',own:'自己的 PR',
   old:'超出时间范围',disabled:'项目已停用',filtered:'白名单未通过',needs:'等我处理',prepared:'候选已验证',running:'等 CI',watching:'跟进中',
@@ -21,11 +21,13 @@ let reviewDayMerge=savedPrefs.reviewDayMerge || 'all';
 let reviewDaySort=savedPrefs.reviewDaySort || 'merge';
 let reviewDaySortReverse=savedPrefs.reviewDaySortReverse===true;
 let assignedGroup=savedPrefs.assignedGroup || 'all';
+let ciIncidentFilter=savedPrefs.ciIncidentFilter || 'all';
 let assignedSort=savedPrefs.assignedSort || 'recommendation';
 let assignedSortReverse=savedPrefs.assignedSortReverse===true;
 let hiddenReviewDaySeries=savedPrefs.hiddenReviewDaySeries || [];
 const boardSortAscending=new Set(['pr','size']);
 const reviewDaySelection=new Set();
+const openCIIncidents=new Set();
 const searchRows=new Map();
 const filterMenu=document.querySelector('#pr-filter-options');
 let filterSuggestions;
@@ -129,6 +131,7 @@ function loadPreferences(prefs) {
   reviewDaySort=prefs.reviewDaySort || reviewDaySort;
   reviewDaySortReverse=prefs.reviewDaySortReverse ?? reviewDaySortReverse;
   assignedGroup=prefs.assignedGroup || assignedGroup;
+  ciIncidentFilter=prefs.ciIncidentFilter || ciIncidentFilter;
   assignedSort=prefs.assignedSort || assignedSort;
   assignedSortReverse=prefs.assignedSortReverse ?? assignedSortReverse;
   hiddenReviewDaySeries=prefs.hiddenReviewDaySeries ?? hiddenReviewDaySeries;
@@ -138,7 +141,7 @@ function loadPreferences(prefs) {
   theme=prefs.theme==='dark'?'dark':'light';
 }
 function persistPreference(change) {
-  const cache={view:active,filter,ownFilter,reviewedFilter,reviewDayGroup,reviewDayMerge,reviewDaySort,reviewDaySortReverse,assignedGroup,assignedSort,assignedSortReverse,hiddenReviewDaySeries,language,theme,project:selectedProject,queries};
+  const cache={view:active,filter,ownFilter,reviewedFilter,reviewDayGroup,reviewDayMerge,reviewDaySort,reviewDaySortReverse,assignedGroup,assignedSort,assignedSortReverse,hiddenReviewDaySeries,language,theme,project:selectedProject,queries,ciIncidentFilter};
   try {localStorage.setItem('reviewer-preferences',JSON.stringify(cache));} catch {}
   if (state) {
     const pending=structuredClone(change);
@@ -432,6 +435,7 @@ function settingsPage() {
       : connections.slackConfigured ? (connections.slackStatus.error || '正在连接') : '待配置 Slack App 凭证'],
     ['豆包', connections.doubao ? '方舟凭证已配置' : '待配置火山方舟凭证'],
     ['Buildkite', connections.buildkiteConfigured ? '日志凭证已配置' : 'Buildkite 尚未连接'],
+    ['Jira', connections.jiraConfigured ? 'Jira 凭证已配置' : 'Jira 尚未连接'],
     ['WorkBuddy', '本机 MCP 可读取队列和画像，支持提交反馈'],
   ];
   return hero('连接与设置','设置更改后自动保存并立即生效。') +
@@ -778,6 +782,49 @@ function approvalsPage() {
   return hero('批准总结','批准后自动整理背景、修改方式和验证证据。')+
     `<section class="panel"><div class="panel-heading"><h2>已生成的总结</h2></div>${rows||'<p class="empty">批准后会自动生成总结。</p>'}</section>`;
 }
+const incidentKinds={all:'全部',flaky:'疑似 Flaky',failure:'测试或构建失败',unknown:'原因待确认'};
+function ciIncidentsPage() {
+  const groups=(state.ciIncidents || []).filter(matchesProject);
+  const filters=Object.entries(incidentKinds).map(([kind,label])=>
+    action(label+' '+groups.filter(group=>kind==='all' || group.kind===kind).length,'ci-incident-filter',kind,ciIncidentFilter===kind?'primary':'')).join('');
+  const ciLink=url=>github(url) || (/^https:\/\/(?:buildkite\.com\/|[\w-]+\.atlassian\.net\/browse\/)/i.test(url || '')?escape(url):'');
+  const external=(url,label)=>ciLink(url)?`<a href="${ciLink(url)}" target="_blank" rel="noreferrer">${label} ↗</a>`:'';
+  const task=(group,kind,create,open,available)=>{
+    const receipt=group[kind];
+    if (receipt?.url) return external(receipt.url,open);
+    if (receipt?.pending) return '<span class="chip checking">创建结果待核对</span>';
+    return available?action(create,'ci-incident-'+kind,group.id,'ghost'):
+      `<button class="button ghost" type="button" disabled>${create}</button>`;
+  };
+  const list=groups.filter(group=>ciIncidentFilter==='all' || group.kind===ciIncidentFilter).map(group=>{
+    const prs=new Set(group.rows.map(row=>row.pr));
+    return `<details class="ci-incident" data-ci-incident="${escape(group.id)}" ${openCIIncidents.has(group.id)?'open':''}><summary><strong data-no-translate>${escape(group.name)}</strong>
+      <span class="chip ${group.kind==='flaky'?'checking':'error'}">${incidentKinds[group.kind]}</span>
+      <span class="description">${prs.size} 个受影响的 PR · ${when(group.at)}</span></summary>
+      ${group.signature?`<p class="description" data-no-translate>${escape(group.signature)}</p>`:''}
+      <ul class="details-list">${group.rows.map(row=>{
+        const failure=row.check;
+        const diagnosis=ciOrigin[failure.conclusion.origin] || ciOrigin.unknown;
+        return `<li>${external('https://github.com/'+row.repo+'/pull/'+row.number,escape(label(row)))}
+          · <code>${escape(row.head.slice(0,8))}</code> · ${row.active?'仍记录为失败':'非当前失败'}
+          · ${diagnosis} ${external(failure.url,'查看失败日志')}
+          ${failure.step?`<div data-no-translate>${escape(failure.step)}</div>`:''}
+          ${failure.test?`<div><code>${escape(failure.test)}</code></div>`:''}
+          ${failure.conclusion.changedFile?`<div><code>${escape(failure.conclusion.changedFile)}</code></div>`:''}
+          ${(failure.conclusion.witnesses || []).slice(0,3).map(witness=>external(witness.url,witness.kind==='base'?'目标分支检查':'其他 PR 检查')).join(' · ')}
+        </li>`;
+      }).join('')}</ul>
+      <div class="actions">${task(group,'issue','创建 GitHub Issue','查看 GitHub Issue',group.canIssue)}
+        ${task(group,'fix','提交修复 PR','查看修复 PR',group.canFix)}
+        ${task(group,'jira','创建 Jira','查看 Jira',group.canJira)}</div>
+      ${!group.canFix || !group.canJira?`<p class="description">${!group.canFix?'自动修复需能在目标分支复现，并配置可写 fork。':''}
+        ${!group.canJira?'Jira 需要配置项目和凭证。':''}</p>`:''}
+    </details>`;
+  }).join('');
+  return hero('Failed CI','仅收录必需检查的失败。展开查看受影响的 PR、分类依据和修复入口。')+
+    `<section class="panel"><div class="panel-heading"><div class="actions">${filters}</div></div>
+      ${list || '<p class="empty">当前没有符合条件的 CI 记录。</p>'}</section>`;
+}
 const assignedAdvice={
   merge:['merge','approved','建议合并','有效批准，合并条件已满足'],
   empty:['close','error','建议关闭','当前没有文件改动'],
@@ -877,6 +924,9 @@ function connectionGuide(name) {
       form('doubao','<label>API Key<input name="key" type="password" autocomplete="off"></label><label>模型或接入点 ID<input name="model"></label>')],
     Buildkite:['创建允许读取目标组织 builds 的 API Token。保存后，Reviewer 会读取失败 job 的日志。','https://buildkite.com/docs/apis/managing-api-tokens',
       form('buildkite','<label>Buildkite API Token<input name="token" type="password" autocomplete="off"></label>')],
+    Jira:['保存 Atlassian 邮箱和 API Token，并在本地项目的 ciTriage.jira 配置中指定 Jira 站点、项目和工单类型。',
+      'https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issues/#api-rest-api-3-issue-post',
+      form('jira','<label>Atlassian email<input name="email" type="email" autocomplete="off"></label><label>Jira API Token<input name="token" type="password" autocomplete="off"></label>')],
     WorkBuddy:['打开 WorkBuddy 的自定义连接器，找到 local-reviewer，首次使用点信任。','https://www.codebuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/MCP-Guide'],
   }[name];
   if (!guide) return;
@@ -913,6 +963,8 @@ function render() {
   document.querySelector('#approval-count').textContent=state.approvals.length || '';
   document.querySelector('#author-count').textContent = state.own.filter(authorNeedsAttention).length || '';
   document.querySelector('#assigned-count').textContent = state.assigned.rows.length || '';
+  const incidentCount=document.querySelector('#ci-incident-count');
+  if (incidentCount) incidentCount.textContent=(state.ciIncidents || []).filter(group=>group.rows.some(row=>row.active)).length || '';
 
   document.querySelector('#breadcrumb').textContent = navNames[active];
   document.querySelector('#sidebar-account').textContent = state.status.login ? '@'+state.status.login : '正在连接 GitHub';
@@ -927,7 +979,7 @@ function render() {
   });
   searchRows.clear();
   searchEvidence=new Map([...state.assigned.rows,...state.reviewDay.rows].map(row=>[row.id,row]));
-  content.innerHTML = ({queue,reviewDay:reviewDayPage,assigned:assignedPage,approvals:approvalsPage,author:authorPage,identity:identityPage,projects:projectPage,profile,activity,settings:settingsPage})[active]();
+  content.innerHTML = ({queue,reviewDay:reviewDayPage,assigned:assignedPage,approvals:approvalsPage,author:authorPage,failedCI:ciIncidentsPage,identity:identityPage,projects:projectPage,profile,activity,settings:settingsPage})[active]();
   applyRowSearch();
   display();
   renderedState=state;
@@ -970,7 +1022,9 @@ function detail(key) {
     ${writable?'<button name="submit" value="discard" class="button danger">略过草稿</button>':''}</div></form>` :
     '<p class="description">这里会显示针对当前提交的审查草稿。</p>';
   openDrawer(pr.title || label(pr), github(pr.url) ? `<a href="${github(pr.url)}" target="_blank" rel="noreferrer">${escape(label(pr))} ↗</a>` : escape(label(pr)),
-    `<div class="actions">${pr.head && !pr.paused ? action('重新审查','generate',key)+action('立即审查 · 免额度','generate-urgent',key,'primary') : ''}${action(pr.paused?'恢复跟进':'暂停跟进','pause',key)}</div>
+    `<div class="actions">${pr.head && !pr.paused ? action('重新审查','generate',key)+action('立即审查 · 免额度','generate-urgent',key,'primary') : ''}
+    ${pr.githubState==='open' && !pr.paused && pr.phase!=='draftPR'?action('检查必需 CI','ci-incident-scan',key,'ghost'):''}
+    ${action(pr.paused?'恢复跟进':'暂停跟进','pause',key)}</div>
     <p class="description">${escape(pr.triggers.slice(-4).map(x=>x.label).join(' · '))}${pr.head?' · '+escape(pr.head.slice(0,8)):''}</p>
     ${Number.isSafeInteger(pr.changedLines)?`<p class="description">改动行数 ${pr.changedLines} · 自动审查上限 ${state.config.autoReviewMaxLines}</p>`:''}
     ${form}${summaryMarkup(state.approvals.find(x=>x.id===key))}`,chip(pr.phase));
@@ -1025,6 +1079,7 @@ document.addEventListener('click', async event => {
   }
   if (name==='history-filter') { reviewedFilter=id;persistPreference({reviewedFilter});render();return; }
   if (name==='assigned-group') { assignedGroup=id;persistPreference({assignedGroup});render();return; }
+  if (name==='ci-incident-filter') { ciIncidentFilter=id;persistPreference({ciIncidentFilter});render();return; }
   if (name==='assigned-sort') {
     assignedSortReverse=assignedSort===id && !assignedSortReverse;
     assignedSort=id;
@@ -1053,6 +1108,20 @@ document.addEventListener('click', async event => {
   if (name==='identity-new') { editIdentity('',id); return; }
   button.disabled = true;
   try {
+    if (['ci-incident-issue','ci-incident-fix','ci-incident-jira'].includes(name)) {
+      await request('ci-incident-action',{id,kind:name.split('-').at(-1)});
+      await refresh(true);
+      toast('已创建 CI 修复任务');
+      return;
+    }
+    if (name==='ci-incident-scan') {
+      await request(name,{id});
+      drawer.close();
+      active='failedCI';
+      persistPreference({view:active});
+      await refresh(true);
+      return;
+    }
     if (name==='approval-review-refresh') { await updateApprovalReviewDrawer(id,true); return; }
     if (name==='assigned-sync' || name==='assigned-queue') {
       await request(name,{id});
@@ -1287,6 +1356,13 @@ content.addEventListener('input', event => {
     }
   }
 });
+content.addEventListener('toggle',event=>{
+  const id=event.target.dataset?.ciIncident;
+  if (id) {
+    if (event.target.open) openCIIncidents.add(id);
+    else openCIIncidents.delete(id);
+  }
+},true);
 content.addEventListener('focusin',event=>{
   if (event.target.id==='queue-search') showFilterMenu(event.target);
 });

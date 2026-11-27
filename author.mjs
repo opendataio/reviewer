@@ -8,7 +8,7 @@ import { join, isAbsolute } from 'node:path';
 import { gh, restReady, viewer, pull, search, pullBatch, conversation } from './github.mjs';
 import { model } from './model.mjs';
 import { labelPlan, fullConclusion } from './author-policy.mjs';
-import { addedBinding, concludeCI, ciSignals, missingBinding } from './author-ci-policy.mjs';
+import { addedBinding, compareBuildkiteFailurePriority, concludeCI, ciSignals, missingBinding } from './author-ci-policy.mjs';
 import { repositoryPolicy, runtime } from './local-config.mjs';
 import { get, list, put, record, log, settings, time, stateDir } from './store.mjs';
 import { status, repoQuery, activityFloor } from './review.mjs';
@@ -126,7 +126,7 @@ async function inspect(target, data, force = false) {
   const fields = { id, repo, number:target.number, url:data.html_url, title:data.title, private:data.base.repo.private,
     head:data.head.sha, headRef:data.head.ref, headRepo:data.head.repo?.nameWithOwner, baseRef:data.baseRef,baseSha:data.baseTip,
     draft:data.draft, decision:data.decision, merge:data.merge, mergeable:data.mergeable, conflict:hasConflict(data), remoteUpdated:data.updated_at,
-    protectedIntent:/\b(?:do not merge|ci only)\b/i.test(data.title), updated:time() };
+    protectedIntent:/\b(?:do not merge|ci only)\b/i.test(data.title),ciRollup:data.ciRollup,updated:time() };
   if (fields.remoteUpdated < activityFloor(repo) || (fields.private && !settings().private)) {
     if (previous) set(id,{...fields,phase:fields.private && !settings().private?'private':'old'});
     return;
@@ -391,7 +391,7 @@ async function buildkiteEvidence(match, token, jobKeys) {
     }
     const {items}=JSON.parse(await bkBody(response,1024*1024));
     const failed=items.filter(job=>buildkiteJob.test(job.id) && job.type==='script' && !job.soft_failed &&
-      (!jobKeys || jobKeys.includes(job.step_key || job.name)));
+      (!jobKeys || jobKeys.includes(job.step_key || job.name))).sort(compareBuildkiteFailurePriority);
     const tails=[];
     let logError;
     const selected=failed.slice(0,2);
@@ -403,7 +403,8 @@ async function buildkiteEvidence(match, token, jobKeys) {
         continue;
       }
       const tail=logExcerpt(await bkBody(result,65000,true));
-      if (tail) tails.push({id:job.id,key:job.step_key || job.name,state:job.state,tail:readOutput(job.name || job.step_key).slice(0,150)+'\n'+tail});
+      if (tail) tails.push({id:job.id,key:job.step_key || job.name,name:readOutput(job.name || job.step_key).slice(0,150),
+        state:job.state,tail:readOutput(job.name || job.step_key).slice(0,150)+'\n'+tail});
     }
     if (!tails.length) return logError || {state:failed.length?'retry':'unavailable'};
     return {state:'read',tail:tails.map(x=>x.tail).join('\n').slice(0,12000),jobs:tails};
@@ -582,11 +583,19 @@ async function retryCI(pr, logs, authorized=()=>automaticAuthor(pr) && !pr.prote
   }
 }
 
+async function requiredCIFacts(pr,checks,files) {
+  return compareCI(pr,await evidence({...pr,checks}),files);
+}
 export async function reviewRequiredFailures(pr, checks, files, authorized) {
-  const facts=await compareCI(pr,await evidence({...pr,checks}),files);
+  const facts=await requiredCIFacts(pr,checks,files);
   if (authorized()) await retryCI(pr,facts,authorized,(current,snapshot)=>current.state==='open' && !current.draft &&
     same(current.user.login,snapshot.author) && current.head.sha===snapshot.head && current.base.ref===snapshot.baseRef);
-  return facts.map(({name,url,state,conclusion})=>({name,url,state,conclusion}));
+  return facts.map(({name,url,state,logState,conclusion,tail,jobs})=>{
+    const signals=ciSignals(tail);
+    return {name,url,state,logState,conclusion,signature:conclusion.signature || signals.deterministic.at(-1),
+      step:jobs?.[0]?.name,
+      test:tail.match(/\btests\/[\w/.-]+\.py::[\w:]+/)?.[0]};
+  });
 }
 const safeReply = text => typeof text==='string' && text.trim().length>0 && text.length<=440 &&
   text.trim().split(/\s+/).length<=55 && !/[;；\p{Script=Han}]|\bP[0-3]\b|<!--/iu.test(text) &&
@@ -639,10 +648,10 @@ async function validateOwn(pr,directory,changed) {
   return {checks:'pre-commit',testStatus,skip:env.SKIP || '',details:snippets.join('\n').slice(-6000)};
 }
 
-async function openSharedCIFix(pr, logs) {
+async function openSharedCIFix(pr, logs, {authorized=()=>automaticAuthor(pr),verify=remote=>owned(remote,pr),login=status.login}={}) {
   const available=logs.find(check=>['base','shared'].includes(check.conclusion?.origin) &&
     check.conclusion.signature && /\btests\/[\w/.-]+\.py::[\w:]+/.test(check.tail));
-  if (!available || !automaticAuthor(pr) || !pr.canPush || !safeRef(pr.baseRef) ||
+  if (!available || !authorized() || !pr.canPush || !safeRef(pr.baseRef) ||
       ![pr.repo,pr.headRepo].every(safeRepo) || pr.private) return;
   const finding=available.conclusion;
   const test=available.tail.match(/\btests\/[\w/.-]+\.py::[\w:]+/)[0];
@@ -652,7 +661,7 @@ async function openSharedCIFix(pr, logs) {
   const key=pr.repo.toLowerCase()+'#'+suffix;
   const previous=get('ownCIFix',key);
   if (previous?.url) { finding.fixURL=previous.url; return; }
-  const head=status.login+':'+branch;
+  const head=login+':'+branch;
   const existingQuery=`repos/${pr.repo}/pulls?state=all&head=${encodeURIComponent(head)}&base=${encodeURIComponent(pr.baseRef)}&per_page=1`;
   const existing=(await gh(existingQuery))[0];
   if (existing?.html_url) {
@@ -661,7 +670,7 @@ async function openSharedCIFix(pr, logs) {
     return;
   }
   const publish = async (payload) => {
-    if (!automaticAuthor(pr)) return;
+    if (!authorized()) return;
     const created=await gh(`repos/${pr.repo}/pulls`,payload);
     if (created?.html_url) {
       put('ownCIFix',key,{url:created.html_url,at:time()});
@@ -684,7 +693,7 @@ async function openSharedCIFix(pr, logs) {
   };
   try {
     const current=await pull(pr.repo,pr.number);
-    if (!automaticAuthor(pr) || !owned(current,pr)) return;
+    if (!authorized() || !verify(current)) return;
     const roots=join(stateDir,'author-jobs');
     await mkdir(roots,{recursive:true,mode:0o700});
     const directory=await mkdtemp(join(roots,'shared-ci-'+suffix+'-'));
@@ -723,7 +732,7 @@ async function openSharedCIFix(pr, logs) {
     await checkCommitted(directory,pr.baseSha);
     const validation=await validateOwn(pr,directory,changed);
     const rightNow=await git(directory,['ls-remote',remoteURL(pr.repo),'refs/heads/'+pr.baseRef],30000);
-    if (!automaticAuthor(pr) || rightNow.split('\t')[0]!==pr.baseSha) return;
+    if (!authorized() || rightNow.split('\t')[0]!==pr.baseSha) return;
     const ref='refs/heads/'+branch;
     const verify='python3 '+args.join(' ');
     const hooks=validation.skip ? '\n- Locally skipped hooks: '+validation.skip : '';
@@ -732,13 +741,29 @@ async function openSharedCIFix(pr, logs) {
       title:'Fix shared CI failure in '+(safeTitle(available) || 'test suite'),
       body:`The same CI failure reproduces on the target branch at \`${pr.baseSha.slice(0,12)}\`. This patch makes a small fix in ${changed.map(file=>'\x60'+file+'\x60').join(', ')}.\n\n- Failing build: ${finding.witnesses[0].url}\n- Verification: \`${verify}\` failed before the fix and passed afterward. The local pre-commit checks passed.${hooks}`};
     state('publishUnconfirmed',{head:await git(directory,['rev-parse','HEAD']),payload});
-    if (!automaticAuthor(pr)) return;
+    if (!authorized()) return;
     await git(directory,['push','--force-with-lease='+ref+':',remoteURL(pr.headRepo),'HEAD:'+ref]);
     await publish(payload);
   } catch(error) {
     if (!error.retryable && finding.fixState!=='publishUnconfirmed') state('noSafeFix');
     log('公共 CI 修复暂未发布 · '+readableNote(error.message),pr.id);
   }
+}
+
+export async function repairTrackedCI(pr,check,signature,authorized) {
+  const account=await viewer();
+  const headRepo=repositoryPolicy(pr.repo)?.ciTriage?.fixHeadRepo;
+  if (!safeRepo(headRepo) || !same(headRepo.split('/')[0],account.login)) throw Error('请先配置可写的 CI 修复仓库');
+  const fork=await gh('repos/'+headRepo);
+  if (!fork.permissions?.push || !same(fork.parent?.full_name,pr.repo)) throw Error('CI 修复仓库必须是有写权限的 fork');
+  const logs=await requiredCIFacts(pr,[check]);
+  const hit=logs.find(item=>item.conclusion?.onCurrentBase && item.conclusion.signature===signature &&
+    /\btests\/[\w/.-]+\.py::[\w:]+/.test(item.tail));
+  if (!hit) throw Error('当前目标分支的失败证据不足，无法自动提交修复 PR');
+  await openSharedCIFix({...pr,canPush:true,headRepo},[hit],{login:account.login,authorized,
+    verify:remote=>remote.state==='open' && !remote.draft && remote.head.sha===pr.head && remote.base.ref===pr.baseRef});
+  if (!hit.conclusion.fixURL) throw Error('修复未通过验证，未创建 PR');
+  return hit.conclusion.fixURL;
 }
 
 const updatedBase = () => Object.assign(Error('上游基线已经更新，将重新同步'),{retryable:true});

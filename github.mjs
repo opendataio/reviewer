@@ -88,6 +88,7 @@ export async function pullBatch(repo, numbers) {
   const [owner, name] = repo.split('/');
   const fields = `number title url state isDraft createdAt updatedAt headRefOid body additions deletions mergeable mergeStateStatus reviewDecision baseRefName baseRefOid headRefName
     baseRef { target { oid } }
+    commits(last:1){nodes{commit{oid statusCheckRollup{state}}}}
     headRepository { nameWithOwner defaultBranchRef { name } owner { login } }
     author { login } assignees(first: 30) { nodes { login } }
     reviewRequests(first: 50) { nodes { requestedReviewer { ... on User { login } } } }
@@ -99,6 +100,7 @@ export async function pullBatch(repo, numbers) {
     number: pr.number, title: pr.title, body: pr.body, html_url: pr.url, state: pr.state === 'OPEN' ? 'open' : 'closed', merged:pr.state==='MERGED',
     draft: pr.isDraft, created_at:pr.createdAt, updated_at: pr.updatedAt, additions:pr.additions,deletions:pr.deletions,
     merge:pr.mergeStateStatus, mergeable:pr.mergeable, decision:pr.reviewDecision,
+    ciRollup:pr.commits?.nodes[0]?.commit?.statusCheckRollup?.state,
     head: { sha:pr.headRefOid, ref:pr.headRefName, repo:pr.headRepository }, baseRef:pr.baseRefName, baseSha:pr.baseRefOid,
     baseTip:pr.baseRef?.target?.oid, user: pr.author || { login: 'ghost' },
     assignees: pr.assignees.nodes, requested_reviewers: pr.reviewRequests.nodes.map(x => x.requestedReviewer).filter(x => x?.login),

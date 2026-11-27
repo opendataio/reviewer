@@ -23,6 +23,10 @@ See the [product and architecture audit](docs/reviewer-audit.md) for the redesig
 
 The PR lists accept filters such as `is:open ci:failed -is:draft` and `assignee:@me label:"needs review"`. Separate conditions with spaces to require all of them. The filter applies to the currently selected list and the metadata already available to that view.
 
+**Failed CI** groups failed required checks on tracked PRs by repository, check, test or step, and failure signature. Reviewer alerts in automatic publishing mode are deduplicated per check run and commit. The board distinguishes infrastructure symptoms, reproducible error signatures, and unconfirmed causes. Shared signatures alone do not prove the current PR introduced the failure.
+
+Set `repositoryPolicies[repo].ciTriage.fixHeadRepo` to a fork owned by the authenticated GitHub user to enable verified repair PRs. The repair must reproduce on the current target branch and pass after the patch. For Jira Cloud, set `repositoryPolicies[repo].ciTriage.jira` to an object with `url` (the workspace's HTTPS Atlassian URL), `project` (project key), and `issueType` (issue type name). Save the Atlassian email and API token through **Connections & settings**.
+
 ## Local configuration
 
 `npm run setup` creates a local `config.json` from `config.example.json` and preserves any existing configuration. The default state directory is `.reviewer` in the checkout. To use another directory, pass the same path to setup and startup, for example `npm run setup -- "$PWD/../reviewer-data"` and `npm start -- "$PWD/../reviewer-data"`.

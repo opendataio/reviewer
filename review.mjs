@@ -167,7 +167,7 @@ async function refresh(target, notices = [], discover = false, metadata) {
   if (old()?.paused || !allowed(target.repo)) return;
   const info = { title: data.title, author, repo: data.base.repo.full_name, number: data.number,
     url: data.html_url, head: data.head.sha, private: data.base.repo.private, githubState:data.state,merged:data.merged===true,
-    changedLines:changedLines(data),baseTip:data.baseTip };
+    changedLines:changedLines(data),baseTip:data.baseTip,ciRollup:data.ciRollup };
   let phase = blocked(author) ? 'ignored' : data.state !== 'open' ? (data.merged?'merged':'closed') :
     data.draft ? 'draftPR' : data.base.repo.private && !settings().private ? 'private' : '';
   if (same(author, status.login)) phase = 'own';
@@ -181,8 +181,8 @@ async function refresh(target, notices = [], discover = false, metadata) {
   }
 
   const source = old();
-  if (source?.head===info.head && (source.changedLines!==info.changedLines || source.baseTip!==info.baseTip)) {
-    put('pr',key,{...source,changedLines:info.changedLines ?? source.changedLines,baseTip:info.baseTip ?? source.baseTip});
+  if (source?.head===info.head && (source.changedLines!==info.changedLines || source.baseTip!==info.baseTip || source.ciRollup!==info.ciRollup)) {
+    put('pr',key,{...source,changedLines:info.changedLines ?? source.changedLines,baseTip:info.baseTip ?? source.baseTip,ciRollup:info.ciRollup});
   }
   const externalMention = discover || notices.length > 0 || get('groupMentionWait',key);
   if (!trackingTrigger(source) && !externalMention) return;
@@ -439,7 +439,7 @@ function blockerSummary(conflict, findings) {
       'The target branch hit the same error, so this may be unrelated.':'Other PRs hit the same error, so this may be unrelated.');
     else if (finding?.origin==='pr') {
       const path=finding.changedFile?.replace(/[^a-zA-Z0-9_/.-]/g,'');
-      sentences.push(path?.length<=95?`Could you check the change in ${path}?`:'It may be related to this change. Could you take a look?');
+      sentences.push(path?.length<=95?`It looks related to this PR. Could you check ${path}?`:'It may be related to this change. Could you take a look?');
     }
     if (findings.length>1) sentences.push(`${findings.length-1} more required checks did not pass.`);
   }

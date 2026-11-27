@@ -15,6 +15,7 @@ import { approvalReviewNotes, nextApprovalReviews, refreshApprovalReviews } from
 import { analyzeReviewDayCI, askReviewDayRebase, assignedPRSnapshot, importReviewDaySlack, removeReviewDayRows, reviewDaySnapshot,
   reviewDaySlackConfig, reviewDaySlackOutbox, reviewDaySlackReceipt, saveReviewDaySlack, syncAssignedPRs, syncReviewDay } from './review-day.mjs';
 import { runBackground } from './background.mjs';
+import { actOnCIIncident, ciIncidentSnapshot, nextRequiredCIScan, scanRequiredCI } from './ci-incidents.mjs';
 import { manualPriority, quotaExempt, quotaPartition, reviewPriority, outsideReviewScope } from './review-policy.mjs';
 import { slack, slackStatus, slackConfigured, slackBridgeConfigured, importSlackMentions } from './slack.mjs';
 import { codexModels } from './model-options.mjs';
@@ -89,14 +90,22 @@ function snapshot() {
     followupPriority:pullRequests.filter(pr=>reviewPriority(pr)===2).map(x=>x.id),
     manualPriority:pullRequests.filter(manualPriority).map(x=>x.id),
     reviewHistory:reviewedRows(pullRequests),
-    approvals:list('approval').map(item=>({...item,reviewEvidence:approvalReviewNotes(item)})),
+    approvals:list('approval').map(item=>({...item,reviewEvidence:approvalReviewNotes(item)})),ciIncidents:ciIncidentSnapshot(),
     profile: list('profile'), proposals: list('proposal'),
     activity: list('activity').slice(0,35), feedback: list('feedback').slice(0,30),
     connections: { slackConfigured, slackStatus, slackBridgeConfigured, slackBridgeRuns:list('slackBridgeRun'),
       buildkiteConfigured:Boolean(process.env.BUILDKITE_API_TOKEN),
+      jiraConfigured:Boolean(process.env.REVIEWER_JIRA_EMAIL && process.env.REVIEWER_JIRA_TOKEN),
       slackMembers:process.env.SLACK_USER_IDS || '', doubao: Boolean(runtime.doubaoEndpoint && process.env.ARK_API_KEY && process.env.ARK_MODEL) } };
 }
 async function route(action, input) {
+  if (action==='ci-incident-action') { await actOnCIIncident(input.id,input.kind); return; }
+  if (action==='ci-incident-scan') {
+    const current=get('pr',input.id) || get('own',input.id);
+    if (!current || current.paused || !current.head) throw Error('PR 状态已变化，请先同步');
+    await scanRequiredCI(current,{force:true});
+    return;
+  }
   if (action==='approval-review-refresh') { await refreshApprovalReviews(input.id,input.force===true); return; }
   if (action==='review-day-sync') { background(syncReviewDay,true); return; }
   if (action==='assigned-sync') { background(syncAssignedPRs); return; }
@@ -193,12 +202,13 @@ async function route(action, input) {
     const config=settings();
     const update={...config.preferences};
     for (const [key,values] of Object.entries({language:['zh','en'],theme:['light','dark'],
-      view:['queue','reviewDay','assigned','approvals','author','profile','identity','projects','activity','settings'],
+      view:['queue','reviewDay','assigned','approvals','author','failedCI','profile','identity','projects','activity','settings'],
       filter:['all','automatic','quotaFree','deferred','oversize','reviewed','running','review','author','paused','complete'],
       ownFilter:['all','needs','failedCI','conflict','prepared','paused','history'],reviewedFilter:['all','sent','quiet','removed'],
       reviewDayGroup:['all','small','approved','removed'],reviewDayMerge:['all','ready','clear','conflicting','unknown','ended'],
       reviewDaySort:['merge','source','size','pr','review','ci','updated'],
-      assignedGroup:['all','merge','close','wait'],assignedSort:['recommendation','pr','size','review','merge','ci','updated']})) {
+      assignedGroup:['all','merge','close','wait'],assignedSort:['recommendation','pr','size','review','merge','ci','updated'],
+      ciIncidentFilter:['all','flaky','failure','unknown']})) {
       if (values.includes(input[key])) update[key]=input[key];
     }
     if (typeof input.reviewDaySortReverse==='boolean') update.reviewDaySortReverse=input.reviewDaySortReverse;
@@ -367,6 +377,7 @@ createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', (
   if (process.env.REVIEWER_NO_BACKGROUND) return;
   background(checkRate);
   background(slack,onSlack);
+  const scanCI=()=>nextRequiredCIScan(activeReviews().map(job=>job.id));
   const jobs=[
     [poll,runtime.intervals.reviewSync,true],
     [pollAuthor,runtime.intervals.authorSync,true],
@@ -377,6 +388,7 @@ createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', (
     [learn,runtime.intervals.learning],
     [nextApproval,runtime.intervals.approval],
     [nextApprovalReviews,runtime.intervals.approval,true],
+    [scanCI,45000,true],
   ];
   for (const [task,interval,immediate,args=[]] of jobs) {
     if (immediate) background(task,...args);
