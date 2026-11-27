@@ -564,15 +564,17 @@ function reviewDayPage() {
   const slack=board.slack;
   const slackStatus=!slack.enabled?'Slack 收录未开启':!slack.windowActive?'当前不在收录时段':
     slack.since?'上次 Slack 同步 '+when(slack.since):'等待本时段首次同步';
+  const nextDay=slack.endTime<=slack.startTime;
   const sources=board.slackWorkspaces.length?`<details class="panel review-day-source" ${slack.enabled?'open':''}>
-    <summary>Slack PR 来源 <span class="description">· ${slackStatus}</span></summary>
+    <summary>Slack PR 来源 <span class="description">· <time>${escape(slack.startTime)}</time> → ${nextDay?'次日 ':''}<time>${escape(slack.endTime)}</time> · ${slackStatus}</span></summary>
     <form class="form" data-form="review-day-slack">
       <label><input name="enabled" type="checkbox" ${slack.enabled?'checked':''}>优先审查 Slack 频道新发的 PR</label>
       <label>Slack 工作区<select name="workspace">${board.slackWorkspaces.map(item=>`<option value="${escape(item.workspace)}" ${slack.workspace===item.workspace?'selected':''}>${escape(item.name)}</option>`).join('')}</select></label>
       <label>Slack 频道 <small>频道名称或 ID</small><input name="channel" value="${escape(slack.channel)}" required></label>
       <div class="actions">
         <label>开始时间<input name="startTime" type="time" value="${escape(slack.startTime)}" required></label>
-        <label>结束时间<input name="endTime" type="time" value="${escape(slack.endTime)}" required></label>
+        <label>结束时间 <small data-slack-end-day="next" ${nextDay?'':'hidden'}>（次日）</small><small data-slack-end-day="same" ${nextDay?'hidden':''}>（当天）</small>
+          <input name="endTime" type="time" value="${escape(slack.endTime)}" required></label>
       </div>
       <small>每日时段 · ${escape(state.quotaTimeZone)} · 结束时间不晚于开始时间时，次日结束。</small>
       <div><button class="button">保存 Slack 来源</button></div>
@@ -969,7 +971,16 @@ document.addEventListener('change', event => {
 });
 content.addEventListener('input', event => {
   const slackForm=event.target.closest('[data-form=review-day-slack]');
-  if (slackForm) slackForm.dataset.dirty='1';
+  if (slackForm) {
+    slackForm.dataset.dirty='1';
+    if (['startTime','endTime'].includes(event.target.name)) {
+      const {startTime,endTime}=slackForm.elements;
+      const valid=Boolean(startTime.value && endTime.value);
+      const next=valid && endTime.value<=startTime.value;
+      slackForm.querySelector('[data-slack-end-day=next]').hidden=!next;
+      slackForm.querySelector('[data-slack-end-day=same]').hidden=!valid || next;
+    }
+  }
   if (event.target.id==='queue-search') {
     const hadLinkedQuery=linkedQuery!==undefined;
     leaveLinkedSearch();

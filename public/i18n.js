@@ -18,6 +18,7 @@ const phrases = {
   'Slack 收录未开启':'Slack import is off','等待首次 Slack 同步':'Waiting for the first Slack sync',
   '当前不在收录时段':'Outside the import window','等待本时段首次同步':'Waiting for the first sync in this window',
   '开始时间':'Start time','结束时间':'End time','每日时段':'Daily window',
+  '（次日）':'(next day)','（当天）':'(same day)','次日':'Next day',
   '结束时间不晚于开始时间时，次日结束。':'An end time at or before the start time ends the next day.',
   '请输入有效的 Slack 收录时间':'Enter valid Slack import times.',
   '请选择 Slack 工作区并输入频道名称或 ID':'Choose a Slack workspace and enter a channel name or ID.',
