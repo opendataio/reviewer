@@ -1,6 +1,7 @@
 const phrases = {
   '时间窗口与报告':'Window and reports','时区':'Time zone','例如 Asia/Shanghai':'For example, Asia/Shanghai',
   '开始日期和时间':'Start date and time','结束日期和时间':'End date and time','报告规范 Wiki':'Report instructions Wiki',
+  '日期':'Date','小时':'Hour','分钟':'Minute',
   '报告目标页面':'Report destination page','报告显示名称':'Report display name','选择仓库':'Choose a repository',
   '尚未设置窗口':'No window set','等待窗口开始':'Waiting for the window','正在自动收录':'Automatic intake active',
   '窗口已结束，自动收录已停止':'Window ended. Automatic intake stopped.',

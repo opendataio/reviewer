@@ -175,6 +175,11 @@ th:last-child,td:last-child { width:135px; }
 .review-day-source { margin-bottom:16px; }
 .review-day-source > summary { cursor:pointer; padding:14px 18px; font-weight:650; }
 .review-day-source > form { padding:0 18px 16px; max-width:420px; }
+.review-day-source > .review-day-window-form { max-width:620px; }
+.review-day-window-dates { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr)); gap:16px; }
+.review-day-window-dates fieldset { min-width:0; }
+.review-day-window-dates legend { font-weight:650; margin-bottom:8px; padding:0; }
+.review-day-date-time { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:8px; }
 :is(.review-day-table,.assigned-table) { min-width:1130px; table-layout:fixed; }
 .review-day-table th:first-child { width:44px; }
 .review-day-table th:nth-child(2) { width:22%; }

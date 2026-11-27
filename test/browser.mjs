@@ -170,11 +170,21 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   assert.equal(jira.project,'ENG');
   assert.equal(jira.issueType,'Bug');
   await evaluate("document.querySelector('[data-tab=reviewDay]').click()");
+  const windowForm='[data-form=review-day-window]';
+  const dateValues=()=>evaluate(`Array.from(document.querySelectorAll('${windowForm} fieldset :is(input,select)'), field=>field.value)`);
+  assert.deepEqual(await dateValues(),['','','','','','']);
+  assert.equal(await evaluate(`document.querySelector('${windowForm} [name=startDate]').type`),'date');
+  assert.equal(await evaluate(`document.querySelector('${windowForm} [name=startHour]').options[24].value`),'23');
+  assert.equal(await evaluate(`document.querySelector('${windowForm} [name=endMinute]').options[60].value`),'59');
   await evaluate(`(() => {
     const form=document.querySelector('[data-form=review-day-window]');
     form.elements.timezone.value='America/Los_Angeles';
-    form.elements.startLocal.value='2026-11-27 16:00';
-    form.elements.endLocal.value='2026-11-27 20:00';
+    form.elements.startDate.value='2026-11-27';
+    form.elements.startHour.value='16';
+    form.elements.startMinute.value='07';
+    form.elements.endDate.value='2026-11-28';
+    form.elements.endHour.value='00';
+    form.elements.endMinute.value='53';
     form.elements.wiki.value='https://example.atlassian.net/wiki/spaces/EX/pages/123';
     form.elements.destination.value='https://example.atlassian.net/wiki/spaces/EX/pages/456';
     form.elements.repo.value='example/project';
@@ -183,9 +193,12 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
     form.requestSubmit(form.querySelector('button'));
   })()`);
   const window=await until(()=>fetch(base+'/api/state').then(r=>r.json()).then(s=>s.reviewDay.window.id && s.reviewDay.window));
-  assert.equal(window.windowStart,'2026-11-28T00:00:00.000Z');
-  assert.equal(window.windowEnd,'2026-11-28T04:00:00.000Z');
+  assert.equal(window.windowStart,'2026-11-28T00:07:00.000Z');
+  assert.equal(window.windowEnd,'2026-11-28T08:53:00.000Z');
   assert.equal(window.autoReport,true);
+  await until(async()=>JSON.stringify(await dateValues())===JSON.stringify(['2026-11-27','16','07','2026-11-28','00','53']));
+  await send('Page.reload');
+  await until(async()=>JSON.stringify(await dateValues())===JSON.stringify(['2026-11-27','16','07','2026-11-28','00','53']));
   console.log('PASS: focused search defers updates, the workspace time zone is stable, and the connection notice recovers');
 } finally {
   socket?.close();

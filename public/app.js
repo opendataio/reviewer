@@ -693,6 +693,21 @@ function boardCIStatus(row) {
   return `<span class="chip ${row.ci==='failed'?'error':row.ci==='passed'?'watching':'checking'}">${{failed:'必需检查失败',passed:'必需检查通过',pending:'必需检查进行中',none:'暂无必需检查',unknown:'必需检查待核对'}[row.ci] || '必需检查待核对'}</span>
         ${row.ciFailures?.length?`<div class="pr-meta">${escape(row.ciFailures.slice(0,2).join(' · '))}</div>`:''}`;
 }
+function reviewDayDateTimeFields(name, title, value) {
+  const [date='', hour='', minute='']=value.split(/[T :]/);
+  const options=(count, selected)=>Array.from({length:count},(_,index)=>{
+    const choice=String(index).padStart(2,'0');
+    return `<option value="${choice}" ${choice===selected?'selected':''}>${choice}</option>`;
+  }).join('');
+  return `<fieldset>
+    <legend>${title}</legend>
+    <div class="review-day-date-time">
+      <label>日期<input type="date" name="${name}Date" value="${escape(date)}" required></label>
+      <label>小时<select name="${name}Hour" required><option value="">—</option>${options(24,hour)}</select></label>
+      <label>分钟<select name="${name}Minute" required><option value="">—</option>${options(60,minute)}</select></label>
+    </div>
+  </fieldset>`;
+}
 function reviewDayWindowMarkup(board) {
   const window=board.window;
   if (!window) return '';
@@ -707,9 +722,9 @@ function reviewDayWindowMarkup(board) {
       ${window.id?` · <time>${escape(window.startLocal.replace('T',' '))}</time> → <time>${escape(window.endLocal.replace('T',' '))}</time> · <span data-no-translate>${escape(window.timezone)}</span>`:''}
     </span></summary><form class="form review-day-window-form" data-form="review-day-window">
       <label>时区 <small>例如 Asia/Shanghai</small><input name="timezone" value="${escape(window.timezone)}" required></label>
-      <div class="actions">
-        <label>开始日期和时间<input name="startLocal" value="${escape(window.startLocal.replace('T',' '))}" placeholder="YYYY-MM-DD HH:mm" required></label>
-        <label>结束日期和时间<input name="endLocal" value="${escape(window.endLocal.replace('T',' '))}" placeholder="YYYY-MM-DD HH:mm" required></label>
+      <div class="review-day-window-dates">
+        ${reviewDayDateTimeFields('start','开始日期和时间',window.startLocal)}
+        ${reviewDayDateTimeFields('end','结束日期和时间',window.endLocal)}
       </div>
       <label>报告规范 Wiki<input type="url" name="wiki" value="${escape(window.wiki)}"></label>
       <label>报告目标页面<input type="url" name="destination" value="${escape(window.destination)}"></label>
@@ -1473,7 +1488,10 @@ document.addEventListener('submit',async event => {
   button.disabled = true;
   try {
     if (kind==='review-day-window') {
-      await request(kind,{...Object.fromEntries(data),autoReport:data.has('autoReport')});
+      const localTime=name=>`${data.get(name+'Date')}T${data.get(name+'Hour')}:${data.get(name+'Minute')}`;
+      await request(kind,{timezone:data.get('timezone'),startLocal:localTime('start'),endLocal:localTime('end'),
+        wiki:data.get('wiki'),destination:data.get('destination'),repo:data.get('repo'),
+        displayName:data.get('displayName'),autoReport:data.has('autoReport')});
       toast('已保存时间窗口');
     }
     if (kind==='ci-jira-settings') {
