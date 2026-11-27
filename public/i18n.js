@@ -1,5 +1,6 @@
 const phrases = {
   '改动支持已处理':'Addressed in the diff','是否已处理待确认':'Needs verification','查看改动依据':'View diff evidence',
+  '已核对处理结果':'Verified as addressed','后续事项已跟踪':'Follow-up tracked','合并顺序已明确':'Merge order documented',
   '有反馈待确认，可邀请该 reviewer 复审。':'Some feedback needs verification. Consider requesting another review.',
   '筛选候选':'Filter suggestions','PR 状态':'PR state','Reviewer 状态':'Reviewer status','负责人':'Assignee','仓库':'Repository',
   '其他审查者与讨论':'Other reviewers and discussions','刷新讨论状态':'Refresh discussions','上次核实':'Last verified',

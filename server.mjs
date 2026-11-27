@@ -11,7 +11,7 @@ import { backfillReviewHistory, reviewedRows, changeReviewHistory } from './revi
 import { checkRate } from './github.mjs';
 import { saveConnection } from './connection-config.mjs';
 import { nextApproval } from './approval.mjs';
-import { approvalReviews, nextApprovalReviews, refreshApprovalReviews } from './approval-reviews.mjs';
+import { approvalReviewNotes, nextApprovalReviews, refreshApprovalReviews } from './approval-reviews.mjs';
 import { analyzeReviewDayCI, askReviewDayRebase, assignedPRSnapshot, importReviewDaySlack, removeReviewDayRows, reviewDaySnapshot,
   reviewDaySlackConfig, reviewDaySlackOutbox, reviewDaySlackReceipt, saveReviewDaySlack, syncAssignedPRs, syncReviewDay } from './review-day.mjs';
 import { runBackground } from './background.mjs';
@@ -89,7 +89,7 @@ function snapshot() {
     followupPriority:pullRequests.filter(pr=>reviewPriority(pr)===2).map(x=>x.id),
     manualPriority:pullRequests.filter(manualPriority).map(x=>x.id),
     reviewHistory:reviewedRows(pullRequests),
-    approvals:list('approval').map(item=>({...item,reviewEvidence:approvalReviews(item)})),
+    approvals:list('approval').map(item=>({...item,reviewEvidence:approvalReviewNotes(item)})),
     profile: list('profile'), proposals: list('proposal'),
     activity: list('activity').slice(0,35), feedback: list('feedback').slice(0,30),
     connections: { slackConfigured, slackStatus, slackBridgeConfigured, slackBridgeRuns:list('slackBridgeRun'),

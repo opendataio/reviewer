@@ -580,11 +580,13 @@ function approvalReviewMarkup(item) {
   if (!Object.hasOwn(item,'reviewEvidence')) return '';
   const evidence=item.reviewEvidence;
   const link=(url,text)=>github(url)?`<a href="${github(url)}" target="_blank" rel="noreferrer">${escape(text)} ↗</a>`:escape(text);
+  const assessments={addressed:'改动支持已处理',verified:'已核对处理结果',tracked:'后续事项已跟踪',order:'合并顺序已明确'};
   const assessment=(url,needsCheck)=>{
     const note=evidence?.status==='ok'?evidence.assessments?.[url]:null;
     if (!note && !needsCheck) return '';
-    return `<div class="description"><strong>${note?.status==='addressed'?'改动支持已处理':'是否已处理待确认'}</strong>
+    return `<div class="description"><strong>${assessments[note?.status] || '是否已处理待确认'}</strong>
       ${note?`<span data-no-translate> · ${escape(note[language])}</span>`:''}
+      ${note?.links?.map(ref=>` · ${link(ref.url,ref.label)}`).join('') || ''}
       ${note?.path?`<details><summary>查看改动依据</summary><code>${escape(note.path)}</code><pre><code>${escape(note.quote)}</code></pre></details>`:''}</div>`;
   };
   const opinions={APPROVED:'已批准',CHANGES_REQUESTED:'要求修改',COMMENTED:'已提交审查',DISMISSED:'审查已撤销'};
@@ -593,7 +595,7 @@ function approvalReviewMarkup(item) {
     const review=person.opinion || person.latest;
     const askAgain=evidence.status==='ok' && [
       ...person.threads.filter(thread=>!thread.resolved && !thread.reply),...person.comments,
-    ].some(entry=>evidence.assessments?.[entry.url]?.status!=='addressed');
+    ].some(entry=>!Object.hasOwn(assessments,evidence.assessments?.[entry.url]?.status));
     return `<li><strong data-no-translate>@${escape(person.login)}</strong>
       ${review?` · ${opinions[review.state] || '已提交审查'} · ${link(review.url,when(review.at))}`:''}
       ${person.threads.length?`<div>${open} 条未解决 · ${person.threads.length-open} 条已解决</div>`:'<div>未参与行内讨论</div>'}

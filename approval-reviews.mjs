@@ -46,6 +46,13 @@ export function approvalReviews(item) {
   return evidence?.head===item.head && (!evidence.private || settings().private)?evidence:null;
 }
 
+export function approvalReviewNotes(item) {
+  const evidence=approvalReviews(item);
+  const notes=get('approvalReviewNotes',item.id);
+  if (evidence?.status!=='ok' || notes?.head!==item.head) return evidence;
+  return {...evidence,assessments:{...evidence.assessments,...notes.assessments}};
+}
+
 export function validatedFeedback(items,requested,patches) {
   const allowed=new Set(requested);
   return Object.fromEntries((Array.isArray(items)?items:[]).flatMap(item=>{
