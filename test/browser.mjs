@@ -79,6 +79,7 @@ try {
     return result.value;
   };
   await send('Page.enable');
+  await send('Emulation.setFocusEmulationEnabled',{enabled:true});
   await send('Page.addScriptToEvaluateOnNewDocument',{source:`
     const original=window.setInterval;
     window.setInterval=(fn,delay,...args)=>{
@@ -109,6 +110,22 @@ try {
   assert.equal(await query('is:open ci:failed'),true);
   assert.equal(await evaluate('document.querySelector("[data-search-empty]").hidden'),false);
   assert.equal(await query(''),false);
+  await evaluate("document.querySelector('#queue-search').blur(); document.querySelector('#queue-search').focus()");
+  assert.equal(await evaluate("document.querySelector('#queue-search').getAttribute('aria-expanded')"),'true');
+  await query('ci:pa');
+  await evaluate(`(() => {
+    const input=document.querySelector('#queue-search');
+    for (const key of ['ArrowDown','Enter']) input.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,key}));
+  })()`);
+  assert.equal(await evaluate("document.querySelector('#queue-search').value"),'ci:passed ');
+  await query('is:open label:nee');
+  await evaluate("document.querySelector('#pr-filter-options [role=option]').click()");
+  assert.equal(await evaluate("document.querySelector('#queue-search').value"),'is:open label:"needs review" ');
+  assert.equal(await evaluate("document.querySelector('.assigned-table tbody tr').hidden"),false);
+  await evaluate("document.querySelector('#queue-search').dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,key:'Escape'}))");
+  assert.equal(await evaluate("document.querySelector('#pr-filter-options').hidden"),true);
+  await query('');
+  await evaluate("document.querySelector('#queue-search').blur()");
   await evaluate(`window.originalFetch=fetch; window.fetch=(url,...args)=>url==='/api/state'
     ? Promise.reject(Error('Fixture disconnected')) : originalFetch(url,...args)`);
   await evaluate('fixtureRefresh()');

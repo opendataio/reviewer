@@ -1,4 +1,5 @@
 const phrases = {
+  '筛选候选':'Filter suggestions','PR 状态':'PR state','Reviewer 状态':'Reviewer status','负责人':'Assignee','仓库':'Repository',
   '其他审查者与讨论':'Other reviewers and discussions','刷新讨论状态':'Refresh discussions','上次核实':'Last verified',
   '条未解决':'open','条已解决':'resolved','已解决':'Resolved','未解决':'Open','未参与行内讨论':'No inline discussions',
   '参与回复':'Replied','部分较长讨论有更多回复，请在 GitHub 查看完整记录。':'Some long discussions have more replies. Open GitHub for the full conversation.',

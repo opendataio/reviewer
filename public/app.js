@@ -1,5 +1,5 @@
 import { translate, setLanguage, displayLanguage } from '/i18n.js';
-import { compilePRFilter, indexPR } from '/pr-filter.js';
+import { compilePRFilter, indexPR, suggestPRFilters } from '/pr-filter.js';
 const chartModule=await import('/review-day-charts.js').catch(()=>null);
 const content = document.querySelector('#content');
 const drawer = document.querySelector('#detail');
@@ -27,6 +27,9 @@ let hiddenReviewDaySeries=savedPrefs.hiddenReviewDaySeries || [];
 const boardSortAscending=new Set(['pr','size']);
 const reviewDaySelection=new Set();
 const searchRows=new Map();
+const filterMenu=document.querySelector('#pr-filter-options');
+let filterSuggestions;
+let activeSuggestion=-1;
 let searchEvidence=new Map();
 let selectedProject=savedPrefs.project || '';
 const searchView=(view,queueFilter)=>['author','reviewDay','assigned'].includes(view)?view:queueFilter==='reviewed'?'reviewed':'queue';
@@ -192,7 +195,8 @@ function toolsMarkup() {
   const projects=projectOptions();
   const project=linkedQuery===undefined?selectedProject:'';
   return `<div class="pr-filter-field"><input id="queue-search" class="queue-search" type="search" maxlength="150"
-    aria-label="筛选 PR" placeholder='筛选 PR，如 is:open ci:failed' value="${escape(searchQuery())}">
+    aria-label="筛选 PR" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="pr-filter-options"
+    autocomplete="off" placeholder='筛选 PR，如 is:open ci:failed' value="${escape(searchQuery())}">
     <details class="pr-filter-guide"><summary>筛选语法</summary>
       <p>空格连接多个条件，加引号匹配带空格的文字，前缀 - 排除条件。</p>
       <div><code>is:open ci:failed -is:draft</code></div>
@@ -207,6 +211,50 @@ function toolsMarkup() {
     ${projects.map(repo=>`<option value="${escape(repo)}" ${repo===project?'selected':''}>${escape(repo)}</option>`).join('')}</select>`:''}`;
 }
 function matchesProject(pr) { return linkedQuery!==undefined || !selectedProject || pr.repo.toLowerCase()===selectedProject.toLowerCase(); }
+function closeFilterMenu() {
+  filterMenu.hidden=true;
+  const input=content.querySelector('#queue-search');
+  input?.setAttribute('aria-expanded','false');
+  input?.removeAttribute('aria-activedescendant');
+  activeSuggestion=-1;
+}
+function positionFilterMenu() {
+  if (filterMenu.hidden) return;
+  const input=content.querySelector('#queue-search');
+  if (document.activeElement!==input || !input) {closeFilterMenu();return;}
+  const rect=input.getBoundingClientRect();
+  const bounds=window.visualViewport;
+  const viewportBottom=(bounds?.offsetTop || 0)+(bounds?.height || window.innerHeight);
+  const spaceBelow=viewportBottom-rect.bottom-8;
+  const above=spaceBelow<130 && rect.top>spaceBelow;
+  filterMenu.style.width=rect.width+'px';
+  filterMenu.style.left=rect.left+'px';
+  filterMenu.style.maxHeight=Math.max(48,Math.min(240,above?rect.top-8:spaceBelow))+'px';
+  filterMenu.style.top=(above?rect.top-filterMenu.offsetHeight-4:rect.bottom+4)+'px';
+}
+function showFilterMenu(input) {
+  filterSuggestions=suggestPRFilters(input.value,input.selectionStart ?? input.value.length,searchRows.values());
+  activeSuggestion=-1;
+  input.removeAttribute('aria-activedescendant');
+  if (!filterSuggestions.options.length) {closeFilterMenu();return;}
+  filterMenu.innerHTML=filterSuggestions.options.map(({value,detail},index)=>
+    `<div id="pr-filter-option-${index}" role="option" aria-selected="false" data-option="${index}" class="pr-filter-option">
+      <code>${escape(value)}</code><small>${escape(translate(detail))}</small></div>`).join('');
+  input.setAttribute('aria-expanded','true');
+  filterMenu.hidden=false;
+  positionFilterMenu();
+}
+function selectFilterOption(index) {
+  const input=content.querySelector('#queue-search');
+  const {start,end,options}=filterSuggestions;
+  const option=options[index];
+  if (!input || !option) return;
+  const value=option.value+(option.next || /\s/.test(input.value[end] || '')?'':' ');
+  if (input.value.length-(end-start)+value.length>input.maxLength) return;
+  input.setRangeText(value,start,end,'end');
+  input.focus();
+  input.dispatchEvent(new Event('input',{bubbles:true}));
+}
 function applyRowSearch() {
   const key=searchQuery().trim();
   const matches=compilePRFilter(key,state.status.login || state.assigned.login);
@@ -844,6 +892,7 @@ function updateMode() {
   displayLanguage(mode);
 }
 function render() {
+  closeFilterMenu();
   document.querySelector('#reviewed-count').textContent=state.reviewHistory.filter(item=>!item.removed).length || '';
   document.querySelector('#approval-count').textContent=state.approvals.length || '';
   document.querySelector('#author-count').textContent = state.own.filter(authorNeedsAttention).length || '';
@@ -1205,6 +1254,7 @@ content.addEventListener('input', event => {
       content.querySelector('#queue-search')?.focus();
     }
     applyRowSearch();
+    if (!event.isComposing && document.activeElement?.id==='queue-search') showFilterMenu(document.activeElement);
     clearTimeout(searchTimer);
     searchTimer=setTimeout(()=>persistPreference({queries}),250);
   }
@@ -1221,6 +1271,49 @@ content.addEventListener('input', event => {
     }
   }
 });
+content.addEventListener('focusin',event=>{
+  if (event.target.id==='queue-search') showFilterMenu(event.target);
+});
+content.addEventListener('focusout',event=>{
+  if (event.target.id==='queue-search') closeFilterMenu();
+});
+content.addEventListener('click',event=>{
+  if (event.target.id==='queue-search') showFilterMenu(event.target);
+});
+content.addEventListener('keydown',event=>{
+  const input=event.target;
+  if (input.id!=='queue-search' || event.isComposing) return;
+  if (event.key==='Escape' && !filterMenu.hidden) {
+    event.preventDefault();
+    closeFilterMenu();
+    return;
+  }
+  if (event.key==='Enter' && !filterMenu.hidden && activeSuggestion>=0) {
+    event.preventDefault();
+    selectFilterOption(activeSuggestion);
+    return;
+  }
+  if (!['ArrowDown','ArrowUp'].includes(event.key)) return;
+  event.preventDefault();
+  if (filterMenu.hidden) showFilterMenu(input);
+  if (filterMenu.hidden) return;
+  const options=[...filterMenu.children];
+  options[activeSuggestion]?.setAttribute('aria-selected','false');
+  const direction=event.key==='ArrowDown'?1:-1;
+  activeSuggestion=activeSuggestion<0?(direction===1?0:options.length-1):(activeSuggestion+direction+options.length)%options.length;
+  const selected=options[activeSuggestion];
+  selected.setAttribute('aria-selected','true');
+  input.setAttribute('aria-activedescendant',selected.id);
+  selected.scrollIntoView({block:'nearest'});
+});
+filterMenu.addEventListener('pointerdown',event=>event.preventDefault());
+filterMenu.addEventListener('click',event=>{
+  const option=event.target.closest('[data-option]');
+  if (option) selectFilterOption(Number(option.dataset.option));
+});
+window.addEventListener('resize',positionFilterMenu);
+window.addEventListener('scroll',positionFilterMenu,true);
+window.visualViewport?.addEventListener('resize',positionFilterMenu);
 content.addEventListener('focusout',event=>{
   const field=event.target;
   if (field.form?.matches('[data-form=settings]') && settingsNames.has(field.name) && field.form.dataset.dirty)

@@ -45,7 +45,7 @@ assert.equal(participants[0].opinion.state,'APPROVED');
 assert.equal(participants[0].comments[0].text,'Reviewed the launch path');
 assert.deepEqual(participants[0].threads.map(thread=>[thread.resolved,thread.outdated]),[[false,true],[true,false]]);
 checks.push('approval briefs group other reviewers and preserve GitHub thread statuses');
-const {compilePRFilter,indexPR}=await import('./public/pr-filter.js');
+const {compilePRFilter,indexPR,suggestPRFilters}=await import('./public/pr-filter.js');
 const filterRow=indexPR({repo,number:123,title:'Fix cache warmup',url:'https://github.com/example/project/pull/123',
   author:'Dragon',draft:false,state:'OPEN',labels:['needs review'],reviewers:[{login:'Alice'}],ci:'failed'},
   {source:['github','slack'],assignees:['viewer']});
@@ -57,6 +57,11 @@ assert.ok(!matchesFilter('#12'));
 assert.ok(!matchesFilter('is:open ci:passed'));
 assert.ok(!matchesFilter('-source:slack'));
 assert.ok(!matchesFilter('label:needs'));
+assert.equal(suggestPRFilters('-au',3,[filterRow]).options[0].value,'-author:');
+assert.equal(suggestPRFilters('label:ne',8,[filterRow]).options[0].value,'label:"needs review"');
+const middle=suggestPRFilters('cache ci:fa -is:draft',11,[filterRow]);
+assert.deepEqual([middle.start,middle.end,middle.options[0].value],[6,11,'ci:failed']);
+assert.equal(suggestPRFilters('assignee:',9,[filterRow]).options[0].value,'assignee:@me');
 checks.push('composable PR filters, quoted values, exclusions, and exact IDs');
 const {runBackground}=await import('./background.mjs');
 const workerFailures=[];
