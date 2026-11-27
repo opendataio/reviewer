@@ -32,6 +32,19 @@ const {labelPlan,fullConclusion}=await import('./author-policy.mjs');
 const store=await import('./store.mjs');
 const ids=await import('./identity.mjs');
 const checks = [];
+const {summarizeReviewParticipants}=await import('./approval-reviews.mjs');
+const submittedAt='2026-11-27T01:00:00Z';
+const reviewer={login:'SecondReviewer',__typename:'User'};
+const participantReview={author:reviewer,state:'APPROVED',submittedAt,url:'approval-url',body:'Reviewed the launch path'};
+const discussion=(author,isResolved,isOutdated=false)=>({isResolved,isOutdated,comments:{nodes:[{author,url:'thread-url',body:'Check the GPU pin'}]}});
+const participants=summarizeReviewParticipants({viewer:'viewer',author:'author',reviews:[
+  participantReview,{...participantReview,author:{login:'viewer'}},{...participantReview,author:{login:'bot',__typename:'Bot'}},
+],threads:[discussion(reviewer,true),discussion({login:'secondreviewer'},false,true),discussion({login:'author'},false)]});
+assert.equal(participants.length,1);
+assert.equal(participants[0].opinion.state,'APPROVED');
+assert.equal(participants[0].comments[0].text,'Reviewed the launch path');
+assert.deepEqual(participants[0].threads.map(thread=>[thread.resolved,thread.outdated]),[[false,true],[true,false]]);
+checks.push('approval briefs group other reviewers and preserve GitHub thread statuses');
 const {compilePRFilter,indexPR}=await import('./public/pr-filter.js');
 const filterRow=indexPR({repo,number:123,title:'Fix cache warmup',url:'https://github.com/example/project/pull/123',
   author:'Dragon',draft:false,state:'OPEN',labels:['needs review'],reviewers:[{login:'Alice'}],ci:'failed'},

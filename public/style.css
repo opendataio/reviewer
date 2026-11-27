@@ -144,6 +144,9 @@ th:last-child,td:last-child { width:135px; }
 .summary-copy { border:1px solid var(--line); border-radius:8px; padding:13px; min-width:0; }
 .summary-copy h4 { margin:13px 0 4px; }
 .summary-copy p { color:var(--muted); line-height:1.55; margin:0; white-space:pre-line; overflow-wrap:anywhere; }
+.approval-review-evidence { margin:14px 0; padding-top:10px; border-top:1px solid var(--line); overflow-wrap:anywhere; }
+.approval-review-evidence h4 { margin:0; }
+.approval-review-evidence ul ul { padding-left:18px; }
 @media(max-width:550px) { .summary-languages{grid-template-columns:1fr;} }
 .review-outcome { display:grid; gap:5px; justify-items:start; }
 .review-outcome a { font-size:11px; white-space:nowrap; }

@@ -178,6 +178,43 @@ export async function approvalContext(repo,number) {
   return result.data?.repository?.pullRequest;
 }
 
+export async function approvalReviewContext(repo,number,head) {
+  const [owner,name]=repo.split('/');
+  const query=`query($owner:String!,$name:String!,$number:Int!,$reviews:String,$threads:String,$readReviews:Boolean!,$readThreads:Boolean!){
+    viewer{login}
+    repository(owner:$owner,name:$name){pullRequest(number:$number){
+      headRefOid author{login} baseRepository{isPrivate}
+      reviews(first:50,after:$reviews,states:[APPROVED,CHANGES_REQUESTED,COMMENTED,DISMISSED]) @include(if:$readReviews) {
+        pageInfo{hasNextPage endCursor} nodes{author{login __typename} state submittedAt url body}
+      }
+      reviewThreads(first:25,after:$threads) @include(if:$readThreads) {
+        pageInfo{hasNextPage endCursor} nodes{isResolved isOutdated comments(first:30){pageInfo{hasNextPage} nodes{author{login __typename} url body}}}
+      }
+    }}
+  }`;
+  const reviews=[],threads=[];
+  let readReviews=true,readThreads=true,reviewCursor=null,threadCursor=null;
+  let identity;
+  while (readReviews || readThreads) {
+    const result=await gh('graphql',{query,variables:{owner,name,number,reviews:reviewCursor,threads:threadCursor,readReviews,readThreads}});
+    const pr=result.data?.repository?.pullRequest;
+    if (!pr || result.errors?.length || !result.data?.viewer?.login) throw Error('无法核实 GitHub 审查讨论');
+    if (pr.headRefOid!==head) return null;
+    identity={viewer:result.data.viewer.login,author:pr.author?.login,private:pr.baseRepository?.isPrivate===true};
+    if (pr.reviews) reviews.push(...pr.reviews.nodes);
+    if (pr.reviewThreads) threads.push(...pr.reviewThreads.nodes);
+    readReviews=pr.reviews?.pageInfo.hasNextPage===true;
+    readThreads=pr.reviewThreads?.pageInfo.hasNextPage===true;
+    const nextReview=pr.reviews?.pageInfo.endCursor;
+    const nextThread=pr.reviewThreads?.pageInfo.endCursor;
+    if ((readReviews && (!nextReview || nextReview===reviewCursor)) || (readThreads && (!nextThread || nextThread===threadCursor)))
+      throw Error('无法核实 GitHub 审查讨论');
+    reviewCursor=nextReview;
+    threadCursor=nextThread;
+  }
+  return {...identity,reviews,threads};
+}
+
 export async function latestReviewRequest(repo, number, login) {
   const [owner,name]=repo.split('/');
   const query=`query($owner:String!,$name:String!,$number:Int!){

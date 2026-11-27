@@ -41,6 +41,14 @@ try {
       labels:['needs review'],merge:'clear',ci:'passed'},
   ]});
   seed('Original title');
+  const summary={background:'Background',changes:'Changes',validation:'Validation'};
+  const approvalId=repo+'#2';
+  put('approval',approvalId,{id:approvalId,repo,number:2,head:'fixture-head',title:'Approved fixture',summary:{en:summary,zh:summary},checked:at});
+  put('approvalReviewEvidence',approvalId,{head:'fixture-head',status:'ok',checked:at,attempted:new Date().toISOString(),
+    reviewers:[{login:'other-reviewer',comments:[],threads:[
+      {resolved:false,outdated:true,text:'Please check the new path',url:'https://github.com/example/project/pull/2#discussion_r123'},
+      {resolved:true,text:'Please check the old path',url:'https://github.com/example/project/pull/2#discussion_r124'},
+    ]}]});
   children.push(spawn(process.execPath,['server.mjs'],{stdio:'ignore',env:{...process.env,REVIEWER_NO_BACKGROUND:'1'}}));
   const base='http://127.0.0.1:'+port;
   await until(()=>fetch(base+'/health').then(response=>response.ok));
@@ -107,6 +115,13 @@ try {
   assert.equal(await evaluate("document.querySelector('#connection-status').hidden"),false);
   await evaluate('window.fetch=originalFetch; fixtureRefresh()');
   assert.equal(await evaluate("document.querySelector('#connection-status').hidden"),true);
+  await evaluate("document.querySelector('[data-tab=approvals]').click()");
+  await evaluate("document.querySelector('[data-action=approval-detail]').click()");
+  const evidence=()=>evaluate("document.querySelector('[data-approval-review]').textContent");
+  assert.match(await evidence(),/@other-reviewer/);
+  assert.match(await evidence(),/1 open · 1 resolved/);
+  assert.match(await evidence(),/Outdated/);
+  assert.ok(await evaluate("Boolean(document.querySelector('[data-approval-review] a[href$=discussion_r123]'))"));
   console.log('PASS: focused search defers updates, the workspace time zone is stable, and the connection notice recovers');
 } finally {
   socket?.close();

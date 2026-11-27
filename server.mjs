@@ -11,6 +11,7 @@ import { backfillReviewHistory, reviewedRows, changeReviewHistory } from './revi
 import { checkRate } from './github.mjs';
 import { saveConnection } from './connection-config.mjs';
 import { nextApproval } from './approval.mjs';
+import { approvalReviews, nextApprovalReviews, refreshApprovalReviews } from './approval-reviews.mjs';
 import { analyzeReviewDayCI, askReviewDayRebase, assignedPRSnapshot, importReviewDaySlack, removeReviewDayRows, reviewDaySnapshot,
   reviewDaySlackConfig, reviewDaySlackOutbox, reviewDaySlackReceipt, saveReviewDaySlack, syncAssignedPRs, syncReviewDay } from './review-day.mjs';
 import { runBackground } from './background.mjs';
@@ -88,13 +89,15 @@ function snapshot() {
     followupPriority:pullRequests.filter(pr=>reviewPriority(pr)===2).map(x=>x.id),
     manualPriority:pullRequests.filter(manualPriority).map(x=>x.id),
     reviewHistory:reviewedRows(pullRequests),
-    approvals:list('approval'), profile: list('profile'), proposals: list('proposal'),
+    approvals:list('approval').map(item=>({...item,reviewEvidence:approvalReviews(item)})),
+    profile: list('profile'), proposals: list('proposal'),
     activity: list('activity').slice(0,35), feedback: list('feedback').slice(0,30),
     connections: { slackConfigured, slackStatus, slackBridgeConfigured, slackBridgeRuns:list('slackBridgeRun'),
       buildkiteConfigured:Boolean(process.env.BUILDKITE_API_TOKEN),
       slackMembers:process.env.SLACK_USER_IDS || '', doubao: Boolean(runtime.doubaoEndpoint && process.env.ARK_API_KEY && process.env.ARK_MODEL) } };
 }
 async function route(action, input) {
+  if (action==='approval-review-refresh') { await refreshApprovalReviews(input.id,input.force===true); return; }
   if (action==='review-day-sync') { background(syncReviewDay,true); return; }
   if (action==='assigned-sync') { background(syncAssignedPRs); return; }
   if (action==='review-day-conflict') { await askReviewDayRebase(input.id,input.kind); return; }
@@ -373,6 +376,7 @@ createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', (
     [nextReview,runtime.intervals.review],
     [learn,runtime.intervals.learning],
     [nextApproval,runtime.intervals.approval],
+    [nextApprovalReviews,runtime.intervals.approval,true],
   ];
   for (const [task,interval,immediate,args=[]] of jobs) {
     if (immediate) background(task,...args);

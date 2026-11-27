@@ -528,6 +528,35 @@ function editIdentity(id, member='') {
     <div><button class="button primary">保存映射</button></div></form>`);
 }
 
+function approvalReviewMarkup(item) {
+  const evidence=item.reviewEvidence;
+  const link=(url,text)=>github(url)?`<a href="${github(url)}" target="_blank" rel="noreferrer">${escape(text)} ↗</a>`:escape(text);
+  const opinions={APPROVED:'已批准',CHANGES_REQUESTED:'要求修改',COMMENTED:'已提交审查',DISMISSED:'审查已撤销'};
+  const rows=(evidence?.reviewers || []).map(person=>{
+    const open=person.threads.filter(thread=>!thread.resolved).length;
+    const review=person.opinion || person.latest;
+    return `<li><strong data-no-translate>@${escape(person.login)}</strong>
+      ${review?` · ${opinions[review.state] || '已提交审查'} · ${link(review.url,when(review.at))}`:''}
+      ${person.threads.length?`<div>${open} 条未解决 · ${person.threads.length-open} 条已解决</div>`:'<div>未参与行内讨论</div>'}
+      ${person.threads.length || person.comments.length?`<ul>${person.threads.map(thread=>`<li>
+        <span class="chip ${thread.resolved?'approved':'checking'}">${thread.resolved?'已解决':'未解决'}</span>
+        ${thread.reply?'<span class="description">参与回复</span>':''}
+        ${thread.outdated?'<span class="description">位置已过时</span>':''}
+        ${thread.text?`<span data-no-translate>${link(thread.url,thread.text)}</span>`:link(thread.url,'查看讨论')}</li>`).join('')}
+        ${person.comments.map(review=>`<li>审查总评 · 无讨论状态 <span data-no-translate>${link(review.url,review.text)}</span></li>`).join('')}</ul>`:''}
+    </li>`;
+  }).join('');
+  const message=evidence?.status==='head-changed'?'PR 已有新提交，当前批准总结对应旧提交。':
+    evidence?.status==='unavailable'?'GitHub 讨论暂时无法核实。':
+    evidence?.status==='ok' && !rows?'未发现其他 reviewer 参与。':!evidence?'等待同步 GitHub 审查讨论。':'';
+  return `<section class="approval-review-evidence" data-approval-review="${escape(item.id)}">
+    <div class="actions"><h4>其他审查者与讨论</h4>${action('刷新讨论状态','approval-review-refresh',item.id,'ghost')}</div>
+    ${message?`<p class="description">${message}</p>`:''}
+    ${evidence?.partial?'<p class="description">部分较长讨论有更多回复，请在 GitHub 查看完整记录。</p>':''}
+    ${evidence?.checked?`<p class="description">上次核实 ${when(evidence.checked)}</p>`:''}
+    ${rows?`<ul class="details-list">${rows}</ul>`:''}</section>`;
+}
+
 function summaryMarkup(item) {
   if (!item) return '';
   const sections=['background','changes','validation'];
@@ -542,6 +571,7 @@ function summaryMarkup(item) {
   return `<div class="summary"><h3>批准总结 · ${escape(item.head.slice(0,8))}</h3>
     <p class="description">${item.available ? 'GitHub 检查 · '+(results||'无已报告检查') : 'GitHub 检查暂不可用'} · ${when(item.checked)}</p>
     <div class="summary-languages">${group(language)}${group(language==='zh'?'en':'zh')}</div>
+    ${approvalReviewMarkup(item)}
     ${item.checks?.length?`<details><summary>查看 GitHub 检查证据</summary><ul class="details-list">${item.checks.map(check=>`<li>${github(check.url)?`<a href="${github(check.url)}" target="_blank" rel="noreferrer">${escape(check.name)}</a>`:escape(check.name)} · ${escape(check.result)}</li>`).join('')}</ul></details>`:''}</div>`;
 }
 const mergeStates={all:'所有合并状态',ready:'可合并',clear:'无冲突',conflicting:'有冲突',unknown:'待核对',ended:'已关闭或已合并'};
@@ -750,11 +780,22 @@ function assignedPage() {
         `<p class="empty">${!board.configured?'请在项目中添加要跟进的 GitHub 仓库。':board.running?'正在读取 GitHub PR…':'当前筛选下没有 PR。'}</p>`}</section>
       <p class="sync-note">状态更新 ${when(board.lastSync)}</p>`;
 }
+async function updateApprovalReviewDrawer(id,force=false) {
+  await request('approval-review-refresh',{id,force});
+  await refresh();
+  const section=drawer.querySelector('[data-approval-review]');
+  const item=state.approvals.find(x=>x.id===id);
+  if (drawer.open && section?.dataset.approvalReview===id && item) {
+    section.outerHTML=approvalReviewMarkup(item);
+    displayLanguage(drawer);
+  }
+}
 function approvalDetail(id) {
   const item=state.approvals.find(x=>x.id===id);
   if (!item) return;
   const link=github(item.url);
   openDrawer(item.title,link?`<a href="${link}" target="_blank" rel="noreferrer">${escape(label(item))} ↗</a>`:'',summaryMarkup(item),chip('approved'));
+  void updateApprovalReviewDrawer(id).catch(error=>toast(error.message));
 }
 function connectionGuide(name) {
   const form=(id,fields)=>`<form class="form" data-form="connection" data-id="${id}">${fields}
@@ -947,6 +988,7 @@ document.addEventListener('click', async event => {
   if (name==='identity-new') { editIdentity('',id); return; }
   button.disabled = true;
   try {
+    if (name==='approval-review-refresh') { await updateApprovalReviewDrawer(id,true); return; }
     if (name==='assigned-sync' || name==='assigned-queue') {
       await request(name,{id});
       await refresh(true);

@@ -1,4 +1,12 @@
 const phrases = {
+  '其他审查者与讨论':'Other reviewers and discussions','刷新讨论状态':'Refresh discussions','上次核实':'Last verified',
+  '条未解决':'open','条已解决':'resolved','已解决':'Resolved','未解决':'Open','未参与行内讨论':'No inline discussions',
+  '参与回复':'Replied','部分较长讨论有更多回复，请在 GitHub 查看完整记录。':'Some long discussions have more replies. Open GitHub for the full conversation.',
+  '位置已过时':'Outdated','查看讨论':'View discussion','审查总评 · 无讨论状态':'Review message · No thread status',
+  '要求修改':'Changes requested','已提交审查':'Review submitted','审查已撤销':'Review dismissed',
+  'PR 已有新提交，当前批准总结对应旧提交。':'The PR head changed. This brief is for an earlier commit.',
+  'GitHub 讨论暂时无法核实。':'Could not verify GitHub discussions.','等待同步 GitHub 审查讨论。':'Waiting to sync GitHub discussions.',
+  '未发现其他 reviewer 参与。':'No other reviewers found.',
   '筛选 PR':'Filter PRs','筛选 PR，如 is:open ci:failed':'Filter PRs, e.g. is:open ci:failed','筛选语法':'Filter syntax',
   '空格连接多个条件，加引号匹配带空格的文字，前缀 - 排除条件。':'Separate filters with spaces. Quote phrases. Prefix a condition with - to exclude it.',
   '条件取决于当前列表已同步的数据。':'Filters use the data available in this list.',
