@@ -129,8 +129,10 @@ async function targets(repo, cutoff) {
 async function inspect(repo,numbers,now) {
   const [owner,name]=repo.split('/');
   const rows=[];
-  for (let offset=0;offset<numbers.length;offset+=20) {
-    const aliases=numbers.slice(offset,offset+20).map(n=>`p${n}:pullRequest(number:${n}){
+  let batchSize=10;
+  for (let offset=0;offset<numbers.length;) {
+    const batch=numbers.slice(offset,offset+batchSize);
+    const aliases=batch.map(n=>`p${n}:pullRequest(number:${n}){
       number title url state isDraft createdAt updatedAt mergedAt mergedBy{login} additions deletions headRefOid baseRefName mergeable mergeStateStatus
       reviewDecision author{login} baseRepository{isPrivate}
       labels(first:30){nodes{name}}
@@ -150,7 +152,14 @@ async function inspect(repo,numbers,now) {
       }}
       comments(last:20){nodes{author{login} createdAt url}}
     }`).join('\n');
-    const result=await gh('graphql',{query:`query{viewer{login} repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){${aliases}}}`});
+    let result;
+    try {
+      result=await gh('graphql',{query:`query{viewer{login} repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){${aliases}}}`});
+    } catch (error) {
+      if (batch.length<2 || !/^GitHub (?:499|50[234]|超时)$/.test(error.message)) throw error;
+      batchSize=Math.ceil(batch.length/2);
+      continue;
+    }
     if (!result.data?.repository || result.errors?.length) throw Error('GitHub 未能读取 PR 状态');
     for (const row of Object.values(result.data.repository)) {
       if (!row || (row.baseRepository?.isPrivate && !settings().private)) continue;
@@ -178,6 +187,7 @@ async function inspect(repo,numbers,now) {
         authorFollowup:authorFollowup(row,result.data.viewer?.login),
         labels:row.labels?.nodes?.map(label=>label.name) || []});
     }
+    offset+=batch.length;
   }
   return rows;
 }
