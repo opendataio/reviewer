@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { gh, parsePR, pull, pullBatch, viewer } from './github.mjs';
+import { gh, parsePR, pull, viewer } from './github.mjs';
 import { ciPlan, fullLabelFor } from './author-policy.mjs';
 import { changedLines } from './review-policy.mjs';
 import { enqueueManual, nextReview } from './review.mjs';
@@ -19,6 +19,9 @@ let discoverPending=false;
 const key = (repo, number) => repo.toLowerCase() + '#' + number;
 const eligibleProject = repo => projectAllowed(repo,'review');
 const reviewerActivityAt = reviewer => reviewer.lastCommentAt > reviewer.lastReviewAt ? reviewer.lastCommentAt : reviewer.lastReviewAt;
+export const bindingApproval = review => review?.state==='APPROVED' && review.authorCanPushToRepository===true;
+export const hasBindingApproval = row => row.state==='OPEN' && (row.latestOpinionatedReviews?.nodes || []).some(review=>
+  bindingApproval(review) && (row.reviewDecision==='APPROVED' || review.commit?.oid===row.headRefOid));
 
 function localReviewTime(id) {
   const draft=get('draft',id);
@@ -104,9 +107,9 @@ async function inspect(repo,numbers,now) {
         ... on CheckRun{name conclusion}
         ... on StatusContext{context state}
       }}}}}}
-      latestReviews(first:30){nodes{state commit{oid}}}
+      latestOpinionatedReviews(first:30,writersOnly:true){nodes{state authorCanPushToRepository commit{oid}}}
       reviews(last:20,states:[COMMENTED,APPROVED,CHANGES_REQUESTED]){nodes{
-        author{login __typename} state submittedAt url body comments(last:2){nodes{author{login} createdAt url}}
+        author{login __typename} state authorCanPushToRepository submittedAt url body comments(last:2){nodes{author{login} createdAt url}}
       }}
       comments(last:20){nodes{author{login} createdAt url}}
     }`).join('\n');
@@ -116,8 +119,7 @@ async function inspect(repo,numbers,now) {
       if (!row || (row.baseRepository?.isPrivate && !settings().private)) continue;
       const size=changedLines(row);
       const small=size!==undefined && size<=lineLimit && Date.parse(row.createdAt)>=now-windowMs;
-      const approved=row.state==='OPEN' && (row.reviewDecision==='APPROVED' || row.latestReviews?.nodes?.some(review=>
-        review.state==='APPROVED' && review.commit?.oid===row.headRefOid));
+      const approved=hasBindingApproval(row);
       const merge=row.mergeable==='CONFLICTING' || row.mergeStateStatus==='DIRTY'?'conflicting':
         row.mergeable==='MERGEABLE'?'clear':'unknown';
       const full=fullLabelFor(repo,row.baseRefName);
@@ -131,7 +133,7 @@ async function inspect(repo,numbers,now) {
       rows.push({id:key(repo,row.number),repo,number:row.number,title:row.title,url:row.url,author:row.author?.login,
         created:row.createdAt,updated:row.updatedAt,mergedAt:row.mergedAt,mergedBy:row.mergedBy?.login,
         reviewEvents:(row.reviews?.nodes || []).filter(review=>review?.submittedAt && review.author?.login)
-          .map(review=>({at:review.submittedAt,login:review.author.login,approved:review.state==='APPROVED',
+          .map(review=>({at:review.submittedAt,login:review.author.login,bindingApproval:bindingApproval(review),
             automated:reviewOrigin(review,review.author.login)==='reviewer'})),
         head:row.headRefOid,baseRef:row.baseRefName,changedLines:size,
         private:row.baseRepository?.isPrivate===true,draft:row.isDraft,small,approved:Boolean(approved),merge,
@@ -402,15 +404,14 @@ export async function analyzeReviewDayCI(id) {
   if (!row || row.removed) throw Error('列表已变化，请重新选择');
   const path=`repos/${row.repo}/pulls/${row.number}`;
   const files=(await gh(path+'/files?per_page=100',undefined,true)).flat();
-  const [current, metadata]=await Promise.all([pull(row.repo,row.number),pullBatch(row.repo,[row.number])]);
-  const fresh=metadata.get(row.number);
+  const [current,[fresh]]=await Promise.all([pull(row.repo,row.number),inspect(row.repo,[row.number],Date.now())]);
   if (!eligibleProject(row.repo) || (current.base.repo.private && !settings().private) ||
       current.state!=='open' || current.head.sha!==row.head || current.base.ref!==row.baseRef ||
-      fresh?.head.sha!==row.head || fresh.baseRef!==row.baseRef ||
+      fresh?.head!==row.head || fresh.baseRef!==row.baseRef ||
       files.length!==current.changed_files) throw Error('PR 状态已变化，请先同步');
   const labels=current.labels.map(label=>label.name).sort();
-  const approved=row.approved || fresh.decision==='APPROVED';
-  const plan=ciPlan({...row,approved,decision:fresh.decision,draft:current.draft},
+  const approved=fresh.approved;
+  const plan=ciPlan({...row,approved,decision:fresh.decision==='APPROVED' && !approved?'REVIEW_REQUIRED':fresh.decision,draft:current.draft},
     files.flatMap(file=>[file.filename,file.previous_filename].filter(Boolean)),labels);
   if (!plan) throw Error('该项目未配置昂贵 CI 标签策略');
   put('reviewDayValidation',id,{head:row.head,baseRef:row.baseRef,approved,labels,plan});

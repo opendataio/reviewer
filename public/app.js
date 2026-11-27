@@ -138,7 +138,7 @@ function updateReviewDayCharts() {
   const {drawReviewDayCharts,hourlyReviewDay}=chartModule;
   const board=state.reviewDay;
   const bins=hourlyReviewDay(board.rows.filter(matchesProject),board.slack,state.status.login);
-  drawReviewDayCharts(content,bins,{language,timeZone:state.quotaTimeZone,dark:theme==='dark'});
+  drawReviewDayCharts(content,bins,{language,timeZone:state.quotaTimeZone,dark:theme==='dark',throughLabel:translate('截至')});
 }
 
 function reviewDayCharts(board) {
@@ -150,7 +150,7 @@ function reviewDayCharts(board) {
       ${hiddenReviewDaySeries.includes(key)?'':'checked'}><span>${seriesNames[key]}</span></label>`).join('')}</div>
     <canvas width="540" height="170" tabindex="0" aria-label="${title}"></canvas><output></output>
   </section>`;
-  return `<section class="review-day-trends"><div class="trend-heading"><h2>小时趋势</h2>
+  return `<section class="review-day-trends"><div class="trend-heading"><h2>累计趋势</h2>
     <span>${time.formatRange(new Date(board.slack.windowStart),new Date(board.slack.windowEnd))} · ${escape(state.quotaTimeZone)}</span></div>
     <div class="trend-grid">${chart('合并 PR',['merged','myMerges'])}${chart('审查 PR',['reviewed'])}
       ${chart('批准 PR',['approved','myApprovals'])}${chart('Slack PR 进度',['slackShared','slackReviewed','slackMerged'])}</div></section>`;

@@ -117,7 +117,16 @@ history.changeReviewHistory({id:one.id,op:'restore'});
 assert.equal(history.reviewedRows([{...one,phase:'merged'}])[0].phase,'merged');
 checks.push('persisted review history, ordering, removal, restore, and sent receipts');
 
-const {recentReviewers,reviewDaySlackConfig,reviewDaySnapshot,saveReviewDaySlack}=await import('./review-day.mjs');
+const {bindingApproval,hasBindingApproval,recentReviewers,reviewDaySlackConfig,reviewDaySnapshot,saveReviewDaySlack}=await import('./review-day.mjs');
+const approval={state:'APPROVED',authorCanPushToRepository:true,commit:{oid:'head'}};
+assert.equal(bindingApproval({...approval,authorCanPushToRepository:false}),false);
+assert.equal(bindingApproval({...approval,state:'DISMISSED'}),false);
+const boardApproval={state:'OPEN',headRefOid:'head',latestOpinionatedReviews:{nodes:[approval]}};
+assert.equal(hasBindingApproval(boardApproval),true);
+assert.equal(hasBindingApproval({...boardApproval,headRefOid:'next'}),false);
+assert.equal(hasBindingApproval({...boardApproval,headRefOid:'next',reviewDecision:'APPROVED'}),true);
+assert.equal(hasBindingApproval({...boardApproval,reviewDecision:'APPROVED',
+  latestOpinionatedReviews:{nodes:[{...approval,authorCanPushToRepository:false}]}}),false);
 const lastWeek='2026-11-15T12:00:00Z';
 const recentReview='2026-11-26T08:00:00Z';
 const inlineComment='2026-11-26T09:00:00Z';
@@ -138,21 +147,23 @@ const {hourlyReviewDay}=await import('./public/review-day-charts.js');
 const stamp=(hour,minute='00')=>'2026-11-27T'+hour+':'+minute+':00Z';
 const bins=hourlyReviewDay([
   {author:'owner',mergedBy:'ME',mergedAt:stamp('10'),slackSource:{at:stamp('09'),firstAt:stamp('08','20')},reviewEvents:[
-    {at:stamp('08'),login:'owner',approved:true},
-    {at:stamp('09'),login:'me',approved:true,automated:true},
-    {at:stamp('09','30'),login:'someone',approved:true},
-    {at:stamp('10'),login:'me',approved:true},
+    {at:stamp('08'),login:'owner',bindingApproval:true},
+    {at:stamp('08','30'),login:'community',bindingApproval:false},
+    {at:stamp('09'),login:'me',bindingApproval:true,automated:true},
+    {at:stamp('09','30'),login:'someone',bindingApproval:true},
+    {at:stamp('10'),login:'me',bindingApproval:true},
   ]},
   {author:'owner',localReviewAt:stamp('09','15'),slackSource:{at:stamp('08','45')}},
   {removed:true,mergedAt:stamp('10')},
   {draft:true,mergedAt:stamp('10')},
   {mergedAt:stamp('12')},
 ],{windowStart:stamp('08'),windowEnd:stamp('12')},'me',Date.parse(stamp('10','30')));
-assert.deepEqual(bins[0].counts,{merged:0,myMerges:0,reviewed:0,approved:0,myApprovals:0,slackShared:2,slackReviewed:0,slackMerged:0});
-assert.deepEqual(bins[1].counts,{merged:0,myMerges:0,reviewed:2,approved:1,myApprovals:0,slackShared:0,slackReviewed:2,slackMerged:0});
-assert.deepEqual(bins[2].counts,{merged:1,myMerges:1,reviewed:1,approved:1,myApprovals:1,slackShared:0,slackReviewed:0,slackMerged:1});
+assert.deepEqual(bins[0].counts,{merged:0,myMerges:0,reviewed:1,approved:0,myApprovals:0,slackShared:2,slackReviewed:1,slackMerged:0});
+assert.deepEqual(bins[1].counts,{merged:0,myMerges:0,reviewed:2,approved:1,myApprovals:0,slackShared:2,slackReviewed:2,slackMerged:0});
+assert.deepEqual(bins[2].counts,{merged:1,myMerges:1,reviewed:2,approved:1,myApprovals:1,slackShared:2,slackReviewed:2,slackMerged:1});
+assert.equal(bins[2].through,Date.parse(stamp('10','30')));
 assert.equal(bins[3].counts,null);
-checks.push('hourly Review Day totals, personal activity, and Slack progression');
+checks.push('cumulative unique PRs, binding approvals, personal activity, and Slack progression');
 saveReviewDaySlack({enabled:true,workspace:'T1234',channel:'reviews'});
 const window=reviewDaySlackConfig();
 assert.equal(window.startTime,'08:00');
