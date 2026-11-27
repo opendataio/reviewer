@@ -1,4 +1,7 @@
 const phrases = {
+  '筛选 PR':'Filter PRs','筛选 PR，如 is:open ci:failed':'Filter PRs, e.g. is:open ci:failed','筛选语法':'Filter syntax',
+  '空格连接多个条件，加引号匹配带空格的文字，前缀 - 排除条件。':'Separate filters with spaces. Quote phrases. Prefix a condition with - to exclude it.',
+  '条件取决于当前列表已同步的数据。':'Filters use the data available in this list.',
   '连接本机 Reviewer 失败，当前数据可能已过时。正在重试。':'Could not reach Reviewer. Data may be out of date. Reconnecting.',
   'GitHub 暂时限制请求频率，将自动重试':'GitHub temporarily rate limited requests. Retrying automatically.',
   '分析 CI 范围':'Analyze CI scope','重新分析 CI 范围':'Reanalyze CI scope','可跳过昂贵 CI':'Expensive CI may be skipped',

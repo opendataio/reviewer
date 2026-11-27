@@ -29,6 +29,7 @@ const background = (task, ...args) => void runBackground(task.name, () => task(.
 });
 const assets = { '/': ['index.html','text/html'], '/style.css': ['style.css','text/css'], '/app.js': ['app.js','text/javascript'], '/i18n.js': ['i18n.js','text/javascript'] };
 assets['/review-day-charts.js']=['review-day-charts.js','text/javascript'];
+assets['/pr-filter.js']=['pr-filter.js','text/javascript'];
 const send = (res, code, value) => {
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(value));

@@ -37,7 +37,8 @@ try {
   const {put}=await import('../store.mjs');
   const at='2026-11-27T10:15:00Z';
   const seed=title=>put('assignedPRs','current',{at,login:'viewer',rows:[
-    {id:repo+'#1',repo,number:1,title,url:'https://github.com/'+repo+'/pull/1',updated:at,state:'OPEN',merge:'clear',ci:'passed'},
+    {id:repo+'#1',repo,number:1,title,url:'https://github.com/'+repo+'/pull/1',updated:at,state:'OPEN',draft:false,
+      labels:['needs review'],merge:'clear',ci:'passed'},
   ]});
   seed('Original title');
   children.push(spawn(process.execPath,['server.mjs'],{stdio:'ignore',env:{...process.env,REVIEWER_NO_BACKGROUND:'1'}}));
@@ -90,6 +91,16 @@ try {
   await evaluate("document.querySelector('#queue-search').blur()");
   await evaluate('fixtureRefresh()');
   assert.match(await title(),/Updated title/);
+  const query=async value=>evaluate(`(() => {
+    const input=document.querySelector('#queue-search');
+    input.value=${JSON.stringify(value)};
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+    return document.querySelector('.assigned-table tbody tr').hidden;
+  })()`);
+  assert.equal(await query('is:open assignee:@me ci:passed label:"needs review" -is:draft'),false);
+  assert.equal(await query('is:open ci:failed'),true);
+  assert.equal(await evaluate('document.querySelector("[data-search-empty]").hidden'),false);
+  assert.equal(await query(''),false);
   await evaluate(`window.originalFetch=fetch; window.fetch=(url,...args)=>url==='/api/state'
     ? Promise.reject(Error('Fixture disconnected')) : originalFetch(url,...args)`);
   await evaluate('fixtureRefresh()');

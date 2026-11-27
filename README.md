@@ -21,6 +21,8 @@ See the [product and architecture audit](docs/reviewer-audit.md) for the redesig
 
 **Assigned to me** tracks open pull requests assigned to your GitHub account in review-enabled projects. The table shows merge and close recommendations with their evidence. **Review now** requests priority review without using the daily quota. Merge and close decisions stay with you on GitHub.
 
+The PR lists accept filters such as `is:open ci:failed -is:draft` and `assignee:@me label:"needs review"`. Separate conditions with spaces to require all of them. The filter applies to the currently selected list and the metadata already available to that view.
+
 ## Local configuration
 
 `npm run setup` creates a local `config.json` from `config.example.json` and preserves any existing configuration. The default state directory is `.reviewer` in the checkout. To use another directory, pass the same path to setup and startup, for example `npm run setup -- "$PWD/../reviewer-data"` and `npm start -- "$PWD/../reviewer-data"`.

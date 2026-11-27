@@ -1,4 +1,5 @@
 import { translate, setLanguage, displayLanguage } from '/i18n.js';
+import { compilePRFilter, indexPR } from '/pr-filter.js';
 const chartModule=await import('/review-day-charts.js').catch(()=>null);
 const content = document.querySelector('#content');
 const drawer = document.querySelector('#detail');
@@ -25,6 +26,8 @@ let assignedSortReverse=savedPrefs.assignedSortReverse===true;
 let hiddenReviewDaySeries=savedPrefs.hiddenReviewDaySeries || [];
 const boardSortAscending=new Set(['pr','size']);
 const reviewDaySelection=new Set();
+const searchRows=new Map();
+let searchEvidence=new Map();
 let selectedProject=savedPrefs.project || '';
 const searchView=(view,queueFilter)=>['author','reviewDay','assigned'].includes(view)?view:queueFilter==='reviewed'?'reviewed':'queue';
 const savedQueries=prefs=>prefs.queries || (typeof prefs.query==='string'?{[searchView(prefs.view,prefs.filter)]:prefs.query}:{});
@@ -188,7 +191,16 @@ const projectOptions = () => state.config.repos.filter(repo=>repo!=='*');
 function toolsMarkup() {
   const projects=projectOptions();
   const project=linkedQuery===undefined?selectedProject:'';
-  return `<input id="queue-search" class="queue-search" aria-label="搜索 PR" placeholder="搜索 PR" value="${escape(searchQuery())}">
+  return `<div class="pr-filter-field"><input id="queue-search" class="queue-search" type="search" maxlength="150"
+    aria-label="筛选 PR" placeholder='筛选 PR，如 is:open ci:failed' value="${escape(searchQuery())}">
+    <details class="pr-filter-guide"><summary>筛选语法</summary>
+      <p>空格连接多个条件，加引号匹配带空格的文字，前缀 - 排除条件。</p>
+      <div><code>is:open ci:failed -is:draft</code></div>
+      <div><code>author:@me label:"needs review"</code></div>
+      <p>条件取决于当前列表已同步的数据。</p>
+      <div><code>repo:</code> <code>author:</code> <code>reviewer:</code> <code>assignee:</code> <code>base:</code> <code>label:</code>
+      <code>is:</code> <code>status:</code> <code>ci:</code> <code>merge:</code> <code>source:</code> <code>recommendation:</code> <code>result:</code></div>
+    </details></div>
     <button type="button" class="button ghost" data-action="clear-search" hidden>清除搜索</button>
     <span class="description" data-search-empty role="status" hidden>没有匹配的 PR</span>
     ${projects.length>1?`<select id="project-filter" aria-label="筛选项目"><option value="">所有项目</option>
@@ -196,9 +208,10 @@ function toolsMarkup() {
 }
 function matchesProject(pr) { return linkedQuery!==undefined || !selectedProject || pr.repo.toLowerCase()===selectedProject.toLowerCase(); }
 function applyRowSearch() {
-  const key=searchQuery().trim().toLowerCase();
+  const key=searchQuery().trim();
+  const matches=compilePRFilter(key,state.status.login || state.assigned.login);
   const rows=[...content.querySelectorAll('tbody tr[data-search]')];
-  for (const row of rows) row.hidden=Boolean(key && !row.dataset.search.includes(key));
+  for (const row of rows) row.hidden=Boolean(key && !matches(searchRows.get(row.dataset.prSearch)));
   const clear=content.querySelector('[data-action=clear-search]');
   const empty=content.querySelector('[data-search-empty]');
   if (clear) clear.hidden=!searchQuery();
@@ -216,7 +229,22 @@ function applyRowSearch() {
     }
   }
 }
-const searchable=(pr,...extra)=>escape([pr.repo+'#'+pr.number,pr.title,pr.author,pr.headRef,...extra].filter(Boolean).join(' ').toLowerCase());
+function searchAttributes(pr,options) {
+  const evidence=searchEvidence.get(pr.id);
+  const current=evidence && !evidence.stale && pr.head && evidence.head===pr.head?evidence:null;
+  const index=indexPR(current?{...current,...pr}:pr,
+    current?{conflict:current.merge==='conflicting',...options}:options);
+  searchRows.set(pr.id,index);
+  return `data-pr-search="${escape(pr.id)}" data-search="${escape(index.text)}"`;
+}
+function boardSearch(row,source,assignees) {
+  return {source,assignees,conflict:row.merge==='conflicting',approved:row.approved && !row.stale,
+    ready:row.ready && !row.stale,
+    phase:row.stale?'stale':row.draft?'draft':row.authorFollowup || row.decision==='CHANGES_REQUESTED'?'author':
+      row.approved?'approved':row.state==='OPEN'?'reviewer':row.state?.toLowerCase(),
+    extra:[row.slackSource?.name,row.slackSource && 'slack:'+row.slackSource.channel,
+      row.slackSource && 'slack:#'+row.slackSource.channel,...(row.reviewers || []).map(item=>'@'+item.login)]};
+}
 const confirmUI=message=>confirm(translate(message));
 function hero(title, description, right = '') {
   return `<div class="hero"><div><h1>${title}</h1><p>${description}</p></div>${right}</div>`;
@@ -241,7 +269,8 @@ function reviewHistory() {
     activeRows.filter(item=>reviewedFilter==='sent' ? item.sentAt : reviewedFilter!=='quiet' || item.result==='quiet');
   const tableRows=rows.map(item=>{
     const link=github(item.commentUrl || item.url);
-    return `<tr data-review-id="${escape(item.id)}" data-search="${searchable(item)}" class="review-history-row">
+    const current=state.pullRequests.find(pr=>pr.id===item.id);
+    return `<tr data-review-id="${escape(item.id)}" ${searchAttributes({...current,...item})} class="review-history-row">
       <td><button class="link-button pr-title" data-action="detail" data-id="${escape(item.id)}">${escape(item.title || label(item))}</button>
       <div class="pr-meta">${escape(label(item))}</div></td>
       <td>${chip(item.phase)}</td>
@@ -291,7 +320,9 @@ function queue() {
     const hasDraft = draft && ['draft','sending','uncertain'].includes(draft.state) && !pr.paused;
     const priority=state.manualPriority.includes(pr.id)?'手动优先 · 免额度':state.followupPriority.includes(pr.id)?'作者回复优先 · 免额度':
       signal?.kind==='reviewDaySlack'?'Slack 优先 · 免额度':'白名单优先 · 免额度';
-    return `<tr data-search="${searchable(pr)}"><td><button class="link-button pr-title" data-action="detail" data-id="${escape(pr.id)}">${escape(pr.title || label(pr))}</button>
+    const sourceKind=signal?.kind==='manual'?'manual':['slack','reviewDaySlack'].includes(signal?.kind)?'slack':signal?'github':'';
+    return `<tr ${searchAttributes(pr,{source:sourceKind,quotaFree:quotaFree.has(pr.id),running:Boolean(job),
+      ...(pr.phase==='draftPR'?{draft:true}:{})})}><td><button class="link-button pr-title" data-action="detail" data-id="${escape(pr.id)}">${escape(pr.title || label(pr))}</button>
       <div class="pr-meta">${escape(label(pr))}${pr.author ? ' · @'+escape(pr.author):''}</div></td>
       <td>${chip(job?job.stage==='publish'?'publishing':'reviewing':pr.phase)}
       ${job?`<div class="pr-meta">开始于 ${when(job.startedAt)}</div>`:pr.phase==='oversize'?`<div class="pr-meta">${pr.changedLines} / ${state.config.autoReviewMaxLines} 行</div>`:''}</td><td>${escape(signal?.label || '—')}${quotaFree.has(pr.id)?`<div class="description">${priority}</div>`:''}</td><td>${when(pr.updated)}</td>
@@ -398,7 +429,10 @@ function authorPage() {
   const result=ownFilter==='history'?state.own.filter(x=>matchesProject(x) && ['old','closed','disabled'].includes(x.phase)):
     all.filter(x=>ownFilter==='all' || x.phase===ownFilter || (ownFilter==='needs' && authorNeedsAttention(x)) ||
       (ownFilter==='failedCI' && x.checks?.length) || (ownFilter==='conflict' && authorConflict(x)));
-  const rows=result.sort((a,b)=>b.remoteUpdated.localeCompare(a.remoteUpdated)).map(pr=>`<tr data-search="${searchable(pr)}">
+  const rows=result.sort((a,b)=>b.remoteUpdated.localeCompare(a.remoteUpdated)).map(pr=>`<tr ${searchAttributes(pr,{author:state.status.login,
+    githubState:pr.phase==='closed'?'closed':'open',source:'github',conflict:authorConflict(pr),
+    merge:authorConflict(pr)?'conflicting':pr.mergeable==='MERGEABLE'?'clear':undefined,
+    ci:pr.checks?.length?'failed':pr.checksPending?'pending':undefined})}>
     <td><button class="link-button pr-title" data-action="own-detail" data-id="${escape(pr.id)}">${escape(pr.title)}</button>
     <div class="pr-meta">${escape(label(pr))} · ${escape(pr.headRef || '')}</div></td>
     <td>${chip(pr.phase)}</td><td>${pr.checks?.length?`<div class="description">${pr.checks.length} · 失败检查</div>`:''}
@@ -588,8 +622,7 @@ function reviewDayPage() {
     const tracked=state.pullRequests.find(item=>item.id===row.id && item.head===row.head);
     const slackAdmitted=source && tracked?.triggers.some(event=>event.kind==='reviewDaySlack' && event.head===row.head);
     const queued=tracked && ['queued','checking','ready'].includes(tracked.phase) && state.quotaExempt.includes(row.id);
-    const reviewers=row.reviewers || [];
-    return `<tr data-search="${searchable(row,source && 'slack:#'+source.channel,source && 'slack:'+source.channel,source?.name,...reviewers.map(item=>'@'+item.login))}">
+    return `<tr ${searchAttributes(row,boardSearch(row,source?['slack', ...(row.githubSource?['github']:[])]:['github']))}>
       <td><input type="checkbox" data-review-day-select="${escape(row.id)}" aria-label="${escape(label(row))}" ${reviewDaySelection.has(row.id)?'checked':''}></td>
       <td><a class="pr-title" href="${link}" target="_blank" rel="noreferrer" data-no-translate>${escape(row.title)} ↗</a>
         <div class="pr-meta">${escape(label(row))}${row.author?' · @'+escape(row.author):''} · ${escape(row.baseRef)}</div>
@@ -696,7 +729,7 @@ function assignedPage() {
       queued?`<span class="chip watching">${pr.phase==='ready'?'草稿待看':'已转入审查队列'}</span>`:
       own?'<span class="description">自己的 PR</span>':blocked?`<span class="chip paused">${pr?.phase==='paused'?'已暂停':'已忽略'}</span>`:
       row.draft?'':action('立即审查 · 免额度','assigned-queue',row.id,'ghost');
-    return `<tr data-search="${searchable(row,...(row.reviewers || []).map(item=>'@'+item.login))}">
+    return `<tr ${searchAttributes(row,{...boardSearch(row,['assigned','github'],[board.login]),quotaFree:exempt.has(row.id),running:Boolean(job)})}>
       <td><a class="pr-title" href="${link}" target="_blank" rel="noreferrer" data-no-translate>${escape(row.title)} ↗</a>
         <div class="pr-meta">${escape(label(row))}${row.author?' · @'+escape(row.author):''} · ${escape(row.baseRef)}</div></td>
       <td><span class="chip ${tone}">${title}</span><div class="description">${detail}</div></td>
@@ -786,6 +819,8 @@ function render() {
     node.classList.toggle('active',selected);
     if (selected) node.setAttribute('aria-current','page'); else node.removeAttribute('aria-current');
   });
+  searchRows.clear();
+  searchEvidence=new Map([...state.assigned.rows,...state.reviewDay.rows].map(row=>[row.id,row]));
   content.innerHTML = ({queue,reviewDay:reviewDayPage,assigned:assignedPage,approvals:approvalsPage,author:authorPage,identity:identityPage,projects:projectPage,profile,activity,settings:settingsPage})[active]();
   applyRowSearch();
   display();

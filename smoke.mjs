@@ -32,6 +32,19 @@ const {labelPlan,fullConclusion}=await import('./author-policy.mjs');
 const store=await import('./store.mjs');
 const ids=await import('./identity.mjs');
 const checks = [];
+const {compilePRFilter,indexPR}=await import('./public/pr-filter.js');
+const filterRow=indexPR({repo,number:123,title:'Fix cache warmup',url:'https://github.com/example/project/pull/123',
+  author:'Dragon',draft:false,state:'OPEN',labels:['needs review'],reviewers:[{login:'Alice'}],ci:'failed'},
+  {source:['github','slack'],assignees:['viewer']});
+const matchesFilter=query=>compilePRFilter(query,'VIEWER')(filterRow);
+assert.ok(matchesFilter('cache is:open ci:failed -is:draft author:@dragon label:"needs review"'));
+assert.ok(matchesFilter('"cache warmup" reviewer:ALICE assignee:@me repo:example/project source:slack #123'));
+assert.ok(matchesFilter('https://github.com/example/project/pull/123'));
+assert.ok(!matchesFilter('#12'));
+assert.ok(!matchesFilter('is:open ci:passed'));
+assert.ok(!matchesFilter('-source:slack'));
+assert.ok(!matchesFilter('label:needs'));
+checks.push('composable PR filters, quoted values, exclusions, and exact IDs');
 const {runBackground}=await import('./background.mjs');
 const workerFailures=[];
 await runBackground('fixture',async()=>{throw Error('temporary failure');},(name,error)=>workerFailures.push([name,error.message]));
