@@ -155,3 +155,9 @@ th:last-child,td:last-child { width:135px; }
 .review-day-source { margin-bottom:16px; }
 .review-day-source > summary { cursor:pointer; padding:14px 18px; font-weight:650; }
 .review-day-source > form { padding:0 18px 16px; max-width:420px; }
+.column-sort { display:inline-flex; align-items:center; gap:5px; border:0; padding:3px 0; color:inherit; background:none; font-weight:inherit; text-align:left; white-space:nowrap; }
+.column-sort:hover { text-decoration:underline; }
+.column-sort span { opacity:.65; }
+th[aria-sort] .column-sort span { opacity:1; }
+.review-day-row-remove { margin-top:3px; padding:3px 0; color:var(--muted); }
+#review-day-remove-selected:disabled { cursor:default; }

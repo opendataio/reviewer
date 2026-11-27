@@ -140,6 +140,12 @@ try {
   assert.equal(result.config.codexModel,defaults.codexModel);
   assert.ok(Array.isArray(result.automaticQueue));
   assert.ok(Array.isArray(result.own));
+  const preferences=await fetch(base+'/api/preferences',{method:'POST',
+    headers:{'content-type':'application/json','x-reviewer-token':result.nonce},
+    body:JSON.stringify({reviewDaySort:'review',reviewDaySortReverse:true})});
+  assert.equal(preferences.status,200);
+  assert.equal(store.settings().preferences.reviewDaySort,'review');
+  assert.equal(store.settings().preferences.reviewDaySortReverse,true);
   const csrf=await fetch(base+'/api/review-control',{method:'POST',body:JSON.stringify({mode:'running'})});
   assert.equal(csrf.status,403);
   const front=await fetch(base+'/').then(x=>x.text());

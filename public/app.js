@@ -16,6 +16,8 @@ let reviewedFilter=savedPrefs.reviewedFilter || 'all';
 let reviewDayGroup=savedPrefs.reviewDayGroup || 'all';
 let reviewDayMerge=savedPrefs.reviewDayMerge || 'all';
 let reviewDaySort=savedPrefs.reviewDaySort || 'merge';
+let reviewDaySortReverse=savedPrefs.reviewDaySortReverse===true;
+const reviewDayAscending=new Set(['pr','size']);
 const reviewDaySelection=new Set();
 let selectedProject=savedPrefs.project || '';
 const searchView=(view,queueFilter)=>['author','reviewDay'].includes(view)?view:queueFilter==='reviewed'?'reviewed':'queue';
@@ -95,13 +97,14 @@ function loadPreferences(prefs) {
   reviewDayGroup=prefs.reviewDayGroup || reviewDayGroup;
   reviewDayMerge=prefs.reviewDayMerge || reviewDayMerge;
   reviewDaySort=prefs.reviewDaySort || reviewDaySort;
+  reviewDaySortReverse=prefs.reviewDaySortReverse ?? reviewDaySortReverse;
   selectedProject=prefs.project || '';
   queries={...savedQueries(prefs)};
   language=prefs.language==='en'?'en':'zh';
   theme=prefs.theme==='dark'?'dark':'light';
 }
 function persistPreference(change) {
-  const cache={view:active,filter,ownFilter,reviewedFilter,reviewDayGroup,reviewDayMerge,reviewDaySort,language,theme,project:selectedProject,queries};
+  const cache={view:active,filter,ownFilter,reviewedFilter,reviewDayGroup,reviewDayMerge,reviewDaySort,reviewDaySortReverse,language,theme,project:selectedProject,queries};
   try {localStorage.setItem('reviewer-preferences',JSON.stringify(cache));} catch {}
   if (state) void request('preferences',change).catch(error=>toast(error.message));
 }
@@ -150,10 +153,10 @@ function applyRowSearch() {
     const count=boxes.filter(box=>box.checked).length;
     bulk.checked=boxes.length>0 && count===boxes.length;
     bulk.indeterminate=count>0 && count<boxes.length;
-    const remove=content.querySelector('[data-action=review-day-remove]');
+    const remove=content.querySelector('#review-day-remove-selected');
     if (remove) {
-      remove.hidden=!count;
-      remove.textContent=translate((reviewDayGroup==='removed'?'恢复已选 ':'移除已选 ')+count);
+      remove.disabled=!count;
+      remove.lastElementChild.textContent=count?' '+count:'';
     }
   }
 }
@@ -451,30 +454,37 @@ function reviewDayPage() {
   const removed=projects.filter(row=>row.removed);
   const groups={all:'全部',small:'近两周小 PR',approved:'已批准未合并',removed:'已移除'};
   const merges={all:'所有合并状态',ready:'可合并',clear:'无冲突',conflicting:'有冲突',unknown:'待核对',ended:'已关闭或已合并'};
-  const sorts={merge:'可合入优先',source:'Slack 来源优先',size:'改动从小到大',conflict:'冲突优先',ci:'CI 失败优先',updated:'最近更新'};
   const ended=row=>row.state && row.state!=='OPEN';
   const best=row=>ended(row)?0:row.stale || row.draft?1:row.merge==='conflicting'?2:row.merge==='unknown'?3:
     row.ready?7:row.approved && row.ci!=='failed'?6:row.ci!=='failed'?5:4;
+  const reviewRank=row=>row.draft?0:row.approved?3:row.decision==='CHANGES_REQUESTED'?1:2;
+  const ciRank={passed:0,unknown:1,pending:2,failed:3};
   const priorities={
+    pr:(a,b)=>a.title.localeCompare(b.title,language,{numeric:true,sensitivity:'base'}),
     merge:(a,b)=>best(b)-best(a),
     source:(a,b)=>Number(Boolean(b.slackSource))-Number(Boolean(a.slackSource)) ||
       (b.slackSource?.at || '').localeCompare(a.slackSource?.at || ''),
     size:(a,b)=>(a.changedLines ?? Number.MAX_SAFE_INTEGER)-(b.changedLines ?? Number.MAX_SAFE_INTEGER),
-    conflict:(a,b)=>Number(b.merge==='conflicting' && !ended(b))-Number(a.merge==='conflicting' && !ended(a)),
-    ci:(a,b)=>Number(b.ci==='failed' && !ended(b))-Number(a.ci==='failed' && !ended(a)),
+    review:(a,b)=>reviewRank(b)-reviewRank(a),
+    ci:(a,b)=>(ciRank[b.ci] ?? 1)-(ciRank[a.ci] ?? 1),
     updated:(a,b)=>b.updated.localeCompare(a.updated),
+  };
+  const sortKey=Object.hasOwn(priorities,reviewDaySort)?reviewDaySort:'merge';
+  const direction=reviewDayAscending.has(sortKey)!==reviewDaySortReverse?'ascending':'descending';
+  const header=(key,name)=>{
+    const selected=key===sortKey;
+    return `<th scope="col" ${selected?`aria-sort="${direction}"`:''}><button type="button" class="column-sort" data-action="review-day-sort" data-id="${key}">
+      ${name}<span aria-hidden="true">${selected?(direction==='ascending'?'↑':'↓'):'↕'}</span></button></th>`;
   };
   const inGroup=reviewDayGroup==='removed'?removed:live.filter(row=>reviewDayGroup==='all' || row[reviewDayGroup]);
   const rows=inGroup.filter(row=>reviewDayMerge==='all' || (reviewDayMerge==='ended'?ended(row):
     !ended(row) && (reviewDayMerge==='ready'?row.ready:row.merge===reviewDayMerge)))
-    .sort((a,b)=>(priorities[reviewDaySort] || priorities.merge)(a,b) || best(b)-best(a) || b.updated.localeCompare(a.updated));
+    .sort((a,b)=>priorities[sortKey](a,b)*(reviewDaySortReverse?-1:1) || best(b)-best(a) ||
+      b.updated.localeCompare(a.updated) || a.id.localeCompare(b.id));
   const counts={all:live.length,small:live.filter(row=>row.small).length,approved:live.filter(row=>row.approved).length,removed:removed.length};
   const tabs=Object.entries(groups).map(([id,name])=>action(name+' '+counts[id],'review-day-group',id,reviewDayGroup===id?'primary':'')).join('');
   const select=`<select id="review-day-merge" aria-label="筛选合并状态">${Object.entries(merges).map(([id,name])=>
     `<option value="${id}" ${reviewDayMerge===id?'selected':''}>${name}</option>`).join('')}</select>`;
-  const sort=`<select id="review-day-sort" aria-label="排序 PR">${Object.entries(sorts).map(([id,name])=>
-    `<option value="${id}" ${reviewDaySort===id?'selected':''}>${name}</option>`).join('')}</select>`;
-  const selected=rows.filter(row=>reviewDaySelection.has(row.id));
   const list=rows.map(row=>{
     const link=github(row.url);
     const reminder=github(row.reminder);
@@ -489,7 +499,8 @@ function reviewDayPage() {
     return `<tr data-search="${searchable(row)}">
       <td><input type="checkbox" data-review-day-select="${escape(row.id)}" aria-label="${escape(label(row))}" ${reviewDaySelection.has(row.id)?'checked':''}></td>
       <td><a class="pr-title" href="${link}" target="_blank" rel="noreferrer" data-no-translate>${escape(row.title)} ↗</a>
-        <div class="pr-meta">${escape(label(row))}${row.author?' · @'+escape(row.author):''} · ${escape(row.baseRef)}</div></td>
+        <div class="pr-meta">${escape(label(row))}${row.author?' · @'+escape(row.author):''} · ${escape(row.baseRef)}</div>
+        ${action(row.removed?'恢复显示':'移除','review-day-remove',row.id,'ghost review-day-row-remove')}</td>
       <td>${source?`${slackURL?`<a href="${slackURL}" target="_blank" rel="noreferrer">Slack ↗</a>`:'Slack'}
         ${row.githubSource?' · GitHub':''}<div class="pr-meta">${escape(source.name || '')} · #${escape(source.channel)}</div>`:'GitHub'}</td>
       <td>${row.changedLines ?? '—'}</td>
@@ -526,9 +537,11 @@ function reviewDayPage() {
   return hero('Review Day','手动收录小 PR 和已批准未合并的 PR。已收录的状态会自动更新。',refresh)+sources+
     (board.error?`<p class="notice">${escape(board.error)}</p>`:'')+
     `<section class="panel"><div class="panel-heading"><div class="actions">${tabs}
-      ${selected.length?action(reviewDayGroup==='removed'?'恢复已选 '+selected.length:'移除已选 '+selected.length,'review-day-remove','','ghost'):''}</div>
-      <div class="queue-tools">${select}${sort}${toolsMarkup()}</div></div>
-      ${list?`<div class="table-wrap"><table><thead><tr><th><input type="checkbox" id="review-day-select-all" aria-label="选择可见 PR"></th><th>Pull request</th><th>来源</th><th>改动行数</th><th>审查状态</th><th>合并状态</th><th>CI</th><th>最近活动</th><th>下一步</th></tr></thead><tbody>${list}</tbody></table></div>`:
+      ${list?`<button type="button" id="review-day-remove-selected" class="button" data-action="review-day-remove" disabled>${reviewDayGroup==='removed'?'恢复已选':'移除已选'}<span></span></button>`:''}</div>
+      <div class="queue-tools">${select}${toolsMarkup()}</div></div>
+      ${list?`<div class="table-wrap"><table><thead><tr><th scope="col"><input type="checkbox" id="review-day-select-all" aria-label="选择可见 PR"></th>
+        ${header('pr','Pull request')}${header('source','来源')}${header('size','改动行数')}${header('review','审查状态')}
+        ${header('merge','合并状态')}${header('ci','CI')}${header('updated','最近活动')}<th scope="col">下一步</th></tr></thead><tbody>${list}</tbody></table></div>`:
       `<p class="empty">${!board.configured?'请在项目中添加要跟进的 GitHub 仓库。':board.running?'正在读取 GitHub PR…':'当前筛选下没有 PR。'}</p>`}</section>
       <p class="sync-note">上次收录 ${when(board.lastDiscovery)} · 状态更新 ${when(board.lastSync)}</p>`;
 }
@@ -703,6 +716,14 @@ document.addEventListener('click', async event => {
   }
   if (name==='history-filter') { reviewedFilter=id;persistPreference({reviewedFilter});render();return; }
   if (name==='review-day-group') { reviewDaySelection.clear();reviewDayGroup=id;persistPreference({reviewDayGroup});render();return; }
+  if (name==='review-day-sort') {
+    reviewDaySortReverse=reviewDaySort===id && !reviewDaySortReverse;
+    reviewDaySort=id;
+    persistPreference({reviewDaySort,reviewDaySortReverse});
+    render();
+    content.querySelector(`[data-action="review-day-sort"][data-id="${id}"]`)?.focus({preventScroll:true});
+    return;
+  }
   if (name==='show-running') {active='queue';filter='running';persistPreference({filter,view:active});render();return;}
   if (name==='show-automatic') { active='queue';filter='automatic';persistPreference({filter,view:active});render();return; }
   if (name==='show-deferred') { active='queue';filter='deferred';persistPreference({filter,view:active});render();return; }
@@ -715,7 +736,7 @@ document.addEventListener('click', async event => {
   try {
     if (['review-day-sync','review-day-conflict','review-day-ci','review-day-ci-plan','review-day-queue','review-day-remove'].includes(name)) {
       if (name==='review-day-remove') {
-        const ids=[...content.querySelectorAll('tr:not([hidden]) [data-review-day-select]:checked')].map(box=>box.dataset.reviewDaySelect);
+        const ids=id?[id]:[...content.querySelectorAll('tr:not([hidden]) [data-review-day-select]:checked')].map(box=>box.dataset.reviewDaySelect);
         if (!ids.length) return;
         for (let offset=0;offset<ids.length;offset+=200)
           await request(name,{ids:ids.slice(offset,offset+200),removed:reviewDayGroup!=='removed'});
@@ -725,6 +746,7 @@ document.addEventListener('click', async event => {
       if (name==='review-day-conflict') toast('已请作者解决合并冲突');
       if (name==='review-day-ci') toast('已提醒作者查看 CI');
       if (name==='review-day-queue') toast('已转入审查队列 · 免额度');
+      if (name==='review-day-remove') toast(reviewDayGroup==='removed'?'已恢复显示':'已从列表移除，可在「已移除」恢复');
       return;
     }
     if (['history-up','history-down','history-remove','history-restore'].includes(name)) {
@@ -876,7 +898,6 @@ document.addEventListener('change', event => {
   }
   if (event.target.id==='own-filter') { ownFilter=event.target.value; persistPreference({ownFilter}); render(); }
   if (event.target.id==='review-day-merge') { reviewDayMerge=event.target.value; persistPreference({reviewDayMerge}); render(); }
-  if (event.target.id==='review-day-sort') { reviewDaySort=event.target.value; persistPreference({reviewDaySort}); render(); }
   if (event.target.id==='review-day-select-all') {
     for (const box of content.querySelectorAll('tr:not([hidden]) [data-review-day-select]')) {
       if (event.target.checked) reviewDaySelection.add(box.dataset.reviewDaySelect);

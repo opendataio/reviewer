@@ -180,9 +180,10 @@ async function route(action, input) {
       filter:['all','automatic','deferred','oversize','reviewed','running','review','author','paused','complete'],
       ownFilter:['all','needs','failedCI','conflict','prepared','paused','history'],reviewedFilter:['all','sent','quiet','removed'],
       reviewDayGroup:['all','small','approved','removed'],reviewDayMerge:['all','ready','clear','conflicting','unknown','ended'],
-      reviewDaySort:['merge','source','size','conflict','ci','updated']})) {
+      reviewDaySort:['merge','source','size','pr','review','ci','updated']})) {
       if (values.includes(input[key])) update[key]=input[key];
     }
+    if (typeof input.reviewDaySortReverse==='boolean') update.reviewDaySortReverse=input.reviewDaySortReverse;
     if (typeof input.query==='string') update.query=input.query.slice(0,150);
     if (input.queries && typeof input.queries==='object') {
       update.queries={...update.queries};
