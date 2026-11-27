@@ -13,6 +13,12 @@ if (process.argv[2]==='--review-day-config') {
   console.log(JSON.stringify(reviewDay.slack));
   process.exit(0);
 }
+if (process.argv[2]==='--review-day-outbox') {
+  const response=await fetch(base+'review-day-slack-outbox',{signal:AbortSignal.timeout(10000)});
+  if (!response.ok) throw Error('Review Day Slack outbox unavailable');
+  console.log(JSON.stringify(await response.json()));
+  process.exit(0);
+}
 if (process.argv[2]==='--missing-profiles') {
   const workspace=process.argv[3];
   if (!(localConfig.slackAccounts || []).some(account=>account.workspace===workspace)) throw Error('Slack 工作区未配置');
@@ -28,9 +34,10 @@ for await (const chunk of process.stdin) {
 }
 const profiles=process.argv[2]==='--profiles';
 const board=process.argv[2]==='--review-day';
-const result=await fetch(base+(profiles?'slack-profiles':board?'review-day-slack':'slack-mentions'),{
+const receipt=process.argv[2]==='--review-day-receipt';
+const result=await fetch(base+(profiles?'slack-profiles':board?'review-day-slack':receipt?'review-day-slack-receipt':'slack-mentions'),{
   method:'POST', headers:{'content-type':'application/json','x-reviewer-token':nonce},
   body, signal:AbortSignal.timeout(30000),
 });
 if (!result.ok) throw Error((await result.json()).error || 'Slack 同步失败');
-console.log(profiles?'Slack profile sync accepted':board?'Review Day Slack sync accepted':'Slack mention sync accepted');
+console.log(profiles?'Slack profile sync accepted':board?'Review Day Slack sync accepted':receipt?'Review Day receipt accepted':'Slack mention sync accepted');

@@ -11,7 +11,8 @@ import { backfillReviewHistory, reviewedRows, changeReviewHistory } from './revi
 import { checkRate } from './github.mjs';
 import { saveConnection } from './connection-config.mjs';
 import { nextApproval } from './approval.mjs';
-import { analyzeReviewDayCI, askReviewDayRebase, importReviewDaySlack, removeReviewDayRows, reviewDaySnapshot, saveReviewDaySlack, syncReviewDay } from './review-day.mjs';
+import { analyzeReviewDayCI, askReviewDayRebase, importReviewDaySlack, removeReviewDayRows, reviewDaySnapshot,
+  reviewDaySlackOutbox, reviewDaySlackReceipt, saveReviewDaySlack, syncReviewDay } from './review-day.mjs';
 import { manualPriority, quotaExempt, quotaPartition, reviewPriority, outsideReviewScope } from './review-policy.mjs';
 import { slack, slackStatus, slackConfigured, slackBridgeConfigured, importSlackMentions } from './slack.mjs';
 import { codexModels } from './model-options.mjs';
@@ -89,6 +90,7 @@ async function route(action, input) {
   if (action==='review-day-ci-plan') { await analyzeReviewDayCI(input.id); return; }
   if (action==='review-day-slack-settings') { saveReviewDaySlack(input); return; }
   if (action==='review-day-slack') { await importReviewDaySlack(input); return; }
+  if (action==='review-day-slack-receipt') { await reviewDaySlackReceipt(input); return; }
   if (action==='review-day-remove') { removeReviewDayRows(input.ids,input.removed!==false); return; }
   if (action==='review-day-queue') {
     const row=reviewDaySnapshot().rows.find(item=>item.id===input.id);
@@ -315,6 +317,7 @@ async function handleRequest(req, res, remote) {
   if (req.method === 'GET') {
     if (url.pathname === '/health') return send(res,200,{ok:true,pid:process.pid});
     if (url.pathname === '/api/state') return send(res, 200, snapshot());
+    if (url.pathname === '/api/review-day-slack-outbox' && !remote) return send(res,200,reviewDaySlackOutbox());
     const asset = assets[url.pathname];
     if (!asset) return send(res, 404, { error: '页面不存在' });
     try {

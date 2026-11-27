@@ -8,7 +8,7 @@ export const reviewRequest = pr => newestTrigger(pr)?.kind==='manual'
   : newestTrigger(pr);
 const verified=event=>event?.kind==='mention' && event.verified===true || event?.kind==='slack' && event.explicit===true;
 export const mentionTrigger = pr => verified(pr?.intake) ? pr.intake : pr?.triggers?.find(verified) || null;
-export const trackingTrigger = pr => mentionTrigger(pr) || (pr?.intake?.kind==='manual' ? pr.intake : null);
+export const trackingTrigger = pr => mentionTrigger(pr) || (['manual','reviewDaySlack'].includes(pr?.intake?.kind) ? pr.intake : null);
 export const changedLines = pr => Number.isSafeInteger(pr?.additions) && Number.isSafeInteger(pr.deletions) ? pr.additions+pr.deletions : undefined;
 export const outsideReviewScope = (pr, limit = settings().autoReviewMaxLines) =>
   newestTrigger(pr)?.kind!=='manual' && Number.isSafeInteger(pr?.changedLines) && pr.changedLines>limit;
@@ -49,6 +49,7 @@ export function reviewPriority(pr) {
   const author=pr.author?.toLowerCase();
   const event=reviewRequest(pr);
   if (author && event?.kind==='followup' && event.actor?.toLowerCase()===author && trackingTrigger(pr)) return 2;
+  if (event?.kind==='reviewDaySlack') return 1.5;
   return Number(Boolean(author && verified(event) &&
     settings().allowedActors.some(name=>name.toLowerCase()===author) &&
     actorLogins(event).some(login=>login.toLowerCase()===author)));

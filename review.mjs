@@ -44,7 +44,7 @@ export function trigger(target, event) {
   if (!settings().scan && event.kind!=='manual') return;
   const key = keyFor(target);
   const pr = get('pr', key);
-  if (!['mention','slack','followup','rerequest','manual'].includes(event.kind) ||
+  if (!['mention','slack','followup','rerequest','manual','reviewDaySlack'].includes(event.kind) ||
       (event.kind==='slack' && !event.explicit) || (event.kind==='mention' && !event.verified) ||
       (['followup','rerequest'].includes(event.kind) && !trackingTrigger(pr))) return;
   if (!allowed(target.repo) || (event.actor && same(event.actor, status.login))) return;
@@ -90,7 +90,7 @@ export function trigger(target, event) {
     notify(target.repo+'#'+target.number+' · 作者再次 @ 你');
   }
 }
-export async function enqueueManual(value,urgent = false,selectedRepo) {
+export async function enqueueManual(value,urgent = false,selectedRepo,channelEvent) {
   const input=String(value ?? '').trim();
   const number=input.match(/^#?([1-9]\d{0,8})$/)?.[1];
   const repos=number ? projectRepos('review') : [];
@@ -106,22 +106,29 @@ export async function enqueueManual(value,urgent = false,selectedRepo) {
   if (remote.base.repo.private && !settings().private) throw Error('请先允许审查私有仓库');
   if (same(remote.user.login,account.login)) throw Error('自己的 PR 请在「我的 PR」里处理');
   if (pr?.paused || blocked(remote.user.login)) throw Error('这个 PR 已暂停或作者已被忽略');
+  if (channelEvent && !settings().scan) return false;
   status.login ||= account.login;
   const signal=newestTrigger(pr);
+  const size=changedLines(remote);
+  if (channelEvent && size!==undefined && size>settings().autoReviewMaxLines) return false;
   if (pr?.head===remote.head.sha && (runningReviews.has(key) ||
-      (pr.phase==='queued' && signal?.kind==='manual' && (!urgent || manualPriority(pr))))) return key;
+      (channelEvent && ['queued','ready','quiet','author','approved'].includes(pr.phase) && signal?.kind==='reviewDaySlack') ||
+      (pr.phase==='queued' && signal?.kind==='manual' && (!urgent || manualPriority(pr))))) return channelEvent?signal.id:key;
   const draft=get('draft',key);
   if (publishing.has(key) || (draft?.head===remote.head.sha && ['sending','uncertain'].includes(draft.state)))
     throw Error('请先核对上次发布结果');
   const approved=pr?.head===remote.head.sha && pr.approved===true;
-  trigger(target,{id:'manual:'+crypto.randomUUID(),label:urgent?'手动立即审查':'手动跟进',kind:'manual',urgent,head:remote.head.sha});
+  const event=channelEvent?{...channelEvent,kind:'reviewDaySlack',label:'Review Day · Slack',head:remote.head.sha}:
+    {id:'manual:'+crypto.randomUUID(),label:urgent?'手动立即审查':'手动跟进',kind:'manual',urgent,head:remote.head.sha};
+  trigger(target,event);
   const queued=get('pr',key);
   put('pr',key,{...queued,repo:remote.base.repo.full_name,number:remote.number,title:remote.title,url:remote.html_url,
     author:remote.user.login,head:remote.head.sha,private:remote.base.repo.private,githubState:remote.state,
-    merged:false,remoteUpdated:remote.updated_at,phase:'queued',approved,urgentReview:urgent || pr?.urgentReview===true});
+    merged:false,remoteUpdated:remote.updated_at,phase:'queued',approved,
+    ...(channelEvent?{changedLines:size}:{}),urgentReview:urgent || pr?.urgentReview===true});
   del('retry',key);
-  log(urgent?'手动优先审查已入队 · 免额度':'手动审查已入队',key);
-  return key;
+  log(channelEvent?'Review Day · Slack':urgent?'手动优先审查已入队 · 免额度':'手动审查已入队',key);
+  return channelEvent?event.id:key;
 }
 
 export async function onSlack(payload, message) {
@@ -257,9 +264,9 @@ async function refresh(target, notices = [], discover = false, metadata) {
   const authorWaiting = versionReviews.length || (ownDraft?.state === 'sent' && ownDraft.head === info.head);
   const next = old();
   const signal = newestTrigger(next);
-  const newSignal = signal !== anchor || (['manual', 'mention', 'slack', 'followup','rerequest'].includes(signal?.kind) && signal.at > lastAt);
+  const newSignal = signal !== anchor || (['manual', 'mention', 'slack', 'followup','rerequest','reviewDaySlack'].includes(signal?.kind) && signal.at > lastAt);
   const liveDraft = ownDraft?.head === info.head && ownDraft.trigger === signal?.id;
-  const followupPending=(['manual','followup'].includes(signal?.kind) || signal?.releasedGroupedMention || manualPriority(next)) &&
+  const followupPending=(['manual','followup','reviewDaySlack'].includes(signal?.kind) || signal?.releasedGroupedMention || manualPriority(next)) &&
     (!liveDraft || ['draft','sending','uncertain'].includes(ownDraft.state));
   const approved=versionReviews.findLast(item=>['APPROVED','CHANGES_REQUESTED'].includes(item.state))?.state==='APPROVED' || (data.decision==='APPROVED' &&
     parts[2].some(review=>review.state==='APPROVED' && review.commit_id===info.head));

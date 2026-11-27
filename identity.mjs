@@ -48,7 +48,7 @@ export function actorLogins(event) {
   return resolved.length ? resolved : [event?.actor].filter(Boolean);
 }
 export function actorAllowed(event) {
-  if (event?.kind === 'manual') return true;
+  if (['manual','reviewDaySlack'].includes(event?.kind)) return true;
   const config=settings();
   const names=actorLogins(event);
   if (names.some(name => config.ignore.some(blocked => lower(blocked) === lower(name)))) return false;

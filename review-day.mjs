@@ -2,13 +2,13 @@ import { createHash } from 'node:crypto';
 import { gh, parsePR, pull, pullBatch, viewer } from './github.mjs';
 import { ciPlan, fullLabelFor } from './author-policy.mjs';
 import { changedLines } from './review-policy.mjs';
+import { enqueueManual, nextReview } from './review.mjs';
 import { projectAllowed, validRepo } from './projects.mjs';
-import { get, put, log, settings, time } from './store.mjs';
-import { localConfig, repositoryPolicy, reviewDayPolicy } from './local-config.mjs';
+import { get, list, put, log, settings, time } from './store.mjs';
+import { localConfig, repositoryPolicy, reviewDayPolicy, runtime } from './local-config.mjs';
 
 const {days,lineLimit}=reviewDayPolicy;
 const windowMs = days * 86400000;
-const slackLookbackMs = 14 * 86400000;
 const boardBucket = 'reviewDayBoard';
 const ciFailuresSet=new Set(['FAILURE','ERROR','TIMED_OUT','ACTION_REQUIRED','STARTUP_FAILURE']);
 const inFlight = new Set();
@@ -28,15 +28,16 @@ export function reviewDaySnapshot() {
   const cutoff=Date.now()-windowMs;
   const projects=projectList();
   const board=get(boardBucket,'current');
-  const rows=(board?.rows || []).filter(row=>projects.some(repo=>repo.toLowerCase()===row.repo.toLowerCase()) &&
+  const slack=reviewDaySlackConfig();
+  const rows=(board?.rows || []).filter(row=>visibleSource(row,slack) && projects.some(repo=>repo.toLowerCase()===row.repo.toLowerCase()) &&
     (!row.private || settings().private))
     .map(row=>({...row,small:row.changedLines!==undefined && row.changedLines<=lineLimit && Date.parse(row.created)>=cutoff,
+      slackSource:inSlackWindow(row.slackSource,slack)?row.slackSource:undefined,
       reminder:get('reviewDayConflict',reminderKey(row))?.url || '',
       ciReminder:get('reviewDayCI',reminderKey(row))?.url || '',
       canAnalyzeCI:Boolean(repositoryPolicy(row.repo)?.skip?.label && (row.state==='OPEN' || (!row.state && !row.stale))),
       validation:reviewDayValidation(row),
       removed:Boolean(get('reviewDayRemoved',row.id))}));
-  const slack=reviewDaySlackConfig();
   return {rows,days,lineLimit,configured:projects.length>0,lastSync:board?.at || '',lastDiscovery:board?.discovery || '',
     slack,slackWorkspaces:(localConfig.slackAccounts || []).map(({workspace,name})=>({workspace,name})),...status};
 }
@@ -100,7 +101,8 @@ export async function syncReviewDay(discover = true) {
   if (!projects.length) {status.error='';return;}
   const existing=get(boardBucket,'current');
   const rows=savedRows();
-  if (!discover && ![...rows.values()].some(row=>!get('reviewDayRemoved',row.id))) return;
+  const slack=reviewDaySlackConfig();
+  if (!discover && ![...rows.values()].some(row=>visibleSource(row,slack) && !get('reviewDayRemoved',row.id))) return;
   status.running=true;
   status.discovering=discover;
   try {
@@ -109,7 +111,7 @@ export async function syncReviewDay(discover = true) {
     const failures=[];
     for (const repo of projects) {
       const tracked=[...rows.values()].filter(row=>row.repo.toLowerCase()===repo.toLowerCase() &&
-        !get('reviewDayRemoved',row.id) && (!row.private || settings().private));
+        visibleSource(row,slack) && !get('reviewDayRemoved',row.id) && (!row.private || settings().private));
       if (!discover && !tracked.length) continue;
       try {
         const candidates=discover?await targets(repo,cutoff):[];
@@ -149,38 +151,92 @@ export function removeReviewDayRows(ids, removed=true) {
 
 const channelId=/^[CG][A-Z0-9]{3,}$/;
 const channelName=/^[a-z0-9_-]{1,80}$/;
-export function reviewDaySlackConfig() {
-  const current={enabled:false,workspace:localConfig.slackAccounts?.[0]?.workspace || '',channel:'pr-reviews',
-    ...get(boardBucket,'slack')};
-  const since=get('reviewDaySlackCursor',current.workspace+':'+current.channel)?.at;
-  return {...current,since:since || '',lastSync:since || ''};
+const clockTime=/^(?:[01]\d|2[0-3]):[0-5]\d$/;
+const defaultSlackTime='08:00';
+const wallClock=new Intl.DateTimeFormat('en-CA',{timeZone:runtime.quotaTimeZone,year:'numeric',month:'2-digit',day:'2-digit',
+  hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+function localAsUTC(at) {
+  const parts=Object.fromEntries(wallClock.formatToParts(at).map(({type,value})=>[type,Number(value)]));
+  return Date.UTC(parts.year,parts.month-1,parts.day,parts.hour,parts.minute,parts.second);
 }
-export function saveReviewDaySlack({enabled,workspace,channel}) {
+const dayMs=86400000;
+function boundary(day,clock) {
+  const [hour,minute]=clock.split(':').map(Number);
+  const local=day+(hour*60+minute)*60000;
+  const offsets=[local-dayMs,local+dayMs].map(at=>localAsUTC(at)-at);
+  const candidates=offsets.map(offset=>local-offset);
+  const exact=candidates.filter(at=>localAsUTC(at)===local);
+  return exact.length?Math.min(...exact):candidates[0];
+}
+function slackWindow(startTime,endTime,now) {
+  let day=Math.floor(localAsUTC(now)/dayMs)*dayMs;
+  let start=boundary(day,startTime);
+  const crossesMidnight=endTime<=startTime;
+  if (crossesMidnight && now<start) { day-=dayMs; start=boundary(day,startTime); }
+  const end=boundary(day+(crossesMidnight?dayMs:0),endTime);
+  return {windowStart:new Date(start).toISOString(),windowEnd:new Date(end).toISOString(),windowActive:now>=start && now<end};
+}
+function inSlackWindow(source,config) {
+  return config.enabled && source?.channel===config.channel &&
+    (source.workspace?source.workspace===config.workspace:source.name===config.workspaceName) &&
+    source.at>=config.windowStart && source.at<config.windowEnd;
+}
+const visibleSource=(row,config)=>row.githubSource || !row.slackSource || inSlackWindow(row.slackSource,config);
+const cursorKey=({workspace,channel,startTime,endTime})=>[workspace,channel,startTime,endTime].join(':');
+export function reviewDaySlackConfig() {
+  const current={enabled:false,workspace:localConfig.slackAccounts?.[0]?.workspace || '',channel:'pr-reviews',startTime:defaultSlackTime,endTime:defaultSlackTime,
+    ...get(boardBucket,'slack')};
+  const window=slackWindow(current.startTime,current.endTime,Date.now());
+  const legacy=current.startTime===defaultSlackTime && current.endTime===defaultSlackTime && get('reviewDaySlackCursor',current.workspace+':'+current.channel)?.at;
+  const lastSync=get('reviewDaySlackCursor',cursorKey(current))?.at || legacy || '';
+  return {...current,...window,since:lastSync>=window.windowStart && lastSync<window.windowEnd?lastSync:'',lastSync,
+    workspaceName:localConfig.slackAccounts?.find(account=>account.workspace===current.workspace)?.name || ''};
+}
+export function saveReviewDaySlack({enabled,workspace,channel,startTime,endTime}) {
   const value=typeof channel==='string'?channel.trim().replace(/^#/,''):'';
   if (typeof enabled!=='boolean' || !(localConfig.slackAccounts || []).some(account=>account.workspace===workspace) ||
       !(channelId.test(value) || channelName.test(value))) throw Error('请选择 Slack 工作区并输入频道名称或 ID');
-  put(boardBucket,'slack',{enabled,workspace,channel:value});
+  const current=reviewDaySlackConfig();
+  startTime??=current.startTime;
+  endTime??=current.endTime;
+  if (typeof startTime!=='string' || typeof endTime!=='string' || !clockTime.test(startTime) || !clockTime.test(endTime))
+    throw Error('请输入有效的 Slack 收录时间');
+  const sameSource=current.enabled && current.workspace===workspace && current.channel===value;
+  put(boardBucket,'slack',{enabled,workspace,channel:value,startTime,endTime,
+    ...(enabled?{automaticSince:sameSource?(current.automaticSince || current.since || time()):time()}:{}),
+  });
 }
 export async function importReviewDaySlack({workspace,channel,links,through,complete=true}) {
   const config=reviewDaySlackConfig();
   if (!config.enabled || config.workspace!==workspace || config.channel!==channel) return;
-  if (typeof complete!=='boolean' || !Array.isArray(links) || links.length>100 || !Number.isFinite(Date.parse(through)) ||
-      Date.parse(through)>Date.now()+60000 || Date.parse(through)<Date.now()-slackLookbackMs) throw Error('Slack PR 来源参数无效');
+  const cutoff=Date.parse(through);
+  const start=Date.parse(config.windowStart),end=Date.parse(config.windowEnd);
+  if (typeof complete!=='boolean' || !Array.isArray(links) || links.length>100 || !Number.isFinite(cutoff) ||
+      cutoff>Date.now()+60000 || cutoff<start || cutoff>end) throw Error('Slack PR 来源参数无效');
   const sourceName=localConfig.slackAccounts.find(account=>account.workspace===workspace)?.name;
+  const automaticSince=config.automaticSince || config.since || through;
+  if (!config.automaticSince) put(boardBucket,'slack',{enabled:true,workspace,channel,automaticSince,startTime:config.startTime,endTime:config.endTime});
   const selected=new Map(projectList().map(repo=>[repo.toLowerCase(),repo]));
   const sources=new Map();
+  const requests=new Map();
   for (const {url,ts,channelId:actual,permalink} of links.filter(link=>link && typeof link==='object')) {
     const pr=typeof url==='string'?parsePR(url):null;
     if (!pr || !selected.has(pr.repo.toLowerCase()) || !/^\d{10}\.\d{6}$/.test(ts) ||
         !channelId.test(actual) || (channelId.test(channel) && actual!==channel)) continue;
     const at=Number(ts)*1000;
-    if (at<Date.now()-windowMs || at>Date.parse(through)+1000) continue;
+    if (at<start || at>=end || at>cutoff) continue;
     const id=key(pr.repo,pr.number);
-    if (get('reviewDayRemoved',id) || (sources.get(id)?.at || 0)>=at) continue;
+    if (get('reviewDayRemoved',id)) continue;
     const path='/archives/'+actual+'/p'+ts.replace('.','');
     const safeLink=typeof permalink==='string' && /^https:\/\/[a-zA-Z0-9-]+\.slack\.com\//.test(permalink) &&
       permalink.endsWith(path) ? permalink : 'https://app.slack.com'+path;
-    sources.set(id,{...pr,at,source:{name:sourceName,channel,at:new Date(at).toISOString(),url:safeLink}});
+    const message={...pr,at,ts,channelId:actual,source:{name:sourceName,workspace,channel,at:new Date(at).toISOString(),url:safeLink}};
+    if ((sources.get(id)?.at || 0)<at) sources.set(id,message);
+    if (at>Date.parse(automaticSince)) {
+      const taskId=['review-day-slack',workspace,actual,ts,id].join(':');
+      if (!requests.has(id)) requests.set(id,new Map());
+      requests.get(id).set(taskId,message);
+    }
   }
   const inspected=[];
   for (const repo of selected.values()) {
@@ -188,18 +244,87 @@ export async function importReviewDaySlack({workspace,channel,links,through,comp
     inspected.push(...await inspect(repo,numbers,Date.now()));
   }
   const latest=reviewDaySlackConfig();
-  if (!latest.enabled || latest.workspace!==workspace || latest.channel!==channel) return;
+  if (!latest.enabled || cursorKey(latest)!==cursorKey(config) || latest.windowStart!==config.windowStart) return;
   const rows=savedRows();
   for (const row of inspected) {
     const previous=rows.get(row.id);
-    const incoming=sources.get(row.id)?.source;
+    const message=sources.get(row.id);
+    const incoming=message?.source;
     if (!incoming || get('reviewDayRemoved',row.id) || (!previous && row.state!=='OPEN')) continue;
-    rows.set(row.id,{...previous,...row,slackSource:previous?.slackSource?.at>incoming.at?previous.slackSource:incoming});
+    rows.set(row.id,{...previous,...row,slackSource:inSlackWindow(previous?.slackSource,latest) && previous.slackSource.at>incoming.at?previous.slackSource:incoming});
+    if (row.state==='OPEN' && !row.draft && row.changedLines!==0) {
+      for (const [id,request] of requests.get(row.id) || []) {
+        if (!get('reviewDaySlackWork',id)) put('reviewDaySlackWork',id,{id,workspace,channel,channelId:request.channelId,
+          ts:request.ts,pr:row.id,url:row.url,head:row.head,at:request.source.at});
+      }
+    }
   }
   const existing=get(boardBucket,'current');
   put(boardBucket,'current',{...existing,rows:[...rows.values()]});
-  const scope=workspace+':'+channel;
+  const scope=cursorKey(config);
   if (complete && (!latest.since || latest.since<through)) put('reviewDaySlackCursor',scope,{at:through});
+}
+
+function slackOutcome(task) {
+  if (task.outcome) return task.outcome;
+  const draft=get('draft',task.pr);
+  if (!task.trigger || draft?.trigger!==task.trigger || draft.head!==task.head) return '';
+  if (draft.state==='approved') return draft.approvalOrigin==='reviewer'?'approved':'already approved';
+  if (draft.mergeConflict && ['sent','quiet','resolved'].includes(draft.state)) return 'conflict';
+  if (draft.state==='sent') return 'commented';
+  if (['quiet','resolved'].includes(draft.state)) return 'reviewed';
+  return '';
+}
+
+const activeSlackTask=(task,config)=>config.enabled && task.workspace===config.workspace && task.channel===config.channel &&
+  task.at>config.automaticSince && task.at>=config.windowStart && task.at<config.windowEnd;
+
+export function reviewDaySlackOutbox() {
+  const config=reviewDaySlackConfig();
+  if (!config.enabled) return [];
+  return list('reviewDaySlackWork').filter(task=>activeSlackTask(task,config))
+    .flatMap(task=>{
+      const outcome=slackOutcome(task);
+      const step=!task.seen?'seen':outcome && !task.replied?'reply':task.replied && !task.reacted?'react':
+        task.reacted && outcome==='approved' && !task.checked?'check':'';
+      return step?[{id:task.id,workspace:task.workspace,channelId:task.channelId,ts:task.ts,step,
+        ...(step==='reply'?{text:`${outcome==='conflict'?'Merge conflict. Could you rebase?':outcome[0].toUpperCase()+outcome.slice(1)+'.'} ${task.url}`}:{emoji:step==='seen'?'eyes':step==='check'?'white_check_mark':'speech_balloon'}),
+      }]:[];
+    }).slice(0,40);
+}
+
+export async function reviewDaySlackReceipt({id,step}) {
+  const task=get('reviewDaySlackWork',id);
+  const config=reviewDaySlackConfig();
+  if (!task || !activeSlackTask(task,config)) return;
+  if (step==='seen' && !task.seen) {
+    const previous=savedRows().get(task.pr);
+    if (!previous || get('reviewDayRemoved',task.pr) || !eligibleProject(previous.repo)) {
+      put('reviewDaySlackWork',id,{...task,seen:true});
+      return;
+    }
+    if (!settings().scan) return;
+    const [[row],account]=await Promise.all([inspect(previous.repo,[previous.number],Date.now()),viewer()]);
+    const current=reviewDaySlackConfig();
+    if (!activeSlackTask(task,current) || get('reviewDaySlackWork',id)?.seen) return;
+    const pr=get('pr',task.pr);
+    if (!row || row.state!=='OPEN' || row.draft || row.changedLines===0 || pr?.paused || row.author?.toLowerCase()===account.login?.toLowerCase() ||
+        settings().ignore.some(login=>login.toLowerCase()===row.author?.toLowerCase())) {
+      put('reviewDaySlackWork',id,{...task,seen:true});
+      return;
+    }
+    const outcome=row.merge==='conflicting'?'conflict':row.changedLines>settings().autoReviewMaxLines?'manual review needed':'';
+    const trigger=outcome?'':await enqueueManual(row.url,false,row.repo,{id,at:task.at});
+    const head=trigger?get('pr',task.pr)?.head:row.head;
+    put('reviewDaySlackWork',id,{...task,seen:true,head,trigger,outcome});
+    if (trigger) void nextReview();
+  } else if (step==='reply' && task.seen && !task.replied && slackOutcome(task)) {
+    put('reviewDaySlackWork',id,{...task,replied:true,outcome:slackOutcome(task)});
+  } else if (step==='react' && task.replied && !task.reacted) {
+    put('reviewDaySlackWork',id,{...task,reacted:true});
+  } else if (step==='check' && task.reacted && task.outcome==='approved' && !task.checked) {
+    put('reviewDaySlackWork',id,{...task,checked:true});
+  }
 }
 
 const reminderKey=row=>JSON.stringify([row.id,row.head,row.baseRef]);

@@ -60,6 +60,10 @@ Click a column header to sort and click it again to reverse the order. The defau
 
 **Slack PR source** is off by default. Choose a configured workspace and channel, such as `pr-reviews`, turn on import, and save. A connected Slack bridge must supply the channel results to Reviewer. The page shows whether import is off, awaiting its first sync, or has synced, along with the last successful sync time. Look for `Slack: #pr-reviews` in the **Source** column. A PR found in Slack and on GitHub has both sources on the same row.
 
+New requests in the configured review channel can enter the priority review queue without a personal mention or a daily quota charge. The bridge acknowledges the message with 👀 before queueing. It replies in the original thread when the review finishes, then adds 💬. A published GitHub approval also gets ✅. Confirmed conflicts and PRs above the automatic size limit get a short status reply. Existing repository settings, review limits, and publishing mode still apply. The initial historical import only populates the board.
+
+The daily Slack window defaults to 08:00 through 08:00 the next day in the configured quota time zone. Edit **Start time** and **End time** to change it. Only messages in that window are read and displayed. Slack-only entries outside the window drop off the board. Entries also collected from GitHub stay under their GitHub source.
+
 **Analyze CI scope** uses the current PR file list and repository policy to suggest a validation scope. Check how your repository's skip label affects smoke coverage. Configure `repositoryPolicies.<repo>.skip.smokePattern` and `smokeBlockPattern` to specify the lightweight and full-validation boundaries. Before asking an author about conflicts or CI, Reviewer checks the current head and status.
 
 ## Slack connections
@@ -76,7 +80,7 @@ SLACK_GITHUB_MAP=
 
 Use a comma-separated list for `SLACK_USER_IDS`. For `SLACK_GITHUB_MAP`, use entries such as `U012345=github-login,U678901=another-login`. A Slack review request needs a direct mention and a GitHub PR link within the configured repository scope. Messages without links can appear in **Activity**. Feedback is published on GitHub.
 
-A local Codex task with an existing Slack connection can also read `slackAccounts` with `node slack-connected-import.mjs --accounts` and forward matching mentions to the local app. Channel intake for Review Day is a separate read-only search. Use `--review-day-config` to read the channel and last checkpoint, then pass deduplicated results through stdin to `--review-day`. Set `REVIEWER_STATE` or `REVIEWER_CONFIG` when running this script. The base install starts the Reviewer server. Set up the bridge separately if you use the connected Slack account.
+A local Codex task with an existing Slack connection can also read `slackAccounts` with `node slack-connected-import.mjs --accounts` and forward matching mentions to the local app. For Review Day, use `--review-day-config` to read the channel and last checkpoint, then pass results through stdin to `--review-day`. Deduplicate by PR URL and Slack message timestamp. Use `--review-day-outbox` for pending Slack actions and pass `{ "id": "…", "step": "…" }` to `--review-day-receipt` after each action is confirmed. Keep replies in the original thread and check for a matching reply from the connected account before retrying. Set `REVIEWER_STATE` or `REVIEWER_CONFIG` when running the script. The base install starts the Reviewer server. Set up the bridge separately with permission to react and reply in the configured channel.
 
 Use **People & identities** to associate multiple GitHub or Slack IDs with one person. Slack IDs can be qualified as `workspace:member`. A `SLACK_BOT_TOKEN` with `users:read` lets Reviewer read profile links. With `users:read.email`, an unambiguous public GitHub email match can be applied automatically. One-sided profile links are shown for confirmation. Manual mappings take precedence.
 
