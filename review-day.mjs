@@ -3,6 +3,7 @@ import { gh, parsePR, pull, pullBatch, viewer } from './github.mjs';
 import { ciPlan, fullLabelFor } from './author-policy.mjs';
 import { changedLines } from './review-policy.mjs';
 import { enqueueManual, nextReview } from './review.mjs';
+import { reviewOrigin } from './review-origin.mjs';
 import { projectAllowed, validRepo } from './projects.mjs';
 import { get, list, put, log, settings, time } from './store.mjs';
 import { localConfig, repositoryPolicy, reviewDayPolicy, runtime } from './local-config.mjs';
@@ -18,6 +19,11 @@ let discoverPending=false;
 const key = (repo, number) => repo.toLowerCase() + '#' + number;
 const eligibleProject = repo => projectAllowed(repo,'review');
 const reviewerActivityAt = reviewer => reviewer.lastCommentAt > reviewer.lastReviewAt ? reviewer.lastCommentAt : reviewer.lastReviewAt;
+
+function localReviewTime(id) {
+  const draft=get('draft',id);
+  return ['sent','approved','quiet','resolved'].includes(draft?.state)?draft.sentAt || draft.at:undefined;
+}
 
 export function recentReviewers(row,now) {
   const author=row.author?.login?.toLowerCase();
@@ -67,6 +73,7 @@ export function reviewDaySnapshot() {
     (!row.private || settings().private))
     .map(row=>({...row,small:row.changedLines!==undefined && row.changedLines<=lineLimit && Date.parse(row.created)>=cutoff,
       slackSource:inSlackWindow(row.slackSource,slack)?row.slackSource:undefined,
+      localReviewAt:localReviewTime(row.id),
       reviewers:(row.reviewers || []).filter(reviewer=>Date.parse(reviewerActivityAt(reviewer))>=now-reviewerWindowMs),
       reminder:get('reviewDayConflict',reminderKey(row))?.url || '',
       ciReminder:get('reviewDayCI',reminderKey(row))?.url || '',
@@ -90,7 +97,7 @@ async function inspect(repo,numbers,now) {
   const rows=[];
   for (let offset=0;offset<numbers.length;offset+=20) {
     const aliases=numbers.slice(offset,offset+20).map(n=>`p${n}:pullRequest(number:${n}){
-      number title url state isDraft createdAt updatedAt additions deletions headRefOid baseRefName mergeable mergeStateStatus
+      number title url state isDraft createdAt updatedAt mergedAt mergedBy{login} additions deletions headRefOid baseRefName mergeable mergeStateStatus
       reviewDecision author{login} baseRepository{isPrivate}
       labels(first:30){nodes{name}}
       commits(last:1){nodes{commit{oid statusCheckRollup{state contexts(first:30){nodes{
@@ -99,7 +106,7 @@ async function inspect(repo,numbers,now) {
       }}}}}}
       latestReviews(first:30){nodes{state commit{oid}}}
       reviews(last:20,states:[COMMENTED,APPROVED,CHANGES_REQUESTED]){nodes{
-        author{login __typename} submittedAt url body comments(last:2){nodes{author{login} createdAt url}}
+        author{login __typename} state submittedAt url body comments(last:2){nodes{author{login} createdAt url}}
       }}
       comments(last:20){nodes{author{login} createdAt url}}
     }`).join('\n');
@@ -122,7 +129,11 @@ async function inspect(repo,numbers,now) {
       const ci=ciFailuresSet.has(rollup?.state) || ciFailures.length?'failed':
         rollup?.state==='SUCCESS'?'passed':rollup?'pending':'unknown';
       rows.push({id:key(repo,row.number),repo,number:row.number,title:row.title,url:row.url,author:row.author?.login,
-        created:row.createdAt,updated:row.updatedAt,head:row.headRefOid,baseRef:row.baseRefName,changedLines:size,
+        created:row.createdAt,updated:row.updatedAt,mergedAt:row.mergedAt,mergedBy:row.mergedBy?.login,
+        reviewEvents:(row.reviews?.nodes || []).filter(review=>review?.submittedAt && review.author?.login)
+          .map(review=>({at:review.submittedAt,login:review.author.login,approved:review.state==='APPROVED',
+            automated:reviewOrigin(review,review.author.login)==='reviewer'})),
+        head:row.headRefOid,baseRef:row.baseRefName,changedLines:size,
         private:row.baseRepository?.isPrivate===true,draft:row.isDraft,small,approved:Boolean(approved),merge,
         ready:!row.isDraft && approved && merge==='clear' && row.mergeStateStatus==='CLEAN' && !fullMissing && ci!=='failed',
         state:row.state,ci,ciFailures,fullMissing,decision:row.reviewDecision,reviewers:recentReviewers(row,now),
@@ -258,6 +269,7 @@ export async function importReviewDaySlack({workspace,channel,links,through,comp
   if (!config.automaticSince) put(boardBucket,'slack',{enabled:true,workspace,channel,automaticSince,startTime:config.startTime,endTime:config.endTime});
   const selected=new Map(projectList().map(repo=>[repo.toLowerCase(),repo]));
   const sources=new Map();
+  const firstShares=new Map();
   const requests=new Map();
   for (const {url,ts,channelId:actual,permalink} of links.filter(link=>link && typeof link==='object')) {
     const pr=typeof url==='string'?parsePR(url):null;
@@ -272,6 +284,7 @@ export async function importReviewDaySlack({workspace,channel,links,through,comp
       permalink.endsWith(path) ? permalink : 'https://app.slack.com'+path;
     const message={...pr,at,ts,channelId:actual,source:{name:sourceName,workspace,channel,at:new Date(at).toISOString(),url:safeLink}};
     if ((sources.get(id)?.at || 0)<at) sources.set(id,message);
+    firstShares.set(id,Math.min(at,firstShares.get(id) ?? at));
     if (at>Date.parse(automaticSince)) {
       const taskId=['review-day-slack',workspace,actual,ts,id].join(':');
       if (!requests.has(id)) requests.set(id,new Map());
@@ -295,7 +308,10 @@ export async function importReviewDaySlack({workspace,channel,links,through,comp
       if (previous) rows.set(row.id,{...previous,...row});
       continue;
     }
-    rows.set(row.id,{...previous,...row,slackSource:inSlackWindow(previous?.slackSource,latest) && previous.slackSource.at>incoming.at?previous.slackSource:incoming});
+    const priorSource=inSlackWindow(previous?.slackSource,latest)?previous.slackSource:null;
+    const previousFirst=priorSource?.firstAt>=latest.windowStart?priorSource.firstAt:priorSource?.at;
+    const firstAt=new Date(Math.min(firstShares.get(row.id),previousFirst?Date.parse(previousFirst):Infinity)).toISOString();
+    rows.set(row.id,{...previous,...row,slackSource:{...(priorSource && priorSource.at>incoming.at?priorSource:incoming),firstAt}});
     if (row.state==='OPEN' && row.changedLines!==0) {
       for (const [id,request] of requests.get(row.id) || []) {
         if (!get('reviewDaySlackWork',id)) put('reviewDaySlackWork',id,{id,workspace,channel,channelId:request.channelId,

@@ -134,6 +134,25 @@ assert.deepEqual(discussions.map(item=>[item.login,item.lastCommentAt,item.lastR
 ]);
 assert.match(discussions[0].commentUrl,/#issuecomment-1$/);
 checks.push('recent reviewers, last comment links, and review-only fallback');
+const {hourlyReviewDay}=await import('./public/review-day-charts.js');
+const stamp=(hour,minute='00')=>'2026-11-27T'+hour+':'+minute+':00Z';
+const bins=hourlyReviewDay([
+  {author:'owner',mergedBy:'ME',mergedAt:stamp('10'),slackSource:{at:stamp('09'),firstAt:stamp('08','20')},reviewEvents:[
+    {at:stamp('08'),login:'owner',approved:true},
+    {at:stamp('09'),login:'me',approved:true,automated:true},
+    {at:stamp('09','30'),login:'someone',approved:true},
+    {at:stamp('10'),login:'me',approved:true},
+  ]},
+  {author:'owner',localReviewAt:stamp('09','15'),slackSource:{at:stamp('08','45')}},
+  {removed:true,mergedAt:stamp('10')},
+  {draft:true,mergedAt:stamp('10')},
+  {mergedAt:stamp('12')},
+],{windowStart:stamp('08'),windowEnd:stamp('12')},'me',Date.parse(stamp('10','30')));
+assert.deepEqual(bins[0].counts,{merged:0,myMerges:0,reviewed:0,approved:0,myApprovals:0,slackShared:2,slackReviewed:0,slackMerged:0});
+assert.deepEqual(bins[1].counts,{merged:0,myMerges:0,reviewed:2,approved:1,myApprovals:0,slackShared:0,slackReviewed:2,slackMerged:0});
+assert.deepEqual(bins[2].counts,{merged:1,myMerges:1,reviewed:1,approved:1,myApprovals:1,slackShared:0,slackReviewed:0,slackMerged:1});
+assert.equal(bins[3].counts,null);
+checks.push('hourly Review Day totals, personal activity, and Slack progression');
 saveReviewDaySlack({enabled:true,workspace:'T1234',channel:'reviews'});
 const window=reviewDaySlackConfig();
 assert.equal(window.startTime,'08:00');

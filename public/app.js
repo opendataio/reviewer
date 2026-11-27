@@ -1,4 +1,5 @@
 import { translate, setLanguage, displayLanguage } from '/i18n.js';
+const chartModule=await import('/review-day-charts.js').catch(()=>null);
 const content = document.querySelector('#content');
 const drawer = document.querySelector('#detail');
 const navNames = {queue:'PR 队列',reviewDay:'Review Day',approvals:'批准总结',author:'我的 PR',identity:'人物与身份',projects:'项目',profile:'审查画像',activity:'活动记录',settings:'连接与设置'};
@@ -17,6 +18,7 @@ let reviewDayGroup=savedPrefs.reviewDayGroup || 'all';
 let reviewDayMerge=savedPrefs.reviewDayMerge || 'all';
 let reviewDaySort=savedPrefs.reviewDaySort || 'merge';
 let reviewDaySortReverse=savedPrefs.reviewDaySortReverse===true;
+let hiddenReviewDaySeries=savedPrefs.hiddenReviewDaySeries || [];
 const reviewDayAscending=new Set(['pr','size']);
 const reviewDaySelection=new Set();
 let selectedProject=savedPrefs.project || '';
@@ -98,13 +100,14 @@ function loadPreferences(prefs) {
   reviewDayMerge=prefs.reviewDayMerge || reviewDayMerge;
   reviewDaySort=prefs.reviewDaySort || reviewDaySort;
   reviewDaySortReverse=prefs.reviewDaySortReverse ?? reviewDaySortReverse;
+  hiddenReviewDaySeries=prefs.hiddenReviewDaySeries ?? hiddenReviewDaySeries;
   selectedProject=prefs.project || '';
   queries={...savedQueries(prefs)};
   language=prefs.language==='en'?'en':'zh';
   theme=prefs.theme==='dark'?'dark':'light';
 }
 function persistPreference(change) {
-  const cache={view:active,filter,ownFilter,reviewedFilter,reviewDayGroup,reviewDayMerge,reviewDaySort,reviewDaySortReverse,language,theme,project:selectedProject,queries};
+  const cache={view:active,filter,ownFilter,reviewedFilter,reviewDayGroup,reviewDayMerge,reviewDaySort,reviewDaySortReverse,hiddenReviewDaySeries,language,theme,project:selectedProject,queries};
   try {localStorage.setItem('reviewer-preferences',JSON.stringify(cache));} catch {}
   if (state) void request('preferences',change).catch(error=>toast(error.message));
 }
@@ -127,6 +130,30 @@ function display() {
   themeButton.setAttribute('aria-label',theme==='dark'?'切换浅色主题':'切换深色主题');
   setLanguage(language);
   displayLanguage(document.body);
+  if (state && active==='reviewDay') updateReviewDayCharts();
+}
+
+function updateReviewDayCharts() {
+  if (!chartModule) return;
+  const {drawReviewDayCharts,hourlyReviewDay}=chartModule;
+  const board=state.reviewDay;
+  const bins=hourlyReviewDay(board.rows.filter(matchesProject),board.slack,state.status.login);
+  drawReviewDayCharts(content,bins,{language,timeZone:state.quotaTimeZone,dark:theme==='dark'});
+}
+
+function reviewDayCharts(board) {
+  if (!chartModule || !board.slack.windowStart || !board.slack.windowEnd) return '';
+  const {seriesNames}=chartModule;
+  const time=new Intl.DateTimeFormat(language,{timeZone:state.quotaTimeZone,month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+  const chart=(title,keys)=>`<section class="panel trend-card" data-review-day-chart>
+    <h3>${title}</h3><div class="trend-legend">${keys.map(key=>`<label><input type="checkbox" data-review-day-series="${key}"
+      ${hiddenReviewDaySeries.includes(key)?'':'checked'}><span>${seriesNames[key]}</span></label>`).join('')}</div>
+    <canvas width="540" height="170" tabindex="0" aria-label="${title}"></canvas><output></output>
+  </section>`;
+  return `<section class="review-day-trends"><div class="trend-heading"><h2>小时趋势</h2>
+    <span>${time.formatRange(new Date(board.slack.windowStart),new Date(board.slack.windowEnd))} · ${escape(state.quotaTimeZone)}</span></div>
+    <div class="trend-grid">${chart('合并 PR',['merged','myMerges'])}${chart('审查 PR',['reviewed'])}
+      ${chart('批准 PR',['approved','myApprovals'])}${chart('Slack PR 进度',['slackShared','slackReviewed','slackMerged'])}</div></section>`;
 }
 const projectOptions = () => state.config.repos.filter(repo=>repo!=='*');
 function toolsMarkup() {
@@ -552,6 +579,7 @@ function reviewDayPage() {
     </form></details>`:'';
   return hero('Review Day','手动收录小 PR 和已批准未合并的 PR。已收录的状态会自动更新。',refresh)+sources+
     (board.error?`<p class="notice">${escape(board.error)}</p>`:'')+
+    reviewDayCharts(board)+
     `<section class="panel"><div class="panel-heading"><div class="actions">${tabs}
       ${list?`<button type="button" id="review-day-remove-selected" class="button" data-action="review-day-remove" disabled>${reviewDayGroup==='removed'?'恢复已选':'移除已选'}<span></span></button>`:''}</div>
       <div class="queue-tools">${select}${toolsMarkup()}</div></div>
@@ -906,6 +934,15 @@ function saveSettings(form,names) {
 
 document.addEventListener('change', event => {
   const field=event.target;
+  if (field.dataset.reviewDaySeries) {
+    const hidden=new Set(hiddenReviewDaySeries);
+    if (field.checked) hidden.delete(field.dataset.reviewDaySeries);
+    else hidden.add(field.dataset.reviewDaySeries);
+    hiddenReviewDaySeries=[...hidden];
+    persistPreference({hiddenReviewDaySeries});
+    updateReviewDayCharts();
+    return;
+  }
   const settingsForm=field.closest('[data-form=settings]');
   if (settingsForm && settingsNames.has(field.name)) {
     if (field.checkValidity()) saveField(field);

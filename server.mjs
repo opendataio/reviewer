@@ -17,10 +17,12 @@ import { manualPriority, quotaExempt, quotaPartition, reviewPriority, outsideRev
 import { slack, slackStatus, slackConfigured, slackBridgeConfigured, importSlackMentions } from './slack.mjs';
 import { codexModels } from './model-options.mjs';
 import { mobileServe, port, reviewDayPolicy, runtime } from './local-config.mjs';
+import { seriesNames } from './public/review-day-charts.js';
 
 const host = '127.0.0.1:' + port;
 const nonce = randomBytes(24).toString('hex');
 const assets = { '/': ['index.html','text/html'], '/style.css': ['style.css','text/css'], '/app.js': ['app.js','text/javascript'], '/i18n.js': ['i18n.js','text/javascript'] };
+assets['/review-day-charts.js']=['review-day-charts.js','text/javascript'];
 const send = (res, code, value) => {
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(value));
@@ -186,6 +188,7 @@ async function route(action, input) {
       if (values.includes(input[key])) update[key]=input[key];
     }
     if (typeof input.reviewDaySortReverse==='boolean') update.reviewDaySortReverse=input.reviewDaySortReverse;
+    if (Array.isArray(input.hiddenReviewDaySeries)) update.hiddenReviewDaySeries=Object.keys(seriesNames).filter(key=>input.hiddenReviewDaySeries.includes(key));
     if (typeof input.query==='string') update.query=input.query.slice(0,150);
     if (input.queries && typeof input.queries==='object') {
       update.queries={...update.queries};
