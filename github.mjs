@@ -183,12 +183,12 @@ export async function approvalReviewContext(repo,number,head) {
   const query=`query($owner:String!,$name:String!,$number:Int!,$reviews:String,$threads:String,$readReviews:Boolean!,$readThreads:Boolean!){
     viewer{login}
     repository(owner:$owner,name:$name){pullRequest(number:$number){
-      headRefOid author{login} baseRepository{isPrivate}
+      headRefOid body changedFiles author{login} baseRepository{isPrivate}
       reviews(first:50,after:$reviews,states:[APPROVED,CHANGES_REQUESTED,COMMENTED,DISMISSED]) @include(if:$readReviews) {
         pageInfo{hasNextPage endCursor} nodes{author{login __typename} state submittedAt url body}
       }
       reviewThreads(first:25,after:$threads) @include(if:$readThreads) {
-        pageInfo{hasNextPage endCursor} nodes{isResolved isOutdated comments(first:30){pageInfo{hasNextPage} nodes{author{login __typename} url body}}}
+        pageInfo{hasNextPage endCursor} nodes{path isResolved isOutdated comments(first:30){pageInfo{hasNextPage} nodes{author{login __typename} url body}}}
       }
     }}
   }`;
@@ -200,7 +200,8 @@ export async function approvalReviewContext(repo,number,head) {
     const pr=result.data?.repository?.pullRequest;
     if (!pr || result.errors?.length || !result.data?.viewer?.login) throw Error('无法核实 GitHub 审查讨论');
     if (pr.headRefOid!==head) return null;
-    identity={viewer:result.data.viewer.login,author:pr.author?.login,private:pr.baseRepository?.isPrivate===true};
+    identity={viewer:result.data.viewer.login,author:pr.author?.login,private:pr.baseRepository?.isPrivate===true,
+      body:pr.body,changedFiles:pr.changedFiles};
     if (pr.reviews) reviews.push(...pr.reviews.nodes);
     if (pr.reviewThreads) threads.push(...pr.reviewThreads.nodes);
     readReviews=pr.reviews?.pageInfo.hasNextPage===true;

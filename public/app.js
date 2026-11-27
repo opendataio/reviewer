@@ -580,19 +580,32 @@ function approvalReviewMarkup(item) {
   if (!Object.hasOwn(item,'reviewEvidence')) return '';
   const evidence=item.reviewEvidence;
   const link=(url,text)=>github(url)?`<a href="${github(url)}" target="_blank" rel="noreferrer">${escape(text)} ↗</a>`:escape(text);
+  const assessment=(url,needsCheck)=>{
+    const note=evidence?.status==='ok'?evidence.assessments?.[url]:null;
+    if (!note && !needsCheck) return '';
+    return `<div class="description"><strong>${note?.status==='addressed'?'改动支持已处理':'是否已处理待确认'}</strong>
+      ${note?`<span data-no-translate> · ${escape(note[language])}</span>`:''}
+      ${note?.path?`<details><summary>查看改动依据</summary><code>${escape(note.path)}</code><pre><code>${escape(note.quote)}</code></pre></details>`:''}</div>`;
+  };
   const opinions={APPROVED:'已批准',CHANGES_REQUESTED:'要求修改',COMMENTED:'已提交审查',DISMISSED:'审查已撤销'};
   const rows=(evidence?.reviewers || []).map(person=>{
     const open=person.threads.filter(thread=>!thread.resolved).length;
     const review=person.opinion || person.latest;
+    const askAgain=evidence.status==='ok' && [
+      ...person.threads.filter(thread=>!thread.resolved && !thread.reply),...person.comments,
+    ].some(entry=>evidence.assessments?.[entry.url]?.status!=='addressed');
     return `<li><strong data-no-translate>@${escape(person.login)}</strong>
       ${review?` · ${opinions[review.state] || '已提交审查'} · ${link(review.url,when(review.at))}`:''}
       ${person.threads.length?`<div>${open} 条未解决 · ${person.threads.length-open} 条已解决</div>`:'<div>未参与行内讨论</div>'}
+      ${askAgain?'<div class="description">有反馈待确认，可邀请该 reviewer 复审。</div>':''}
       ${person.threads.length || person.comments.length?`<ul>${person.threads.map(thread=>`<li>
         <span class="chip ${thread.resolved?'approved':'checking'}">${thread.resolved?'已解决':'未解决'}</span>
         ${thread.reply?'<span class="description">参与回复</span>':''}
         ${thread.outdated?'<span class="description">位置已过时</span>':''}
-        ${thread.text?`<span data-no-translate>${link(thread.url,thread.text)}</span>`:link(thread.url,'查看讨论')}</li>`).join('')}
-        ${person.comments.map(review=>`<li>审查总评 · 无讨论状态 <span data-no-translate>${link(review.url,review.text)}</span></li>`).join('')}</ul>`:''}
+        ${thread.text?`<span data-no-translate>${link(thread.url,thread.text)}</span>`:link(thread.url,'查看讨论')}
+        ${assessment(thread.url,!thread.resolved && !thread.reply)}</li>`).join('')}
+        ${person.comments.map(review=>`<li>审查总评 · 无讨论状态 <span data-no-translate>${link(review.url,review.text)}</span>
+          ${assessment(review.url,true)}</li>`).join('')}</ul>`:''}
     </li>`;
   }).join('');
   const message=evidence?.status==='head-changed'?'PR 已有新提交，当前批准总结对应旧提交。':

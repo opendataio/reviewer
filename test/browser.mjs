@@ -44,7 +44,9 @@ try {
   const summary={background:'Background',changes:'Changes',validation:'Validation'};
   const approvalId=repo+'#2';
   put('approval',approvalId,{id:approvalId,repo,number:2,head:'fixture-head',title:'Approved fixture',summary:{en:summary,zh:summary},checked:at});
-  put('approvalReviewEvidence',approvalId,{head:'fixture-head',status:'ok',checked:at,attempted:new Date().toISOString(),
+  put('approvalReviewEvidence',approvalId,{head:'fixture-head',version:2,status:'ok',checked:at,attempted:new Date().toISOString(),
+    assessments:{'https://github.com/example/project/pull/2#discussion_r123':{status:'addressed',en:'Replaced legacy request',
+      zh:'已替换旧请求',path:'app.js',quote:'+ return readConfig();'}},
     reviewers:[{login:'other-reviewer',comments:[],threads:[
       {resolved:false,outdated:true,text:'Please check the new path',url:'https://github.com/example/project/pull/2#discussion_r123'},
       {resolved:true,text:'Please check the old path',url:'https://github.com/example/project/pull/2#discussion_r124'},
@@ -138,6 +140,7 @@ try {
   assert.match(await evidence(),/@other-reviewer/);
   assert.match(await evidence(),/1 open · 1 resolved/);
   assert.match(await evidence(),/Outdated/);
+  assert.match(await evidence(),/Addressed in the diff/);
   assert.ok(await evaluate("Boolean(document.querySelector('[data-approval-review] a[href$=discussion_r123]'))"));
   console.log('PASS: focused search defers updates, the workspace time zone is stable, and the connection notice recovers');
 } finally {

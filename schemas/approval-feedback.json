@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["items"],
+  "properties": {
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["url", "status", "zh", "en", "path", "quote"],
+        "properties": {
+          "url": {"type": "string"},
+          "status": {"enum": ["addressed", "uncertain"]},
+          "zh": {"type": "string"},
+          "en": {"type": "string"},
+          "path": {"type": "string"},
+          "quote": {"type": "string"}
+        }
+      }
+    }
+  }
+}
