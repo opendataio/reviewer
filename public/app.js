@@ -2,6 +2,7 @@ import { translate, setLanguage, displayLanguage } from '/i18n.js';
 const chartModule=await import('/review-day-charts.js').catch(()=>null);
 const content = document.querySelector('#content');
 const drawer = document.querySelector('#detail');
+const connectionStatus = document.querySelector('#connection-status');
 const navNames = {queue:'PR 队列',reviewDay:'Review Day',assigned:'分配给我',approvals:'批准总结',author:'我的 PR',identity:'人物与身份',projects:'项目',profile:'审查画像',activity:'活动记录',settings:'连接与设置'};
 const phases = {checking:'读取中',queued:'等我 Review',ready:'草稿待看',reviewer:'等我 Review',author:'等作者',quiet:'已审查，无评论',
   approved:'已批准',merged:'已合并',paused:'已暂停',ignored:'已忽略',closed:'已关闭',draftPR:'Draft PR',private:'私有仓库',own:'自己的 PR',
@@ -35,13 +36,18 @@ let theme=savedPrefs.theme==='dark'?'dark':'light';
 let initialized=false;
 let searchTimer;
 let state;
+let renderedState;
+let nextSnapshot=0;
+let appliedSnapshot=0;
 let toastTimer;
 let trackOpen = false;
 let settingsWrites=Promise.resolve();
+let preferenceWrites=Promise.resolve();
 let settingsStatusMessage='';
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char]);
 const github = link => /^https:\/\/github\.com\//i.test(link || '') ? escape(link) : '';
-const when = value => value ? new Date(value).toLocaleString(language==='en'?'en-US':'zh-CN', { month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false }) : '—';
+const when = value => value ? new Date(value).toLocaleString(language==='en'?'en-US':'zh-CN',
+  { timeZone:state?.quotaTimeZone,month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23' }) : '—';
 const chip = phase => `<span class="chip ${phase}">${phases[phase] || '读取中'}</span>`;
 const label = pr => pr.repo + '#' + pr.number;
 const ciPlanText={skip:'可跳过昂贵 CI',smoke:'保留 smoke',full:'需要完整验证',standard:'保留默认 CI'};
@@ -72,8 +78,21 @@ async function request(path, data) {
   return result;
 }
 async function refresh(force = false) {
+  const requestId=++nextSnapshot;
+  let incoming;
+  try {
+    incoming=await request('state');
+  } catch (error) {
+    if (requestId<appliedSnapshot) return;
+    appliedSnapshot=requestId;
+    connectionStatus.hidden=false;
+    throw error;
+  }
+  if (requestId<appliedSnapshot) return;
+  appliedSnapshot=requestId;
+  connectionStatus.hidden=true;
   const previous = state;
-  state = await request('state');
+  state = incoming;
   if (!initialized) {
     loadPreferences(state.config.preferences);
     const entry=new URLSearchParams(location.search);
@@ -88,7 +107,7 @@ async function refresh(force = false) {
   const focus = document.activeElement;
   if (force || (!drawer.open && !focus?.matches('input,textarea,select') &&
       (!['settings','reviewDay'].includes(active) || !content.querySelector('form')?.dataset.dirty))) {
-    if (force || JSON.stringify(previous) !== JSON.stringify(state)) render();
+    if (force || JSON.stringify(renderedState) !== JSON.stringify(state)) render();
   } else if (drawer.open && drawer.dataset.own && JSON.stringify(previous?.own)!==JSON.stringify(state.own)) {
     authorDetail(drawer.dataset.own);
   }
@@ -115,7 +134,10 @@ function loadPreferences(prefs) {
 function persistPreference(change) {
   const cache={view:active,filter,ownFilter,reviewedFilter,reviewDayGroup,reviewDayMerge,reviewDaySort,reviewDaySortReverse,assignedGroup,assignedSort,assignedSortReverse,hiddenReviewDaySeries,language,theme,project:selectedProject,queries};
   try {localStorage.setItem('reviewer-preferences',JSON.stringify(cache));} catch {}
-  if (state) void request('preferences',change).catch(error=>toast(error.message));
+  if (state) {
+    const pending=structuredClone(change);
+    preferenceWrites=preferenceWrites.then(()=>request('preferences',pending)).catch(error=>toast(error.message));
+  }
 }
 function leaveLinkedSearch() {
   linkedQuery=undefined;
@@ -667,7 +689,7 @@ function assignedPage() {
     const [,tone,title,detail]=assignedAdvice[row.recommendation];
     const job=jobs.get(row.id);
     const pr=tracked.get(row.id);
-    const queued=pr?.head===row.head && ['queued','checking','ready'].includes(pr.phase) && exempt.has(row.id);
+    const queued=pr && pr.head===row.head && ['queued','checking','ready'].includes(pr.phase) && exempt.has(row.id);
     const own=row.author?.toLowerCase()===board.login.toLowerCase();
     const blocked=pr?.phase==='paused' || state.config.ignore.some(login=>login.toLowerCase()===row.author?.toLowerCase());
     const review=job?`<span class="chip reviewing">${job.stage==='publish'?'正在发布':'正在审查'}</span>`:
@@ -767,6 +789,7 @@ function render() {
   content.innerHTML = ({queue,reviewDay:reviewDayPage,assigned:assignedPage,approvals:approvalsPage,author:authorPage,identity:identityPage,projects:projectPage,profile,activity,settings:settingsPage})[active]();
   applyRowSearch();
   display();
+  renderedState=state;
 }
 
 function openDrawer(title, subline, body, titleMarkup) {

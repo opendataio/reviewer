@@ -12,7 +12,8 @@ import { checkRate } from './github.mjs';
 import { saveConnection } from './connection-config.mjs';
 import { nextApproval } from './approval.mjs';
 import { analyzeReviewDayCI, askReviewDayRebase, assignedPRSnapshot, importReviewDaySlack, removeReviewDayRows, reviewDaySnapshot,
-  reviewDaySlackOutbox, reviewDaySlackReceipt, saveReviewDaySlack, syncAssignedPRs, syncReviewDay } from './review-day.mjs';
+  reviewDaySlackConfig, reviewDaySlackOutbox, reviewDaySlackReceipt, saveReviewDaySlack, syncAssignedPRs, syncReviewDay } from './review-day.mjs';
+import { runBackground } from './background.mjs';
 import { manualPriority, quotaExempt, quotaPartition, reviewPriority, outsideReviewScope } from './review-policy.mjs';
 import { slack, slackStatus, slackConfigured, slackBridgeConfigured, importSlackMentions } from './slack.mjs';
 import { codexModels } from './model-options.mjs';
@@ -21,6 +22,11 @@ import { seriesNames } from './public/review-day-charts.js';
 
 const host = '127.0.0.1:' + port;
 const nonce = randomBytes(24).toString('hex');
+const background = (task, ...args) => void runBackground(task.name, () => task(...args), (name, error) => {
+  const message=String(error?.message || error).split('\n')[0].slice(0,240)
+    .replace(/\b(?:gh[pousr]_|github_pat_|xox[abprs]-|sk-)[\w-]+/g,'[redacted]');
+  console.error('Reviewer background job failed:',name,message);
+});
 const assets = { '/': ['index.html','text/html'], '/style.css': ['style.css','text/css'], '/app.js': ['app.js','text/javascript'], '/i18n.js': ['i18n.js','text/javascript'] };
 assets['/review-day-charts.js']=['review-day-charts.js','text/javascript'];
 const send = (res, code, value) => {
@@ -88,8 +94,8 @@ function snapshot() {
       slackMembers:process.env.SLACK_USER_IDS || '', doubao: Boolean(runtime.doubaoEndpoint && process.env.ARK_API_KEY && process.env.ARK_MODEL) } };
 }
 async function route(action, input) {
-  if (action==='review-day-sync') { void syncReviewDay(true); return; }
-  if (action==='assigned-sync') { void syncAssignedPRs(); return; }
+  if (action==='review-day-sync') { background(syncReviewDay,true); return; }
+  if (action==='assigned-sync') { background(syncAssignedPRs); return; }
   if (action==='review-day-conflict') { await askReviewDayRebase(input.id,input.kind); return; }
   if (action==='review-day-ci-plan') { await analyzeReviewDayCI(input.id); return; }
   if (action==='review-day-slack-settings') { saveReviewDaySlack(input); return; }
@@ -101,7 +107,7 @@ async function route(action, input) {
     const row=(assigned?assignedPRSnapshot():reviewDaySnapshot()).rows.find(item=>item.id===input.id);
     if (!row || row.removed || (row.state && row.state!=='OPEN') || row.draft) throw Error('这个 PR 当前无法转入审查队列');
     await enqueueManual(row.url,true,row.repo,undefined,{assigned});
-    void nextReview();
+    background(nextReview);
     return;
   }
   if (action==='slack-profiles') { refreshSlackProfiles(input.workspace,input.profiles); return; }
@@ -111,8 +117,8 @@ async function route(action, input) {
     put('slackBridgeRun',input.workspace,{workspace:input.workspace,at:time()});
     return;
   }
-  if (action === 'sync') { if (!settings().scan) throw Error('请先恢复后台跟进'); void poll(true); return; }
-  if (action === 'track') { await enqueueManual(input.pr,input.urgent===true,input.repo); void nextReview(); return; }
+  if (action === 'sync') { if (!settings().scan) throw Error('请先恢复后台跟进'); background(poll,true); return; }
+  if (action === 'track') { await enqueueManual(input.pr,input.urgent===true,input.repo); background(nextReview); return; }
   if (action === 'settings') {
     const config=settings();
     const updatingModel = Object.hasOwn(input,'codexModel') || Object.hasOwn(input,'reasoningEffort');
@@ -167,10 +173,10 @@ async function route(action, input) {
     change.autoSince = change.mode === 'auto' ? (config.mode === 'auto' && config.autoSince || time()) : null;
     put('config','settings',change);
     log('已更新跟进设置');
-    void nextReview();
-    void nextAuthor();
-    void poll(true);
-    void pollAuthor(true);
+    background(nextReview);
+    background(nextAuthor);
+    background(poll,true);
+    background(pollAuthor,true);
     return;
   }
   if (action==='review-history') {changeReviewHistory(input);return;}
@@ -216,8 +222,8 @@ async function route(action, input) {
     else { projects[key]=item; repos.push(item.repo); }
     put('config','settings',{...config,repos,projects});
     log(action==='project-delete'?'已移除项目配置':'已保存项目配置',null);
-    void poll(true); void pollAuthor(true);
-    void syncAssignedPRs();
+    background(poll,true); background(pollAuthor,true);
+    background(syncAssignedPRs);
     return;
   }
   if (action === 'diagnostic') {
@@ -237,7 +243,7 @@ async function route(action, input) {
   }
   if (action === 'review-control') {
     setReviewMode(input.mode);
-    void nextReview();
+    background(nextReview);
     return;
   }
   if (action === 'identity-save') {
@@ -250,7 +256,7 @@ async function route(action, input) {
     log('已删除 GitHub / Slack 身份映射');
     return;
   }
-  if (action === 'own-sync') { void pollAuthor(true); return; }
+  if (action === 'own-sync') { background(pollAuthor,true); return; }
   if (action === 'own-pause') { pauseOwn(input.id,input.paused===true); return; }
   if (action === 'own-labels') { await applyLabels(input.id); return; }
   if (action === 'own-run') {
@@ -293,15 +299,15 @@ async function route(action, input) {
   if (action === 'pause') {
     put('pr', pr.id, { ...pr, paused: input.paused === true });
     log(input.paused ? '已暂停跟进' : '已恢复跟进', pr.id);
-    if (!input.paused) void poll(true);
+    if (!input.paused) background(poll,true);
     return;
   }
-  if (action === 'generate') { await regenerate(pr.id,input.urgent===true); void nextReview(); return; }
+  if (action === 'generate') { await regenerate(pr.id,input.urgent===true); background(nextReview); return; }
   if (action === 'draft-save') {await saveDraft(pr.id,input); return;}
   if (action === 'feedback') {
     if (get('draft', pr.id)?.version !== input.version) throw Error('草稿已更新，请重新打开');
     saveFeedback(pr.id, input);
-    void learn();
+    background(learn);
     return;
   }
   if (action === 'publish') { await publish(pr.id, input.version, input.edited); return; }
@@ -326,6 +332,8 @@ async function handleRequest(req, res, remote) {
   if (req.method === 'GET') {
     if (url.pathname === '/health') return send(res,200,{ok:true,pid:process.pid});
     if (url.pathname === '/api/state') return send(res, 200, snapshot());
+    if (url.pathname === '/api/slack-bridge' && !remote)
+      return send(res,200,{nonce,slackSeen:recentSlackProfiles(),reviewDay:{slack:reviewDaySlackConfig()}});
     if (url.pathname === '/api/review-day-slack-outbox' && !remote) return send(res,200,reviewDaySlackOutbox());
     const asset = assets[url.pathname];
     if (!asset) return send(res, 404, { error: '页面不存在' });
@@ -353,18 +361,20 @@ if (mobileServe) {
 createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', () => {
   console.log('Reviewer listening http://' + host);
   if (process.env.REVIEWER_NO_BACKGROUND) return;
-  void checkRate();
-  void poll();
-  void slack(onSlack);
-  void pollAuthor();
-  void syncReviewDay(false);
-  void syncAssignedPRs();
-  setInterval(() => void pollAuthor(), runtime.intervals.authorSync);
-  setInterval(() => void nextAuthor(), runtime.intervals.author);
-  setInterval(() => void poll(), runtime.intervals.reviewSync);
-  setInterval(() => void nextReview(), runtime.intervals.review);
-  setInterval(() => void learn(), runtime.intervals.learning);
-  setInterval(() => void nextApproval(), runtime.intervals.approval);
-  setInterval(() => void syncReviewDay(false), reviewDayPolicy.refreshMs);
-  setInterval(() => void syncAssignedPRs(), Math.max(300000,reviewDayPolicy.refreshMs));
+  background(checkRate);
+  background(slack,onSlack);
+  const jobs=[
+    [poll,runtime.intervals.reviewSync,true],
+    [pollAuthor,runtime.intervals.authorSync,true],
+    [syncReviewDay,reviewDayPolicy.refreshMs,true,[false]],
+    [syncAssignedPRs,Math.max(300000,reviewDayPolicy.refreshMs),true],
+    [nextAuthor,runtime.intervals.author],
+    [nextReview,runtime.intervals.review],
+    [learn,runtime.intervals.learning],
+    [nextApproval,runtime.intervals.approval],
+  ];
+  for (const [task,interval,immediate,args=[]] of jobs) {
+    if (immediate) background(task,...args);
+    setInterval(()=>background(task,...args),interval);
+  }
 });

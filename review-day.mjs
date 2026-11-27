@@ -25,6 +25,12 @@ export const bindingApproval = review => review?.state==='APPROVED' && review.au
 export const hasBindingApproval = row => row.state==='OPEN' && (row.latestOpinionatedReviews?.nodes || []).some(review=>
   bindingApproval(review) && (row.reviewDecision==='APPROVED' || review.commit?.oid===row.headRefOid));
 
+export function mergeReady({draft,approved,merge,mergeState,ci,fullMissing,decision,authorFollowup}) {
+  if (draft || !approved || merge!=='clear' || fullMissing || decision==='CHANGES_REQUESTED' || authorFollowup) return false;
+  return mergeState==='CLEAN' && !['failed','pending'].includes(ci) ||
+    mergeState==='UNSTABLE' && ['passed','none'].includes(ci);
+}
+
 export function authorFollowup(row, login) {
   const reviewer=login?.toLowerCase();
   const author=row.author?.login?.toLowerCase();
@@ -176,8 +182,7 @@ async function inspect(repo,numbers,now,assignee) {
       const commit=row.commits?.nodes?.[0]?.commit;
       const rollup=commit?.oid===row.headRefOid?commit?.statusCheckRollup:null;
       const {ci,ciFailures}=requiredReviewDayCI(rollup);
-      const mergeStatusReady=row.mergeStateStatus==='CLEAN' && !['failed','pending'].includes(ci) ||
-        row.mergeStateStatus==='UNSTABLE' && ['passed','none'].includes(ci);
+      const followup=authorFollowup(row,result.data.viewer?.login);
       rows.push({id:key(repo,row.number),repo,number:row.number,title:row.title,url:row.url,author:row.author?.login,
         created:row.createdAt,updated:row.updatedAt,mergedAt:row.mergedAt,mergedBy:row.mergedBy?.login,
         reviewEvents:(row.reviews?.nodes || []).filter(review=>review?.submittedAt && review.author?.login)
@@ -185,9 +190,10 @@ async function inspect(repo,numbers,now,assignee) {
             automated:reviewOrigin(review,review.author.login)==='reviewer'})),
         head:row.headRefOid,baseRef:row.baseRefName,changedLines:size,
         private:row.baseRepository?.isPrivate===true,draft:row.isDraft,small,approved:Boolean(approved),merge,
-        ready:!row.isDraft && approved && merge==='clear' && mergeStatusReady && !fullMissing,
+        ready:mergeReady({draft:row.isDraft,approved,merge,mergeState:row.mergeStateStatus,ci,fullMissing,
+          decision:row.reviewDecision,authorFollowup:followup}),
         state:row.state,ci,ciFailures,fullMissing,decision:row.reviewDecision,reviewers:recentReviewers(row,now),
-        authorFollowup:authorFollowup(row,result.data.viewer?.login),
+        authorFollowup:followup,
         ...(assignee?{changedFiles:row.changedFiles}:{}),
         labels:row.labels?.nodes?.map(label=>label.name) || []});
     }

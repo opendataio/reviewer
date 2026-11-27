@@ -73,6 +73,7 @@ tbody tr:hover { background:#fafdfc; }
 .sync-note { color:var(--muted); font-size:11px; margin:13px 2px 0; line-height:1.55; }
 .empty { padding:30px 20px; color:var(--muted); line-height:1.6; text-align:center; }
 .notice { border:1px solid #ebdbc2; background:#fef6ea; color:#72501f; border-radius:8px; padding:9px 12px; margin-bottom:14px; line-height:1.55; font-size:12px; overflow-wrap:anywhere; }
+.connection-status { margin:12px 20px 0; }
 .form { display:grid; gap:14px; padding:18px; }
 .form fieldset { border:0; margin:0; padding:0; display:grid; gap:10px; }
 .check { display:flex; align-items:start; gap:8px; font-weight:500; }

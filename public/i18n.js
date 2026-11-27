@@ -1,4 +1,6 @@
 const phrases = {
+  '连接本机 Reviewer 失败，当前数据可能已过时。正在重试。':'Could not reach Reviewer. Data may be out of date. Reconnecting.',
+  'GitHub 暂时限制请求频率，将自动重试':'GitHub temporarily rate limited requests. Retrying automatically.',
   '分析 CI 范围':'Analyze CI scope','重新分析 CI 范围':'Reanalyze CI scope','可跳过昂贵 CI':'Expensive CI may be skipped',
   '保留 smoke':'Keep smoke tests','需要完整验证':'Full validation needed','保留默认 CI':'Keep default CI',
   '已有完整验证要求':'Full validation is already required','涉及原生代码、构建或共享 CI 覆盖':'Touches native code, builds, or shared CI coverage',

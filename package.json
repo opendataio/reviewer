@@ -9,6 +9,7 @@
   "scripts": {
     "setup": "node setup.mjs",
     "start": "node start.mjs",
-    "test": "node smoke.mjs"
+    "test": "node smoke.mjs",
+    "test:browser": "node test/browser.mjs"
   }
 }

@@ -6,17 +6,17 @@ if (process.argv[2]==='--accounts') {
 }
 
 const base=endpoint+'/api/';
-const state=await fetch(base+'state',{signal:AbortSignal.timeout(10000)});
-if (!state.ok) throw Error('无法连接本地 Reviewer');
-const {nonce,slackSeen,reviewDay}=await state.json();
-if (process.argv[2]==='--review-day-config') {
-  console.log(JSON.stringify(reviewDay.slack));
-  process.exit(0);
-}
 if (process.argv[2]==='--review-day-outbox') {
   const response=await fetch(base+'review-day-slack-outbox',{signal:AbortSignal.timeout(10000)});
   if (!response.ok) throw Error('Review Day Slack outbox unavailable');
   console.log(JSON.stringify(await response.json()));
+  process.exit(0);
+}
+const state=await fetch(base+'slack-bridge',{signal:AbortSignal.timeout(10000)});
+if (!state.ok) throw Error('无法连接本地 Reviewer');
+const {nonce,slackSeen,reviewDay}=await state.json();
+if (process.argv[2]==='--review-day-config') {
+  console.log(JSON.stringify(reviewDay.slack));
   process.exit(0);
 }
 if (process.argv[2]==='--missing-profiles') {

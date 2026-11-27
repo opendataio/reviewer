@@ -1,0 +1,109 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
+
+const browser=process.env.REVIEWER_TEST_CHROME;
+if (!browser) throw Error('Set REVIEWER_TEST_CHROME to a Chrome or Chromium executable');
+const temp=await mkdtemp(join(tmpdir(),'reviewer-browser-'));
+const children=[];
+let socket;
+async function until(check) {
+  for (let attempt=0;attempt<100;attempt++) {
+    const result=await check().catch(()=>null);
+    if (result) return result;
+    await wait(75);
+  }
+  throw Error('Timed out waiting for fixture');
+}
+try {
+  const portFinder=createServer();
+  await new Promise(resolve=>portFinder.listen(0,'127.0.0.1',resolve));
+  const {port}=portFinder.address();
+  await new Promise(resolve=>portFinder.close(resolve));
+  process.env.REVIEWER_STATE=temp;
+  process.env.REVIEWER_CONFIG=join(temp,'config.json');
+  const config=JSON.parse(await readFile(new URL('../config.example.json',import.meta.url),'utf8'));
+  const repo='example/project';
+  config.runtime.port=port;
+  config.runtime.quotaTimeZone='Asia/Shanghai';
+  config.defaults.repos=[repo];
+  config.defaults.preferences={...config.defaults.preferences,view:'assigned',language:'en'};
+  await writeFile(process.env.REVIEWER_CONFIG,JSON.stringify(config));
+  const {put}=await import('../store.mjs');
+  const at='2026-11-27T10:15:00Z';
+  const seed=title=>put('assignedPRs','current',{at,login:'viewer',rows:[
+    {id:repo+'#1',repo,number:1,title,url:'https://github.com/'+repo+'/pull/1',updated:at,state:'OPEN',merge:'clear',ci:'passed'},
+  ]});
+  seed('Original title');
+  children.push(spawn(process.execPath,['server.mjs'],{stdio:'ignore',env:{...process.env,REVIEWER_NO_BACKGROUND:'1'}}));
+  const base='http://127.0.0.1:'+port;
+  await until(()=>fetch(base+'/health').then(response=>response.ok));
+  children.push(spawn(browser,['--headless=new','--remote-debugging-port=0','--user-data-dir='+join(temp,'chrome'),'--no-first-run','about:blank'],
+    {stdio:'ignore'}));
+  const debugPort=(await until(()=>readFile(join(temp,'chrome','DevToolsActivePort'),'utf8'))).split('\n')[0];
+  const targets=await until(()=>fetch('http://127.0.0.1:'+debugPort+'/json/list').then(response=>response.json()));
+  socket=new WebSocket(targets.find(target=>target.type==='page').webSocketDebuggerUrl);
+  await once(socket,'open');
+  let sequence=0;
+  const requests=new Map();
+  socket.addEventListener('message',event=>{
+    const {id,result,error}=JSON.parse(event.data);
+    const request=requests.get(id);
+    if (!request) return;
+    requests.delete(id);
+    if (error) request.reject(Error(error.message));
+    else request.resolve(result);
+  });
+  const send=(method,params={})=>new Promise((resolve,reject)=>{
+    const id=++sequence;
+    requests.set(id,{resolve,reject});
+    socket.send(JSON.stringify({id,method,params}));
+  });
+  const evaluate=async expression=>{
+    const {result,exceptionDetails}=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});
+    if (exceptionDetails) throw Error(exceptionDetails.exception?.description || exceptionDetails.text);
+    return result.value;
+  };
+  await send('Page.enable');
+  await send('Page.addScriptToEvaluateOnNewDocument',{source:`
+    const original=window.setInterval;
+    window.setInterval=(fn,delay,...args)=>{
+      if(delay!==6500) return original(fn,delay,...args);
+      window.fixtureRefresh=fn;
+      return 0;
+    };
+  `});
+  await send('Emulation.setTimezoneOverride',{timezoneId:'America/Los_Angeles'});
+  await send('Page.navigate',{url:base});
+  await until(()=>evaluate("document.querySelector('.assigned-table .pr-title')?.textContent"));
+  const title=()=>evaluate("document.querySelector('.assigned-table .pr-title').textContent");
+  assert.match(await evaluate("document.querySelector('.assigned-table tbody tr').cells[6].textContent"),/18:15/);
+  await evaluate("document.querySelector('#queue-search').focus()");
+  seed('Updated title');
+  await evaluate('fixtureRefresh()');
+  assert.match(await title(),/Original title/);
+  await evaluate("document.querySelector('#queue-search').blur()");
+  await evaluate('fixtureRefresh()');
+  assert.match(await title(),/Updated title/);
+  await evaluate(`window.originalFetch=fetch; window.fetch=(url,...args)=>url==='/api/state'
+    ? Promise.reject(Error('Fixture disconnected')) : originalFetch(url,...args)`);
+  await evaluate('fixtureRefresh()');
+  assert.equal(await evaluate("document.querySelector('#connection-status').hidden"),false);
+  await evaluate('window.fetch=originalFetch; fixtureRefresh()');
+  assert.equal(await evaluate("document.querySelector('#connection-status').hidden"),true);
+  console.log('PASS: focused search defers updates, the workspace time zone is stable, and the connection notice recovers');
+} finally {
+  socket?.close();
+  for (const child of children) {
+    if (child.exitCode!==null || child.signalCode!==null) continue;
+    const exited=once(child,'exit');
+    child.kill();
+    await exited;
+  }
+  await rm(temp,{recursive:true,force:true});
+}

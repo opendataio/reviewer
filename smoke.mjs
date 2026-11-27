@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -32,6 +32,12 @@ const {labelPlan,fullConclusion}=await import('./author-policy.mjs');
 const store=await import('./store.mjs');
 const ids=await import('./identity.mjs');
 const checks = [];
+const {runBackground}=await import('./background.mjs');
+const workerFailures=[];
+await runBackground('fixture',async()=>{throw Error('temporary failure');},(name,error)=>workerFailures.push([name,error.message]));
+await runBackground('fixture',()=>workerFailures.push('next run completed'),()=>assert.fail('unexpected worker error'));
+assert.deepEqual(workerFailures,[['fixture','temporary failure'],'next run completed']);
+checks.push('background worker failures can be reported without preventing subsequent runs');
 const {setLanguage,translate}=await import('./public/i18n.js');
 setLanguage('en');
 assert.equal(translate(' 中 '),' Medium ');
@@ -117,8 +123,16 @@ history.changeReviewHistory({id:one.id,op:'restore'});
 assert.equal(history.reviewedRows([{...one,phase:'merged'}])[0].phase,'merged');
 checks.push('persisted review history, ordering, removal, restore, and sent receipts');
 
-const {assignedRecommendation,authorFollowup,bindingApproval,hasBindingApproval,recentReviewers,requiredReviewDayCI,
+const {assignedRecommendation,authorFollowup,bindingApproval,hasBindingApproval,mergeReady,recentReviewers,requiredReviewDayCI,
   reviewDaySlackConfig,reviewDaySnapshot,saveReviewDaySlack}=await import('./review-day.mjs');
+const clean={approved:true,merge:'clear',mergeState:'CLEAN',ci:'passed'};
+assert.equal(mergeReady(clean),true);
+for (const blocked of [{decision:'CHANGES_REQUESTED'},{authorFollowup:{url:'thread'}},{draft:true},{fullMissing:true},
+  {ci:'pending'},{ci:'failed'},{merge:'conflicting'},{mergeState:'BLOCKED'}]) {
+  assert.equal(mergeReady({...clean,...blocked}),false);
+}
+assert.equal(mergeReady({...clean,mergeState:'UNSTABLE'}),true);
+assert.equal(mergeReady({...clean,mergeState:'UNSTABLE',ci:'unknown'}),false);
 const adviceTime=Date.parse('2026-11-27T12:00:00Z');
 const assignedRow={repo,updated:'2026-11-26T12:00:00Z',changedFiles:2,ready:true,approved:true,merge:'clear',ci:'passed'};
 const advice=overrides=>assignedRecommendation({...assignedRow,...overrides},adviceTime);
@@ -228,6 +242,21 @@ await new Promise(resolve=>network.listen(0,'127.0.0.1',resolve));
 const port=network.address().port;
 await new Promise(resolve=>network.close(resolve));
 const base='http://127.0.0.1:'+port;
+await writeFile(join(temporary,'gh'),`#!${process.execPath}
+if (process.argv.includes('rate-fixture')) console.error('gh: You have exceeded a secondary rate limit. (HTTP 403)');
+else console.error('unexpected network call');
+process.exit(1);
+`,{mode:0o700});
+const rateFixture=spawnSync(process.execPath,['--input-type=module','-e',`
+import assert from 'node:assert/strict';
+import {gh,restReady} from './github.mjs';
+const limited=/GitHub 暂时限制请求频率/;
+await assert.rejects(gh('rate-fixture'),limited);
+assert.equal(restReady(),false);
+await assert.rejects(gh('graphql',{query:'query{viewer{login}}'}),limited);
+`],{cwd:root,env:{...process.env,PATH:temporary+':'+process.env.PATH},encoding:'utf8',timeout:5000});
+assert.equal(rateFixture.status,0,rateFixture.stderr);
+checks.push('GitHub secondary rate limit backs off REST and GraphQL requests');
 const child=spawn(process.execPath,[join(root,'server.mjs')],{stdio:'ignore',env:{
  PATH:process.env.PATH, HOME:process.env.HOME,REVIEWER_STATE:temporary,REVIEWER_MODEL_DIR:temporary,
  REVIEWER_NO_BACKGROUND:'1',REVIEWER_PORT:String(port),REVIEWER_NO_NOTIFY:'1',
@@ -251,6 +280,10 @@ try {
   assert.equal(result.config.codexModel,defaults.codexModel);
   assert.ok(Array.isArray(result.automaticQueue));
   assert.ok(Array.isArray(result.own));
+  const bridge=await fetch(base+'/api/slack-bridge').then(x=>x.json());
+  assert.deepEqual(Object.keys(bridge).sort(),['nonce','reviewDay','slackSeen']);
+  assert.equal(bridge.nonce,result.nonce);
+  assert.deepEqual(bridge.reviewDay.slack,result.reviewDay.slack);
   const preferences=await fetch(base+'/api/preferences',{method:'POST',
     headers:{'content-type':'application/json','x-reviewer-token':result.nonce},
     body:JSON.stringify({filter:'quotaFree',reviewDaySort:'review',reviewDaySortReverse:true,view:'assigned',

@@ -17,6 +17,8 @@ Open [Reviewer](http://127.0.0.1:4317/). Add a repository in **Projects**, then 
 
 There are no npm dependencies. Run `npm test` for a local smoke test.
 
+See the [product and architecture audit](docs/reviewer-audit.md) for the redesign plan and browser test instructions.
+
 **Assigned to me** tracks open pull requests assigned to your GitHub account in review-enabled projects. The table shows merge and close recommendations with their evidence. **Review now** requests priority review without using the daily quota. Merge and close decisions stay with you on GitHub.
 
 ## Local configuration

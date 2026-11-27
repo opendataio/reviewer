@@ -5,9 +5,13 @@ export function parsePR(value) {
   return match && { repo: match[1], number: Number(match[2]) };
 }
 let restRetryAt=0;
+let secondaryRetryAt=0;
+let secondaryDelay=0;
 let rateProbe;
-export const restReady = () => !rateProbe && Date.now()>=restRetryAt;
+const secondaryError='GitHub 暂时限制请求频率，将自动重试';
+export const restReady = () => !rateProbe && Date.now()>=Math.max(restRetryAt,secondaryRetryAt);
 export async function checkRate() {
+  if (Date.now()<secondaryRetryAt) return;
   if (rateProbe) return rateProbe;
   rateProbe=gh('rate_limit').then(result=>{
     const core=result.resources.core;
@@ -17,6 +21,7 @@ export async function checkRate() {
 }
 export async function gh(endpoint, payload, pages = false) {
   const core=endpoint!=='graphql' && endpoint!=='rate_limit' && !endpoint.startsWith('search/');
+  if (Date.now()<secondaryRetryAt) throw Error(secondaryError);
   if (core && Date.now()<restRetryAt) throw Error('GitHub REST 配额已用尽，将自动重试');
 
   const args = ['api', '--hostname', 'github.com', endpoint];
@@ -25,6 +30,16 @@ export async function gh(endpoint, payload, pages = false) {
   return new Promise((resolve, reject) => {
     const child = execFile('gh', args, { env, maxBuffer: 24 * 1024 * 1024, timeout: 45000 }, (error, stdout, stderr) => {
       if (error) {
+        if (/secondary rate limit|HTTP 429/i.test(stderr) && !/API rate limit exceeded/i.test(stderr)) {
+          const now=Date.now();
+          if (now>=secondaryRetryAt) {
+            secondaryDelay=now-secondaryRetryAt<15*60000?Math.min(600000,2*secondaryDelay):60000;
+            const serverDelay=Number(stderr.match(/retry-after:\s*(\d+)/i)?.[1] || 0)*1000;
+            secondaryRetryAt=now+Math.max(60000,secondaryDelay,serverDelay);
+          }
+          reject(Error(secondaryError));
+          return;
+        }
         if (core && /API rate limit exceeded/i.test(stderr)) {
           restRetryAt=Date.now()+60000;
           void checkRate();
