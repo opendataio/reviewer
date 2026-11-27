@@ -182,14 +182,17 @@ th[aria-sort] .column-sort span { opacity:1; }
 .trend-card { padding:12px 14px 8px; min-width:0; }
 .trend-card h3 { margin:0 0 6px; font-size:14px; }
 .trend-card canvas { width:100%; height:auto; display:block; }
+.trend-plot { position:relative; }
+.trend-tooltip { position:absolute; top:6px; width:max-content; max-width:100%; padding:6px 9px; pointer-events:none; color:var(--ink); background:var(--surface); border:1px solid var(--line); border-radius:6px; font-size:12px; line-height:1.5; }
+.trend-tooltip span { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:5px; }
 .trend-legend { display:flex; flex-wrap:wrap; gap:5px 12px; min-height:24px; }
-.trend-legend label { display:flex; align-items:center; gap:4px; font-size:12px; cursor:pointer; }
-.trend-legend input { margin:0; accent-color:var(--accent); }
+.trend-legend label { display:flex; flex:none; align-items:center; gap:4px; font-size:12px; white-space:nowrap; cursor:pointer; }
+.trend-legend input { flex:none; width:auto; margin:0; padding:0; accent-color:var(--accent); }
 .trend-legend label:has(input:is([data-review-day-series="reviewed"],[data-review-day-series="slackShared"])) { --series-color:#285eaf; }
 .trend-legend label:has(input:is([data-review-day-series="myMerges"],[data-review-day-series="myApprovals"],[data-review-day-series="slackMerged"])) { --series-color:#aa4a17; }
 [data-theme=dark] .trend-legend label:has(input:is([data-review-day-series="reviewed"],[data-review-day-series="slackShared"])) { --series-color:#8eb8ff; }
 [data-theme=dark] .trend-legend label:has(input:is([data-review-day-series="myMerges"],[data-review-day-series="myApprovals"],[data-review-day-series="slackMerged"])) { --series-color:#ffae74; }
-.trend-legend label::after { content:''; width:10px; border-top:2px solid var(--series-color,var(--accent)); }
+.trend-legend label::after { content:''; flex:0 0 10px; border-top:2px solid var(--series-color,var(--accent)); }
 .trend-legend label:has(input:is([data-review-day-series="myMerges"],[data-review-day-series="myApprovals"],[data-review-day-series="slackMerged"]))::after { border-top-style:dashed; }
 .trend-card output { display:block; min-height:1.5em; }
 @media(max-width:650px) { .trend-grid { grid-template-columns:1fr; } }

@@ -68,6 +68,7 @@ export function drawReviewDayCharts(root,bins,{language,timeZone,dark,throughLab
     });
     const selected=entries.filter(entry=>entry.input.checked);
     const output=card.querySelector('output');
+    const tooltip=card.querySelector('.trend-tooltip');
     const left=36,right=canvas.width-23,top=13,bottom=canvas.height-27;
     const start=bins[0].at;
     const end=bins.at(-1).until;
@@ -120,13 +121,30 @@ export function drawReviewDayCharts(root,bins,{language,timeZone,dark,throughLab
       const bin=bins[point];
       const timeLabel=bin.counts?throughLabel+' '+time.format(bin.through):time.format(bin.at);
       output.textContent=selected.length?timeLabel+' · '+selected.map(({key,label})=>label+' '+(bin.counts?.[key] ?? '—')).join(' · '):'';
+      tooltip.hidden=!cursor || !bin.counts || !selected.length;
+      if (!tooltip.hidden) {
+        const heading=document.createElement('strong');
+        heading.textContent=timeLabel;
+        tooltip.replaceChildren(heading,...selected.map(({key,label,color})=>{
+          const item=document.createElement('div');
+          const marker=document.createElement('span');
+          marker.style.backgroundColor=color;
+          item.append(marker,label+' '+bin.counts[key]);
+          return item;
+        }));
+        const plotWidth=canvas.clientWidth;
+        const anchor=pointX(bin)*plotWidth/canvas.width;
+        const width=tooltip.offsetWidth;
+        tooltip.style.left=Math.max(0,anchor+10+width<=plotWidth?anchor+10:anchor-10-width)+'px';
+      }
     }
     canvas.onpointermove=event=>{
-      const target=event.offsetX*canvas.width/canvas.clientWidth;
+      const bounds=canvas.getBoundingClientRect();
+      const target=(event.clientX-bounds.left)*canvas.width/bounds.width;
       point=bins.reduce((best,bin,index)=>Math.abs(pointX(bin)-target)<Math.abs(pointX(bins[best])-target)?index:best,0);
       render(true);
     };
-    canvas.onpointerleave=()=>{point=Math.max(0,latest);render(false);};
+    canvas.onpointerleave=canvas.onblur=()=>{point=Math.max(0,latest);render(false);};
     canvas.onkeydown=event=>{
       if (!['ArrowLeft','ArrowRight'].includes(event.key)) return;
       event.preventDefault();

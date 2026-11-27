@@ -148,7 +148,8 @@ function reviewDayCharts(board) {
   const chart=(title,keys)=>`<section class="panel trend-card" data-review-day-chart>
     <h3>${title}</h3><div class="trend-legend">${keys.map(key=>`<label><input type="checkbox" data-review-day-series="${key}"
       ${hiddenReviewDaySeries.includes(key)?'':'checked'}><span>${seriesNames[key]}</span></label>`).join('')}</div>
-    <canvas width="540" height="170" tabindex="0" aria-label="${title}"></canvas><output></output>
+    <div class="trend-plot"><canvas width="540" height="170" tabindex="0" aria-label="${title}"></canvas>
+      <div class="trend-tooltip" aria-hidden="true" hidden></div></div><output></output>
   </section>`;
   return `<section class="review-day-trends"><div class="trend-heading"><h2>累计趋势</h2>
     <span>${time.formatRange(new Date(board.slack.windowStart),new Date(board.slack.windowEnd))} · ${escape(state.quotaTimeZone)}</span></div>
