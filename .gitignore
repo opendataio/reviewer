@@ -1,0 +1,12 @@
+.reviewer/
+config.json
+connections.env
+.env
+.env.*
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+*.log
+node_modules/
+.DS_Store

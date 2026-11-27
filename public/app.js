@@ -1,0 +1,999 @@
+import { translate, setLanguage, displayLanguage } from '/i18n.js';
+const content = document.querySelector('#content');
+const drawer = document.querySelector('#detail');
+const navNames = {queue:'PR 队列',reviewDay:'Review Day',approvals:'批准总结',author:'我的 PR',identity:'人物与身份',projects:'项目',profile:'审查画像',activity:'活动记录',settings:'连接与设置'};
+const phases = {checking:'读取中',queued:'等我 Review',ready:'草稿待看',reviewer:'等我 Review',author:'等作者',quiet:'已审查，无评论',
+  approved:'已批准',merged:'已合并',paused:'已暂停',ignored:'已忽略',closed:'已关闭',draftPR:'Draft PR',private:'私有仓库',own:'自己的 PR',
+  old:'超出时间范围',disabled:'项目已停用',filtered:'白名单未通过',needs:'等我处理',prepared:'候选已验证',running:'等 CI',watching:'跟进中',
+  labels:'有标签建议',working:'处理中',reviewing:'正在审查',publishing:'正在发布',error:'需查看现场',protected:'专项验证',oversize:'超出自动审查范围'};
+const filters = {all:'全部',automatic:'自动审查队列',reviewed:'已自动审查',running:'进行中',deferred:'等明日额度',oversize:'超出自动审查范围',review:'等我 Review',author:'等作者',paused:'已暂停',complete:'其他'};
+let savedPrefs={};
+try { savedPrefs=JSON.parse(localStorage.getItem('reviewer-preferences') || '{}') || {}; } catch {}
+let active=Object.hasOwn(navNames,savedPrefs.view)?savedPrefs.view:'queue';
+let filter=Object.hasOwn(filters,savedPrefs.filter)?savedPrefs.filter:'all';
+let ownFilter=savedPrefs.ownFilter || 'all';
+let reviewedFilter=savedPrefs.reviewedFilter || 'all';
+let reviewDayGroup=savedPrefs.reviewDayGroup || 'all';
+let reviewDayMerge=savedPrefs.reviewDayMerge || 'all';
+let reviewDaySort=savedPrefs.reviewDaySort || 'merge';
+const reviewDaySelection=new Set();
+let selectedProject=savedPrefs.project || '';
+const searchView=(view,queueFilter)=>['author','reviewDay'].includes(view)?view:queueFilter==='reviewed'?'reviewed':'queue';
+const savedQueries=prefs=>prefs.queries || (typeof prefs.query==='string'?{[searchView(prefs.view,prefs.filter)]:prefs.query}:{});
+let queries={...savedQueries(savedPrefs)};
+let linkedQuery;
+const searchQuery=()=>linkedQuery ?? queries[searchView(active,filter)] ?? '';
+let language=savedPrefs.language==='en'?'en':'zh';
+let theme=savedPrefs.theme==='dark'?'dark':'light';
+let initialized=false;
+let searchTimer;
+let state;
+let toastTimer;
+let trackOpen = false;
+let settingsWrites=Promise.resolve();
+let settingsStatusMessage='';
+const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char]);
+const github = link => /^https:\/\/github\.com\//i.test(link || '') ? escape(link) : '';
+const when = value => value ? new Date(value).toLocaleString(language==='en'?'en-US':'zh-CN', { month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false }) : '—';
+const chip = phase => `<span class="chip ${phase}">${phases[phase] || '读取中'}</span>`;
+const label = pr => pr.repo + '#' + pr.number;
+const ciPlanText={skip:'可跳过昂贵 CI',smoke:'保留 smoke',full:'需要完整验证',standard:'保留默认 CI'};
+function ciPlanMarkup(plan) {
+  if (!plan) return '';
+  return `<div class="description"><strong>${ciPlanText[plan.kind] || ''}</strong> · ${escape(plan.reason)}
+    ${plan.hasSkip && plan.kind!=='skip'?`<div>已有跳过标签，建议先核对 smoke 覆盖</div>`:''}</div>`;
+}
+const action = (label,name,id='',variant='') =>
+  `<button type="button" class="button ${variant}" data-action="${name}" data-id="${escape(id)}">${escape(label)}</button>`;
+const bucket = pr => ['queued','ready','reviewer','checking'].includes(pr.phase) ? 'review' :
+  ['author','paused','oversize'].includes(pr.phase) ? pr.phase : 'complete';
+const ruleSource = source => github(source) ? `<a href="${github(source)}" target="_blank" rel="noreferrer">查看历史评论 ↗</a>` :
+  escape(state.feedback.some(item => item.id === source) ? '来自你的反馈' : (/^[a-f\d-]{36}$/i.test(source) ? '来自你的反馈' : source));
+function toast(text) {
+  const toast = document.querySelector('#toast');
+  toast.textContent = translate(text);
+  toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toast.hidden = true; }, 4300);
+}
+async function request(path, data) {
+  const options = data === undefined ? {} : {method:'POST',
+    headers:{'Content-Type':'application/json','x-reviewer-token':state.nonce},body:JSON.stringify(data)};
+  const response = await fetch('/api/' + path, options);
+  const result = await response.json();
+  if (!response.ok) throw Error(result.error);
+  return result;
+}
+async function refresh(force = false) {
+  const previous = state;
+  state = await request('state');
+  if (!initialized) {
+    loadPreferences(state.config.preferences);
+    const entry=new URLSearchParams(location.search);
+    if (entry.get('view')==='reviewed') {
+      active='queue';filter='reviewed';
+      const result=entry.get('result');
+      if (['all','sent','quiet','removed'].includes(result)) reviewedFilter=result;
+      if (entry.has('q')) linkedQuery=entry.get('q');
+    }
+    initialized=true;
+  }
+  const focus = document.activeElement;
+  if (force || (!drawer.open && !focus?.matches('input,textarea,select') &&
+      (!['settings','reviewDay'].includes(active) || !content.querySelector('form')?.dataset.dirty))) {
+    if (force || JSON.stringify(previous) !== JSON.stringify(state)) render();
+  } else if (drawer.open && drawer.dataset.own && JSON.stringify(previous?.own)!==JSON.stringify(state.own)) {
+    authorDetail(drawer.dataset.own);
+  }
+}
+function loadPreferences(prefs) {
+  if (!prefs) return;
+  active=Object.hasOwn(navNames,prefs.view)?prefs.view:active;
+  filter=Object.hasOwn(filters,prefs.filter)?prefs.filter:filter;
+  ownFilter=prefs.ownFilter || ownFilter;
+  reviewedFilter=prefs.reviewedFilter || reviewedFilter;
+  reviewDayGroup=prefs.reviewDayGroup || reviewDayGroup;
+  reviewDayMerge=prefs.reviewDayMerge || reviewDayMerge;
+  reviewDaySort=prefs.reviewDaySort || reviewDaySort;
+  selectedProject=prefs.project || '';
+  queries={...savedQueries(prefs)};
+  language=prefs.language==='en'?'en':'zh';
+  theme=prefs.theme==='dark'?'dark':'light';
+}
+function persistPreference(change) {
+  const cache={view:active,filter,ownFilter,reviewedFilter,reviewDayGroup,reviewDayMerge,reviewDaySort,language,theme,project:selectedProject,queries};
+  try {localStorage.setItem('reviewer-preferences',JSON.stringify(cache));} catch {}
+  if (state) void request('preferences',change).catch(error=>toast(error.message));
+}
+function leaveLinkedSearch() {
+  linkedQuery=undefined;
+  const url=new URL(location.href);
+  if (url.searchParams.get('view')!=='reviewed') return;
+  for (const key of ['view','result','q']) url.searchParams.delete(key);
+  history.replaceState(history.state,'',url);
+}
+function display() {
+  document.querySelector('#workspace-title').textContent=state?.workspaceTitle?.[language] || '';
+  document.documentElement.dataset.theme=theme;
+  document.documentElement.lang=language==='en'?'en':'zh-CN';
+  document.title=language==='en'?'Reviewer · Review workspace':'Reviewer · 审查工作台';
+  const languageButton=document.querySelector('[data-action=language]');
+  languageButton.textContent=language==='en'?'中文':'EN';
+  languageButton.setAttribute('aria-label',language==='en'?'Switch to Chinese':'切换英文');
+  const themeButton=document.querySelector('[data-action=theme]');
+  themeButton.setAttribute('aria-label',theme==='dark'?'切换浅色主题':'切换深色主题');
+  setLanguage(language);
+  displayLanguage(document.body);
+}
+const projectOptions = () => state.config.repos.filter(repo=>repo!=='*');
+function toolsMarkup() {
+  const projects=projectOptions();
+  const project=linkedQuery===undefined?selectedProject:'';
+  return `<input id="queue-search" class="queue-search" aria-label="搜索 PR" placeholder="搜索 PR" value="${escape(searchQuery())}">
+    <button type="button" class="button ghost" data-action="clear-search" hidden>清除搜索</button>
+    <span class="description" data-search-empty role="status" hidden>没有匹配的 PR</span>
+    ${projects.length>1?`<select id="project-filter" aria-label="筛选项目"><option value="">所有项目</option>
+    ${projects.map(repo=>`<option value="${escape(repo)}" ${repo===project?'selected':''}>${escape(repo)}</option>`).join('')}</select>`:''}`;
+}
+function matchesProject(pr) { return linkedQuery!==undefined || !selectedProject || pr.repo.toLowerCase()===selectedProject.toLowerCase(); }
+function applyRowSearch() {
+  const key=searchQuery().trim().toLowerCase();
+  const rows=[...content.querySelectorAll('tbody tr[data-search]')];
+  for (const row of rows) row.hidden=Boolean(key && !row.dataset.search.includes(key));
+  const clear=content.querySelector('[data-action=clear-search]');
+  const empty=content.querySelector('[data-search-empty]');
+  if (clear) clear.hidden=!searchQuery();
+  if (empty) empty.hidden=!key || rows.some(row=>!row.hidden);
+  const bulk=content.querySelector('#review-day-select-all');
+  if (bulk) {
+    const boxes=[...content.querySelectorAll('tr:not([hidden]) [data-review-day-select]')];
+    const count=boxes.filter(box=>box.checked).length;
+    bulk.checked=boxes.length>0 && count===boxes.length;
+    bulk.indeterminate=count>0 && count<boxes.length;
+    const remove=content.querySelector('[data-action=review-day-remove]');
+    if (remove) {
+      remove.hidden=!count;
+      remove.textContent=translate((reviewDayGroup==='removed'?'恢复已选 ':'移除已选 ')+count);
+    }
+  }
+}
+const searchable=pr=>escape([pr.repo+'#'+pr.number,pr.title,pr.author,pr.headRef].filter(Boolean).join(' ').toLowerCase());
+const confirmUI=message=>confirm(translate(message));
+function hero(title, description, right = '') {
+  return `<div class="hero"><div><h1>${title}</h1><p>${description}</p></div>${right}</div>`;
+}
+function reviewRunDetails({head,reviewModel}) {
+  if (!head && !reviewModel?.id) return '';
+  const name=state.codexModels.find(item=>item.id===reviewModel?.id)?.name || reviewModel?.id;
+  return `<div class="pr-meta">${[head?.slice(0,8),name,reviewModel?.effort].filter(Boolean).map(escape).join(' · ')}</div>`;
+}
+function trackForm() {
+  return trackOpen ? `<section class="panel"><form class="form" data-form="track">
+    <label>PR 链接或编号<input type="text" name="pr" required maxlength="500" placeholder="owner/repo#123"></label>
+    <div class="actions"><button class="button" value="normal">加入队列</button>
+    <button class="button primary" value="urgent">立即审查 · 免额度</button></div></form></section>` : '';
+}
+function reviewHistory() {
+  const history=state.reviewHistory.filter(matchesProject);
+  const activeRows=history.filter(item=>!item.removed);
+  const choices={all:'全部已审',sent:'已发评论',quiet:'无评论',removed:'已移除'};
+  const results={draft:'已生成草稿',sent:'已发评论',approved:'已批准',resolved:'已解决审查讨论',quiet:'无评论',sending:'发送中',uncertain:'发送待确认',discarded:'略过草稿'};
+  const rows=reviewedFilter==='removed' ? history.filter(item=>item.removed) :
+    activeRows.filter(item=>reviewedFilter==='sent' ? item.sentAt : reviewedFilter!=='quiet' || item.result==='quiet');
+  const tableRows=rows.map(item=>{
+    const link=github(item.commentUrl || item.url);
+    return `<tr data-review-id="${escape(item.id)}" data-search="${searchable(item)}" class="review-history-row">
+      <td><button class="link-button pr-title" data-action="detail" data-id="${escape(item.id)}">${escape(item.title || label(item))}</button>
+      <div class="pr-meta">${escape(label(item))}</div></td>
+      <td>${chip(item.phase)}</td>
+      <td><div class="review-outcome"><span class="chip ${item.result==='draft'?'reviewer':item.result}">${results[item.result] || '已审查'}</span>
+        ${item.approvalUrl && github(item.approvalUrl)?`<a href="${github(item.approvalUrl)}" target="_blank" rel="noreferrer">${item.approvalOrigin==='account-unmarked'?'看已有批准 ↗':'看批准 ↗'}</a>`:''}
+        ${item.sentAt && link?`<a href="${link}" target="_blank" rel="noreferrer">${item.commentUrl?'看 Reviewer 评论 ↗':'去 GitHub ↗'}</a>`:''}
+        ${item.resolvedThreads?.length && item.result!=='resolved'?'<span class="chip quiet">已解决审查讨论</span>':''}</div></td>
+      <td>${when(item.reviewedAt || item.sentAt)}${reviewRunDetails(item)}</td>
+      <td><div class="row-actions history-actions">${item.removed?action('恢复显示','history-restore',item.id):
+        (['author','quiet','reviewer','queued','approved','ready'].includes(item.phase)?action('立即复审','generate-urgent',item.id,'ghost'):'')+
+        action('上移','history-up',item.id,'ghost')+action('下移','history-down',item.id,'ghost')+action('移除','history-remove',item.id,'ghost danger')}</div></td>
+    </tr>`;
+  }).join('');
+  return hero('已自动审查','查看审查结果与 PR 当前状态。顺序和移除记录会保存。',
+    `<div class="actions">${action('指定 PR','track-open')}${action('返回 PR 队列','history-back')}</div>`)+trackForm()+
+    `<section class="panel"><div class="panel-heading"><div class="actions">
+      ${Object.entries(choices).map(([key,name])=>action(name,'history-filter',key,reviewedFilter===key?'primary':'')).join('')}
+      </div><div class="queue-tools">${toolsMarkup()}</div></div>
+      ${tableRows?`<div class="table-wrap"><table><thead><tr><th>Pull request</th><th>当前状态</th><th>审查结果</th><th>最近审查</th><th>操作</th></tr></thead><tbody>${tableRows}</tbody></table></div>`:'<p class="empty">这个筛选下没有审查记录。</p>'}</section>`;
+}
+function queue() {
+  if (filter==='reviewed') return reviewHistory();
+  const prs=state.pullRequests.filter(matchesProject);
+  const tracked = prs.filter(pr => !['closed','merged','ignored','own','filtered','old'].includes(pr.phase)).length;
+  const counts = {all:tracked,review:prs.filter(pr => bucket(pr) === 'review').length,
+    author:prs.filter(pr => bucket(pr) === 'author').length,paused:prs.filter(pr => pr.paused).length};
+  if (prs.some(pr=>pr.phase==='oversize')) counts.oversize=prs.filter(pr=>pr.phase==='oversize').length;
+  const positions=new Map(state.automaticQueue.map((key,index)=>[key,index]));
+  const running=new Map(state.activeReviews.map(job=>[job.id,job]));
+  const visible = prs.filter(pr => filter === 'automatic' ? state.automaticQueue.includes(pr.id) :
+    filter==='running' ? running.has(pr.id) : filter==='deferred' ? state.deferredQueue.includes(pr.id) :
+    filter === 'all' ? !['old','filtered','ignored','own','closed','merged'].includes(pr.phase) : bucket(pr) === filter)
+    .sort((a,b) => filter==='automatic'?positions.get(a.id)-positions.get(b.id):
+      filter==='running'?running.get(a.id).startedAt.localeCompare(running.get(b.id).startedAt):String(b.updated || '').localeCompare(a.updated || ''));
+  const metrics = Object.entries(counts).map(([key,count]) => `<button class="metric ${filter===key?'selected':''}" data-filter="${key}">
+    <span>${key==='all'?'跟进 PR':filters[key]}</span><strong>${count}</strong></button>`).join('');
+  const rows = visible.map(pr => {
+    const signal=pr.triggers.at(-1);
+    const job=running.get(pr.id);
+    const valid=state.drafts[pr.id];
+    const draft = valid && valid.head===pr.head && valid.trigger===signal?.id ? valid : null;
+    const hasDraft = draft && ['draft','sending','uncertain'].includes(draft.state) && !pr.paused;
+    return `<tr data-search="${searchable(pr)}"><td><button class="link-button pr-title" data-action="detail" data-id="${escape(pr.id)}">${escape(pr.title || label(pr))}</button>
+      <div class="pr-meta">${escape(label(pr))}${pr.author ? ' · @'+escape(pr.author):''}</div></td>
+      <td>${chip(job?job.stage==='publish'?'publishing':'reviewing':pr.phase)}
+      ${job?`<div class="pr-meta">开始于 ${when(job.startedAt)}</div>`:pr.phase==='oversize'?`<div class="pr-meta">${pr.changedLines} / ${state.config.autoReviewMaxLines} 行</div>`:''}</td><td>${escape(signal?.label || '—')}${state.quotaExempt.includes(pr.id)?`<div class="pr-meta">${state.manualPriority.includes(pr.id)?'手动优先 · 免额度':state.followupPriority.includes(pr.id)?'作者回复优先 · 免额度':'白名单优先 · 免额度'}</div>`:''}</td><td>${when(pr.updated)}</td>
+      <td><div class="row-actions">${action(hasDraft ? '查看草稿':'详情','detail',pr.id,'ghost')}${!job && ['queued','oversize'].includes(pr.phase) && !state.manualPriority.includes(pr.id)?action('立即审查','generate-urgent',pr.id,'ghost'):''}${!['closed','merged','ignored','own','filtered','old'].includes(pr.phase) ? action(pr.paused?'恢复':'暂停','pause',pr.id) : ''}</div></td></tr>`;
+  }).join('');
+  const {status, config} = state;
+  const reviewMode={paused:'审查已暂停，继续接收入队',running:'自动审查运行中'}[config.reviewMode];
+  const controls=`<div class="panel-heading"><div><h2>${reviewMode}</h2><p class="description">${state.automaticQueue.length} 个 PR 符合自动处理条件 · 今日已审 ${state.budget.used} / ${state.budget.limit}</p></div>
+  <div class="actions">${action(`进行中 ${running.size} / ${config.reviewConcurrency}`,'show-running','','primary')}${action('已自动审查','show-reviewed')}${action('自动审查队列','show-automatic')}
+  ${action(config.reviewMode==='paused'?'恢复审查':'暂停审查',config.reviewMode==='paused'?'review-resume':'review-pause')}${state.deferredQueue.length?action('等明日额度','show-deferred'):''}</div></div>`;
+  return hero('PR 队列','自动接收明确 @ 你的请求，也可以手动指定 PR。',action('指定 PR','track-open','','primary')) + trackForm() +
+    `<div class="metrics">${metrics}</div><section class="panel control-panel">${controls}</section>` +
+    (status.githubError || status.modelError ? `<div class="notice">${escape([status.githubError,status.modelError].filter(Boolean).join(' · '))}</div>`:'') +
+    `<section class="panel"><div class="panel-heading"><h2>跟进列表</h2><div class="queue-tools">${toolsMarkup()}<select id="filter" aria-label="筛选状态">
+    ${Object.entries(filters).map(([key,name])=>`<option value="${key}" ${key===filter?'selected':''}>${name}</option>`).join('')}</select></div></div>
+    ${rows ? `<div class="table-wrap"><table><thead><tr><th>Pull request</th><th>状态</th><th>最近触发</th><th>入队时间</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>` :
+    '<p class="empty">这个筛选下还没有 PR。</p>'}</section>
+    <p class="sync-note">${config.scan ? 'GitHub 同步 · '+when(status.lastPoll) : '后台跟进已暂停'}</p>`;
+}
+function profile() {
+  const proposals = state.proposals.map(rule => `<div class="rule"><span class="tag">${escape(rule.category)}</span>
+    <div><p data-no-translate>${escape(rule.text)}</p><small>${ruleSource(rule.source)}</small></div>
+    <div class="actions">${action('采纳','accept',rule.id,'primary')}${action('略过','reject',rule.id)}</div></div>`).join('');
+  const entries = state.profile.map(rule => `<div class="rule"><span class="tag">${escape(rule.category)}</span>
+    <div><p data-no-translate>${escape(rule.text)}</p><small>${ruleSource(rule.source)}${rule.edited?' · 已编辑':''}</small></div>
+    <div class="actions">${action('编辑','rule',rule.id)}${action('删除','delete-rule',rule.id,'ghost danger')}</div></div>`).join('');
+  return hero('审查画像','调整替身如何判断、措辞和跟进。',action('＋ 添加规则','rule','','primary')) +
+    `<section class="panel"><div class="panel-heading"><h2>学习建议 ${state.proposals.length || ''}</h2>
+    <div class="actions">${action('学习历史','learn-history')}${action('学习反馈','learn-feedback')}</div></div>
+    ${proposals || '<p class="empty">目前没有待确认的学习建议。</p>'}</section>
+    <section class="panel"><div class="panel-heading"><h2>当前规则</h2></div>${entries || '<p class="empty">目前没有自定义规则。</p>'}</section>`;
+}
+function activity() {
+  const intake=state.intake.map(item=>`<li><time>${when(item.at)}</time><div>${escape(item.repo+'#'+item.number+' · '+item.label+' · '+item.reason)}${item.actor?' · @'+escape(item.actor):''}</div></li>`).join('');
+  const incidents=state.maintenance.map(item=>`<li><time>${when(item.at)}</time><div>${escape(item.text)}${item.detail?'<p>'+escape(item.detail)+'</p>':''}</div></li>`).join('');
+  return hero('活动记录','查看草稿、发布、反馈、画像和本机自维护记录。') +
+    `<section class="panel"><div class="panel-heading"><h2>本机自维护</h2></div><ol class="timeline">${incidents || '<li>暂无故障记录</li>'}</ol></section>
+    <section class="panel"><div class="panel-heading"><h2>未入队触发</h2></div><ol class="timeline">${intake || '<li>暂无被拦下的触发</li>'}</ol></section>
+    <section class="panel"><div class="panel-heading"><h2>最近事件</h2></div><ol class="timeline">
+    ${state.activity.map(item => `<li><time datetime="${escape(item.at)}">${when(item.at)}</time>
+      <div>${escape(item.text)}${item.pr ? ' · '+action(item.pr,'detail',item.pr,'ghost'):''}</div></li>`).join('') || '<li>暂无活动</li>'}</ol></section>
+    <section class="panel"><div class="panel-heading"><h2>反馈记录</h2></div><ol class="timeline">
+    ${state.feedback.map(item => `<li><time datetime="${escape(item.at)}">${when(item.at)}</time><div>${{good:'语气合适',edit:'改法',discard:'略过'}[item.verdict]} · ${escape(item.pr)}
+      ${item.note ? '<p data-no-translate>'+escape(item.note)+'</p>':''}</div></li>`).join('') || '<li>暂无反馈</li>'}</ol></section>`;
+}
+const check = (name,nameText,value) => `<label class="check"><input type="checkbox" name="${name}" ${value?'checked':''}> ${nameText}</label>`;
+const effortNames={low:'低',medium:'中',high:'高',xhigh:'很高',max:'最大',ultra:'极限'};
+const effortOptions=(model,selected)=>model.efforts.map(effort=>
+  `<option value="${effort}" ${effort===selected?'selected':''}>${effortNames[effort]}</option>`).join('');
+function settingsPage() {
+  const {config,connections,status} = state;
+  const model=state.codexModels.find(choice=>choice.id===config.codexModel) || state.codexModels[0];
+  const items = [
+    ['GitHub', status.login ? '@'+status.login+' · 仅接收 @ 提及' : '等待 gh 登录验证'],
+    ['Codex', config.provider==='codex' ? (status.modelError || model.name+' · '+config.reasoningEffort) : '可切换为审查模型'],
+    ['Slack', connections.slackStatus.connected ? '已连接' : connections.slackBridgeRuns?.length
+      ? translate('复用 ChatGPT Slack 连接')+' · '+when(connections.slackBridgeRuns[0].at)
+      : connections.slackBridgeConfigured ? '已配置 ChatGPT Slack 连接，等待同步'
+      : connections.slackConfigured ? (connections.slackStatus.error || '正在连接') : '待配置 Slack App 凭证'],
+    ['豆包', connections.doubao ? '方舟凭证已配置' : '待配置火山方舟凭证'],
+    ['Buildkite', connections.buildkiteConfigured ? '日志凭证已配置' : 'Buildkite 尚未连接'],
+    ['WorkBuddy', '本机 MCP 可读取队列和画像，支持提交反馈'],
+  ];
+  return hero('连接与设置','设置更改后自动保存并立即生效。') +
+    `<section class="panel"><div class="panel-heading"><h2>应用连接</h2></div><div class="connections">
+    ${items.map(([name,desc])=>`<div class="connection"><h3>${name}</h3><p>${escape(desc)}</p><div class="actions connection-actions">${action('连接指南','connection',name)}</div></div>`).join('')}</div></section>
+    <section class="panel"><div class="panel-heading"><h2>跟进规则</h2></div>
+    <form class="form" data-form="settings">
+    <label>仓库范围 <small>每行一个 owner/repo。填 * 可覆盖账号可见的仓库。</small><textarea name="repos">${escape(config.repos.join('\n'))}</textarea></label>
+    <label>审查并发度 <small>同时处理的 PR 数。白名单作者明确 @ 的 PR 优先进入空位。</small><input type="number" name="reviewConcurrency" min="1" max="20" required value="${config.reviewConcurrency}"></label>
+    <label>每日审查上限 <small><span>按配置的时区按日计数。同一个 PR 当天只计一次。白名单里的 PR 作者明确 @ 你时免额度。</span> · ${escape(state.quotaTimeZone)}</small><input type="number" name="dailyLimit" min="1" max="100" required value="${config.dailyLimit}"></label>
+    <label>自动审查改动行数上限 <small>新增行加删除行。超出上限的 PR 仍会跟进，可以手动发起审查。</small><input type="number" name="autoReviewMaxLines" min="1" max="100000" required value="${config.autoReviewMaxLines}"></label>
+    <label>最近活动范围 <small>最近多少天内有活动的 PR</small><input type="number" name="days" min="1" max="365" required value="${config.days}"></label>
+    <label>忽略的 GitHub 用户 <small>每行一个 GitHub ID。忽略这些作者发起的 PR，以及他们触发的消息。</small><textarea name="ignore">${escape(config.ignore.join('\n'))}</textarea></label>
+    ${check('restrictActors','仅跟进白名单发起人的自动触发',config.restrictActors)}
+    <label>发起人白名单 <small>每行一个 GitHub ID，Slack 发起人通过身份映射识别。</small><textarea name="allowedActors">${escape(config.allowedActors.join('\n'))}</textarea></label>
+    <label>发布方式<select name="mode"><option value="draft" ${config.mode==='draft'?'selected':''}>生成草稿，由我发布</option><option value="auto" ${config.mode==='auto'?'selected':''}>自动评论或批准</option></select></label>
+    <label>模型提供方<select name="provider"><option value="codex" ${config.provider==='codex'?'selected':''}>Codex</option><option value="doubao" ${config.provider==='doubao'?'selected':''} ${connections.doubao?'':'disabled'}>豆包 · 火山方舟</option></select></label>
+    <label>Codex 模型 <small>以下模型和思考深度仅在使用 Codex 时生效。</small><select name="codexModel">
+    ${state.codexModels.map(choice=>`<option value="${escape(choice.id)}" ${choice.id===model.id?'selected':''}>${escape(choice.name)}</option>`).join('')}
+    </select></label>
+    <label>思考深度<select name="reasoningEffort">${effortOptions(model,config.reasoningEffort)}</select></label>
+    <label>我的 PR
+    <select name="authorMode">${[['observe','观察，由我选择操作'],['labels','自动打标签'],['auto','自动 rebase、修复、打标和回复']].map(([key,label])=>`<option value="${key}" ${config.authorMode===key?'selected':''}>${label}</option>`).join('')}</select></label>
+    <label>工作台自维护
+    <select name="maintenance">${[['off','关闭'],['recover','收集现场并恢复服务'],['repair','验证后自动部署支持的修复']].map(([key,label])=>`<option value="${key}" ${config.maintenance===key?'selected':''}>${label}</option>`).join('')}</select></label>
+    <fieldset>${check('authorEnabled','跟进我自己的 PR',config.authorEnabled)}${check('scan','接收 GitHub / Slack 触发并更新 PR 状态',config.scan)}${check('learn','根据我的反馈和历史评论主动提出规则',config.learn)}
+    ${check('notify','macOS 通知',config.notify)}${check('private','允许模型审查名单内的私有仓库',config.private)}</fieldset>
+    <div class="actions"><span class="description" role="status" data-settings-status>${escape(settingsStatusMessage)}</span><button class="button">保存全部</button></div></form></section>`;
+}
+const fullStatus = {waiting:'等 Full Build',running:'Full Build 运行中',passed:'Full Build 通过',failed:'Full Build 失败',
+  incomplete:'Full Build 不完整',draft:'Draft，等待 Full Build',unknown:'Full Build 待核对'};
+const authorNeedsAttention=pr=>['needs','prepared','error'].includes(pr.phase);
+const authorConflict=pr=>pr.conflict ?? pr.merge==='DIRTY';
+const ciEvidenceStatus={read:'已读取日志',retry:'日志暂不可用，将重试',unavailable:'日志不可访问',
+  unconfigured:'Buildkite 尚未连接',unsupported:'此 CI 来源暂无日志接入'};
+const ciOrigin={base:'目标分支也失败',shared:'其他 PR 有相同错误',pr:'由当前 PR 引入',transient:'暂时性失败',unknown:'归因未确认'};
+const ciAction={repair:'修当前 PR',hold:'继续观察',awaitRetry:'等待可重跑',retryUnconfirmed:'重跑结果待核对',retried:'已重跑'};
+const ciFixState={notReproduced:'本机未复现相同错误',noSafeFix:'暂无通过验证的小修复',publishUnconfirmed:'独立 PR 发布结果待核对'};
+function authorPage() {
+  const auth=state.authorStatus;
+  const all=state.own.filter(x=>matchesProject(x) && !['old','closed','disabled'].includes(x.phase));
+  const filters={all:'全部',needs:'等我处理',failedCI:'失败检查',conflict:'有冲突',prepared:'候选已验证',paused:'已暂停',history:'已关闭或超期'};
+  const result=ownFilter==='history'?state.own.filter(x=>matchesProject(x) && ['old','closed','disabled'].includes(x.phase)):
+    all.filter(x=>ownFilter==='all' || x.phase===ownFilter || (ownFilter==='needs' && authorNeedsAttention(x)) ||
+      (ownFilter==='failedCI' && x.checks?.length) || (ownFilter==='conflict' && authorConflict(x)));
+  const rows=result.sort((a,b)=>b.remoteUpdated.localeCompare(a.remoteUpdated)).map(pr=>`<tr data-search="${searchable(pr)}">
+    <td><button class="link-button pr-title" data-action="own-detail" data-id="${escape(pr.id)}">${escape(pr.title)}</button>
+    <div class="pr-meta">${escape(label(pr))} · ${escape(pr.headRef || '')}</div></td>
+    <td>${chip(pr.phase)}</td><td>${pr.checks?.length?`<div class="description">${pr.checks.length} · 失败检查</div>`:''}
+    ${escape(pr.full?fullStatus[pr.full.state]:pr.checksPending?'等 CI':pr.checks?.length?'':'—')}</td>
+    <td>${authorConflict(pr)?'<span class="chip error">有冲突</span>':pr.behind?'落后基线':'—'}</td>
+    <td>${when(pr.remoteUpdated)}</td><td><div class="row-actions">${action('详情','own-detail',pr.id,'ghost')}
+    ${['old','closed'].includes(pr.phase)?'':action(pr.paused?'恢复':'暂停','own-pause',pr.id)}</div></td></tr>`).join('');
+  const mode={observe:'观察模式',labels:'自动打标',auto:'自动维护'}[state.config.authorMode];
+  return hero('我的 PR',`${mode} · ${all.length} 个 PR · ${all.filter(authorNeedsAttention).length} 个待处理 · 最近 ${state.config.days} 天`,action('同步我的 PR','own-sync','','primary')) +
+    (auth.error?`<div class="notice">${escape(auth.error)}</div>`:'') +
+    `<section class="panel"><div class="panel-heading"><h2>作者队列</h2><div class="queue-tools">${toolsMarkup()}<select id="own-filter" aria-label="筛选我的 PR">
+    ${Object.entries(filters).map(([key,name])=>`<option value="${key}" ${key===ownFilter?'selected':''}>${name}</option>`).join('')}</select></div></div>
+    ${rows?`<div class="table-wrap"><table><thead><tr><th>Pull request</th><th>状态</th><th>CI</th><th>合并状态</th><th>最近活动</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p class="empty">当前范围内没有匹配的 PR。</p>'}</section>
+    <p class="sync-note">${auth.running?'正在处理 '+escape(auth.running)+' · ':''}上次同步 ${when(auth.lastPoll)}</p>`;
+}
+function authorDetail(key) {
+  const pr=state.own.find(item=>item.id===key);
+  if (!pr) throw Error('找不到这个 PR');
+  const plan=pr.labelPlan || {add:[],remove:[]};
+  const candidate=pr.candidate;
+  const active=!['paused','old','closed','private','protected','disabled'].includes(pr.phase);
+  const list=(heading,items)=>items.length ? `<div><h3>${heading}</h3><ul class="details-list">${items.map(x=>`<li>${x}</li>`).join('')}</ul></div>`:'';
+  const external=(url,text)=>github(url)?`<a href="${github(url)}" target="_blank" rel="noreferrer">${escape(text)} ↗</a>`:escape(text);
+  const checkItem=check=>{
+    const ciLink=url=>github(url) || (/^https:\/\/buildkite\.com\//i.test(url || '') ? escape(url) : '');
+    const link=ciLink(check.url);
+    const result=pr.ciDiagnosis?.checks.find(item=>item.name===check.name && item.url===check.url);
+    const status=result ? ` · ${ciEvidenceStatus[result.logState] || '待诊断'}${result.http?` (HTTP ${escape(result.http)})`:''}` : ' · 待诊断';
+    const finding=result?.conclusion;
+    const witnesses=(finding?.witnesses || []).map(item=>{
+      const href=ciLink(item.url);
+      return href?`<a href="${href}" target="_blank" rel="noreferrer">${item.kind==='base'?'目标分支记录':'其他 PR 记录'} ↗</a>`:'';
+    }).filter(Boolean);
+    const fix=finding && github(finding.fixURL);
+    return (link?`<a href="${link}" target="_blank" rel="noreferrer">${escape(check.name)} ↗</a>`:escape(check.name))+status+
+      (finding?`<div class="description"><strong>${ciOrigin[finding.origin]}</strong> · ${ciAction[finding.action] || '继续观察'}
+      ${finding.reason?`<div>${escape(finding.reason)}</div>`:''}
+      ${finding.changedFile?`<div>${escape(finding.changedFile)}</div>`:''}
+      ${witnesses.join(' · ')} ${fix?`<a href="${fix}" target="_blank" rel="noreferrer">独立修复 PR ↗</a>`:ciFixState[finding.fixState] || ''}</div>`:'');
+  };
+  openDrawer(pr.title,external(pr.url,label(pr)),`
+    <div class="actions">${action(pr.paused?'恢复维护':'暂停维护','own-pause',key)}
+    ${active && pr.canPush ? action('准备 rebase','own-rebase',key)+action('准备修复','own-repair',key) : ''}
+    ${active && (plan.add.length || plan.remove.length)?action('应用标签','own-labels',key):''}
+    ${active && candidate?.head && candidate.source===pr.head && candidate.base===pr.baseSha? action('发布候选补丁','own-publish',key,'primary'):''}</div>
+    <p class="description">${escape(pr.headRef)} · ${escape(pr.head?.slice(0,8))}${(pr.approved||pr.decision==='APPROVED')?' · 已批准':''}
+    ${authorConflict(pr)?' · 有冲突':(pr.merge==='BEHIND'||pr.behind)?' · 落后基线':''}</p>
+    ${pr.error?`<div class="notice">${escape(pr.error)}</div>`:''}
+    ${pr.lastAction?`<p class="description">${escape(pr.lastAction)}</p>`:''}
+    ${pr.full?`<p>${external(pr.full.url,fullStatus[pr.full.state] || 'Full Build')}</p>`:''}
+    ${list('当前标签',(pr.labels||[]).map(escape))}
+    ${list('标签建议',[...plan.add.map(x=>escape(x.label+' · '+x.reason)),...plan.remove.map(x=>escape('移除 '+x))])}
+    ${ciPlanMarkup(plan.validation)}
+    ${list('失败检查',(pr.checks||[]).map(checkItem))}
+    ${pr.ciDiagnosis?.note?`<p class="description">${escape(pr.ciDiagnosis.note)}</p>`:''}
+    ${list('冲突文件',(pr.conflictFiles||[]).map(escape))}
+    ${list('待处理反馈',(pr.feedback||[]).map(x=>external(x.url,x.author+' · '+x.body.slice(0,160))))}
+    ${summaryMarkup(state.approvals.find(x=>x.id===key))}
+    ${candidate?.head?`<div><h3>候选提交 ${escape(candidate.head.slice(0,8))}</h3><p class="description">${escape(candidate.note)}</p>
+      <p class="description">pre-commit 通过${candidate.validation.testStatus==='passed'?' · 本机 UT 通过':candidate.validation.testStatus==='unavailable'?' · 本机 UT 依赖未就绪':''}</p>
+      ${list('候选文件',(candidate.changed||[]).map(escape))}${list('待发回复',(candidate.replies||[]).map(x=>escape(x.body)))}</div>`:''}
+    `,chip(pr.phase));
+  drawer.dataset.own=key;
+}
+function identityPage() {
+  const provenance={manual:'手动确认',email:'公开邮箱匹配',profile:'资料链接 · 待确认'};
+  const entries=state.identities.map(item=>`<div class="rule"><span class="tag">${provenance[item.source]||'已关联'}</span>
+    <div><p>${item.github.map(name=>'@'+escape(name)).join('、')}</p>${item.slack.map(id=>`<small>${slackIdentityText(id)}</small>`).join('<br>')}</div>
+    <div class="actions">${action(item.source==='profile'?'确认 / 修改':'修改','identity-edit',item.id)}${action('删除','identity-delete',item.id,'ghost danger')}</div></div>`).join('');
+  const unlinked=state.slackSeen.filter(seen=>!state.identities.some(x=>x.slack.includes(seen.slackId) || x.slack.includes(seen.slackId.split(':').at(-1))));
+  const pending=unlinked.map(item=>`<div class="rule"><div><p><strong>${item.displayName?`<span data-no-translate>${escape(item.displayName)}</span>`:'Slack 名称待同步'}</strong></p>
+    <small>${item.workspaceName?`<span data-no-translate>${escape(item.workspaceName)}</span>`:'工作区名称待同步'} · <code>${escape(item.slackId)}</code></small></div>
+    <div class="actions">${action('建立映射','identity-new',item.slackId)}</div></div>`).join('');
+  return hero('人物与身份','同一个人可以关联多个 GitHub 和 Slack ID。',action('＋ 添加映射','identity-edit','','primary')) +
+    `<section class="panel"><div class="panel-heading"><h2>GitHub / Slack 映射</h2></div>${entries || '<p class="empty">收到 Slack 事件后会尝试匹配，也可以手动添加。</p>'}</section>` + (pending?`<section class="panel"><div class="panel-heading"><h2>尚未关联 GitHub 的 Slack 联系人</h2></div>${pending}</section>`:'');
+}
+function slackIdentityText(id) {
+  const matches=state.slackSeen.filter(row=>row.slackId===id || (!id.includes(':') && row.slackId.endsWith(':'+id)));
+  const profile=matches.length===1?matches[0]:null;
+  const description=[profile?.displayName,profile?.workspaceName].filter(Boolean);
+  return `${description.length?`<span data-no-translate>${description.map(escape).join(' · ')}</span> · `:''}<code>${escape(id)}</code>`;
+}
+window.addEventListener('error', event => {
+  if (!state?.nonce || !event.filename?.endsWith('/app.js')) return;
+  void request('diagnostic',{path:'public/app.js',line:event.lineno,error:event.message}).catch(()=>{});
+});
+function editIdentity(id, member='') {
+  const item=state.identities.find(row=>row.id===id);
+  const slackMembers=item?.slack || (member?[member]:[]);
+  openDrawer(item?'编辑身份映射':'添加身份映射','',`${slackMembers.length?`<p class="description">${slackMembers.map(slackIdentityText).join('<br>')}</p>`:''}<form class="form" data-form="identity" data-id="${escape(id)}">
+    <label>GitHub ID <small>每行一个</small><textarea name="github" required>${escape(item?.github.join('\n'))}</textarea></label>
+    <label>Slack ID <small>每行一个，支持 workspace:member 或 member</small><textarea name="slack" required>${escape(item?.slack.join('\n') || member)}</textarea></label>
+    <div><button class="button primary">保存映射</button></div></form>`);
+}
+
+function summaryMarkup(item) {
+  if (!item) return '';
+  const sections=['background','changes','validation'];
+  const labels={
+    zh:{background:'背景',changes:'如何修改',validation:'验证情况'},
+    en:{background:'Background',changes:'What changed',validation:'Validation'},
+  };
+  const sectionText=value=>value.replace(/^(?:(?:为什么需要|改了什么|验证情况|Why it was needed|What changed|Validation)[:：]\s*)/i,'');
+  const group=lang=>`<section class="summary-copy"><h3>${lang==='zh'?'中文':'English'}</h3>
+    ${sections.map(key=>`<div><h4 data-no-translate>${labels[lang][key]}</h4><p data-no-translate>${escape(sectionText(item.summary[lang][key]))}</p></div>`).join('')}</section>`;
+  const results=Object.entries(item.counts || {}).map(([key,n])=>escape(key)+' '+n).join(' · ');
+  return `<div class="summary"><h3>批准总结 · ${escape(item.head.slice(0,8))}</h3>
+    <p class="description">${item.available ? 'GitHub 检查 · '+(results||'无已报告检查') : 'GitHub 检查暂不可用'} · ${when(item.checked)}</p>
+    <div class="summary-languages">${group(language)}${group(language==='zh'?'en':'zh')}</div>
+    ${item.checks?.length?`<details><summary>查看 GitHub 检查证据</summary><ul class="details-list">${item.checks.map(check=>`<li>${github(check.url)?`<a href="${github(check.url)}" target="_blank" rel="noreferrer">${escape(check.name)}</a>`:escape(check.name)} · ${escape(check.result)}</li>`).join('')}</ul></details>`:''}</div>`;
+}
+function reviewDayPage() {
+  const board=state.reviewDay;
+  const projects=board.rows.filter(matchesProject);
+  const live=projects.filter(row=>!row.removed);
+  const removed=projects.filter(row=>row.removed);
+  const groups={all:'全部',small:'近两周小 PR',approved:'已批准未合并',removed:'已移除'};
+  const merges={all:'所有合并状态',ready:'可合并',clear:'无冲突',conflicting:'有冲突',unknown:'待核对',ended:'已关闭或已合并'};
+  const sorts={merge:'可合入优先',source:'Slack 来源优先',size:'改动从小到大',conflict:'冲突优先',ci:'CI 失败优先',updated:'最近更新'};
+  const ended=row=>row.state && row.state!=='OPEN';
+  const best=row=>ended(row)?0:row.stale || row.draft?1:row.merge==='conflicting'?2:row.merge==='unknown'?3:
+    row.ready?7:row.approved && row.ci!=='failed'?6:row.ci!=='failed'?5:4;
+  const priorities={
+    merge:(a,b)=>best(b)-best(a),
+    source:(a,b)=>Number(Boolean(b.slackSource))-Number(Boolean(a.slackSource)) ||
+      (b.slackSource?.at || '').localeCompare(a.slackSource?.at || ''),
+    size:(a,b)=>(a.changedLines ?? Number.MAX_SAFE_INTEGER)-(b.changedLines ?? Number.MAX_SAFE_INTEGER),
+    conflict:(a,b)=>Number(b.merge==='conflicting' && !ended(b))-Number(a.merge==='conflicting' && !ended(a)),
+    ci:(a,b)=>Number(b.ci==='failed' && !ended(b))-Number(a.ci==='failed' && !ended(a)),
+    updated:(a,b)=>b.updated.localeCompare(a.updated),
+  };
+  const inGroup=reviewDayGroup==='removed'?removed:live.filter(row=>reviewDayGroup==='all' || row[reviewDayGroup]);
+  const rows=inGroup.filter(row=>reviewDayMerge==='all' || (reviewDayMerge==='ended'?ended(row):
+    !ended(row) && (reviewDayMerge==='ready'?row.ready:row.merge===reviewDayMerge)))
+    .sort((a,b)=>(priorities[reviewDaySort] || priorities.merge)(a,b) || best(b)-best(a) || b.updated.localeCompare(a.updated));
+  const counts={all:live.length,small:live.filter(row=>row.small).length,approved:live.filter(row=>row.approved).length,removed:removed.length};
+  const tabs=Object.entries(groups).map(([id,name])=>action(name+' '+counts[id],'review-day-group',id,reviewDayGroup===id?'primary':'')).join('');
+  const select=`<select id="review-day-merge" aria-label="筛选合并状态">${Object.entries(merges).map(([id,name])=>
+    `<option value="${id}" ${reviewDayMerge===id?'selected':''}>${name}</option>`).join('')}</select>`;
+  const sort=`<select id="review-day-sort" aria-label="排序 PR">${Object.entries(sorts).map(([id,name])=>
+    `<option value="${id}" ${reviewDaySort===id?'selected':''}>${name}</option>`).join('')}</select>`;
+  const selected=rows.filter(row=>reviewDaySelection.has(row.id));
+  const list=rows.map(row=>{
+    const link=github(row.url);
+    const reminder=github(row.reminder);
+    const ciReceipt=github(row.ciReminder);
+    const own=row.author?.toLowerCase()===state.status.login?.toLowerCase();
+    const status=ended(row)?row.state==='MERGED'?'已合并':'已关闭':row.stale?'待核对':row.ready?'可合并':merges[row.merge];
+    const kind=ended(row)?'closed':row.stale||row.merge==='unknown'?'checking':row.ready?'approved':row.merge==='conflicting'?'error':'watching';
+    const source=row.slackSource;
+    const slackURL=/^https:\/\/[a-zA-Z0-9-]+\.slack\.com\/archives\/[CG][A-Z0-9]+\/p\d+$/.test(source?.url || '')?escape(source.url):'';
+    const tracked=state.pullRequests.find(item=>item.id===row.id && item.head===row.head);
+    const queued=tracked && ['queued','checking','ready'].includes(tracked.phase) && state.quotaExempt.includes(row.id);
+    return `<tr data-search="${searchable(row)}">
+      <td><input type="checkbox" data-review-day-select="${escape(row.id)}" aria-label="${escape(label(row))}" ${reviewDaySelection.has(row.id)?'checked':''}></td>
+      <td><a class="pr-title" href="${link}" target="_blank" rel="noreferrer" data-no-translate>${escape(row.title)} ↗</a>
+        <div class="pr-meta">${escape(label(row))}${row.author?' · @'+escape(row.author):''} · ${escape(row.baseRef)}</div></td>
+      <td>${source?`${slackURL?`<a href="${slackURL}" target="_blank" rel="noreferrer">Slack ↗</a>`:'Slack'}
+        ${row.githubSource?' · GitHub':''}<div class="pr-meta">${escape(source.name || '')} · #${escape(source.channel)}</div>`:'GitHub'}</td>
+      <td>${row.changedLines ?? '—'}</td>
+      <td>${row.approved?'<span class="chip approved">已批准</span>':'待审查'}
+        ${row.draft?'<span class="chip draftPR">Draft PR</span>':''}
+        ${row.decision==='CHANGES_REQUESTED'?'<div class="pr-meta">还有修改请求</div>':''}</td>
+      <td><span class="chip ${kind}">${status}</span>${!row.stale && row.approved && !row.ready && row.merge==='clear' && !row.draft?
+        `<div class="description">${row.fullMissing?'缺少 full 标签':'还有合并条件待满足'}</div>`:''}</td>
+      <td><span class="chip ${row.ci==='failed'?'error':row.ci==='passed'?'watching':'checking'}">${{failed:'CI 失败',passed:'CI 通过',pending:'CI 进行中',unknown:'CI 待核对'}[row.ci] || 'CI 待核对'}</span>
+        ${row.ciFailures?.length?`<div class="pr-meta">${escape(row.ciFailures.slice(0,2).join(' · '))}</div>`:''}
+        ${ciPlanMarkup(row.validation)}
+        ${row.canAnalyzeCI && !row.removed?action(row.validation?'重新分析 CI 范围':'分析 CI 范围','review-day-ci-plan',row.id,'ghost'):''}</td>
+      <td>${when(row.updated)}</td>
+      <td><div class="row-actions">${row.removed || ended(row)?'':`
+        ${queued?'<span class="chip watching">已转入审查队列</span>':!own && !row.draft?action('转入审查队列 · 免额度','review-day-queue',row.id,'ghost'):''}
+        ${row.merge==='conflicting' && !row.stale?(reminder?`<a href="${reminder}" target="_blank" rel="noreferrer">已提醒作者 ↗</a>`:
+          own?`<a href="${link}" target="_blank" rel="noreferrer">去 GitHub 处理冲突 ↗</a>`:action('请作者解决冲突','review-day-conflict',row.id,'ghost')):
+          row.ready?`<a href="${link}" target="_blank" rel="noreferrer">去 GitHub 合并 ↗</a>`:''}
+        ${row.ci==='failed' && !row.stale && !own?(ciReceipt?`<a href="${ciReceipt}" target="_blank" rel="noreferrer">已提醒作者查看 CI ↗</a>`:
+          action('提醒作者查看 CI','review-day-ci',row.id,'ghost')):''}`}</div></td>
+      </tr>`;
+  }).join('');
+  const refresh=`<button type="button" class="button primary" data-action="review-day-sync" ${board.discovering?'disabled':''}>
+    ${board.discovering?'正在收录 PR':'手动收录 PR'}</button>`;
+  const slack=board.slack;
+  const sources=board.slackWorkspaces.length?`<details class="panel review-day-source" ${slack.enabled?'open':''}><summary>Slack PR 来源</summary>
+    <form class="form" data-form="review-day-slack">
+      <label><input name="enabled" type="checkbox" ${slack.enabled?'checked':''}>同步 Slack 频道里的 PR</label>
+      <label>Slack 工作区<select name="workspace">${board.slackWorkspaces.map(item=>`<option value="${escape(item.workspace)}" ${slack.workspace===item.workspace?'selected':''}>${escape(item.name)}</option>`).join('')}</select></label>
+      <label>Slack 频道 <small>频道名称或 ID</small><input name="channel" value="${escape(slack.channel)}" required></label>
+      <div><button class="button">保存 Slack 来源</button></div>
+      ${slack.lastSync?`<small>上次 Slack 同步 ${when(slack.lastSync)}</small>`:''}
+    </form></details>`:'';
+  return hero('Review Day','手动收录小 PR 和已批准未合并的 PR。已收录的状态会自动更新。',refresh)+sources+
+    (board.error?`<p class="notice">${escape(board.error)}</p>`:'')+
+    `<section class="panel"><div class="panel-heading"><div class="actions">${tabs}
+      ${selected.length?action(reviewDayGroup==='removed'?'恢复已选 '+selected.length:'移除已选 '+selected.length,'review-day-remove','','ghost'):''}</div>
+      <div class="queue-tools">${select}${sort}${toolsMarkup()}</div></div>
+      ${list?`<div class="table-wrap"><table><thead><tr><th><input type="checkbox" id="review-day-select-all" aria-label="选择可见 PR"></th><th>Pull request</th><th>来源</th><th>改动行数</th><th>审查状态</th><th>合并状态</th><th>CI</th><th>最近活动</th><th>下一步</th></tr></thead><tbody>${list}</tbody></table></div>`:
+      `<p class="empty">${!board.configured?'请在项目中添加要跟进的 GitHub 仓库。':board.running?'正在读取 GitHub PR…':'当前筛选下没有 PR。'}</p>`}</section>
+      <p class="sync-note">上次收录 ${when(board.lastDiscovery)} · 状态更新 ${when(board.lastSync)}</p>`;
+}
+function approvalsPage() {
+  const rows=state.approvals.filter(matchesProject).map(item=>`<div class="rule"><span class="tag">${when(item.checked)}</span>
+    <div><p data-no-translate>${escape(item.title)}</p><small>${escape(label(item))}</small></div><div class="actions">${action('查看双语总结','approval-detail',item.id)}</div></div>`).join('');
+  return hero('批准总结','批准后自动整理背景、修改方式和验证证据。')+
+    `<section class="panel"><div class="panel-heading"><h2>已生成的总结</h2></div>${rows||'<p class="empty">批准后会自动生成总结。</p>'}</section>`;
+}
+function approvalDetail(id) {
+  const item=state.approvals.find(x=>x.id===id);
+  if (!item) return;
+  const link=github(item.url);
+  openDrawer(item.title,link?`<a href="${link}" target="_blank" rel="noreferrer">${escape(label(item))} ↗</a>`:'',summaryMarkup(item),chip('approved'));
+}
+function connectionGuide(name) {
+  const form=(id,fields)=>`<form class="form" data-form="connection" data-id="${id}">${fields}
+    <p class="description">凭证只保存在本机。空白字段保留原值。</p><div><button class="button primary">保存并重连</button></div></form>`;
+  const guide={
+    GitHub:['在终端运行 gh auth login，按提示登录，然后回工作台点立即同步。','https://cli.github.com/manual/gh_auth_login'],
+    Codex:['在终端运行 codex login，完成登录后在审查模型里选 Codex。',''],
+    Slack:state.connections.slackBridgeConfigured
+      ? ['通过现有 ChatGPT Slack 连接同步明确 @ 你且带 PR 链接的消息。同步任务在 ChatGPT 桌面端管理。','']
+      : ['创建 Slack App，打开 Socket Mode 并创建带 connections:write 的 App Token。安装到工作区，订阅对应频道的消息事件，再填写下方信息。','https://docs.slack.dev/apis/events-api/using-socket-mode/',
+      form('slack',`<label>Slack App Token<input name="app" type="password" placeholder="xapp-…" autocomplete="off"></label>
+        <label>我的 Slack ID <small>多个 ID 可用逗号分隔。</small><input name="members" value="${escape(state.connections.slackMembers)}"></label>
+        <label>Slack Bot Token <small>可选，用来匹配 GitHub 身份。</small><input name="bot" type="password" placeholder="xoxb-…" autocomplete="off"></label>`)],
+    豆包:['在火山方舟开通模型并创建 API Key。填写后保存，再在设置里切换审查模型。','https://console.volcengine.com/ark/region%3Acn-beijing/docs/compatible-with-openai-sdk',
+      form('doubao','<label>API Key<input name="key" type="password" autocomplete="off"></label><label>模型或接入点 ID<input name="model"></label>')],
+    Buildkite:['创建允许读取目标组织 builds 的 API Token。保存后，Reviewer 会读取失败 job 的日志。','https://buildkite.com/docs/apis/managing-api-tokens',
+      form('buildkite','<label>Buildkite API Token<input name="token" type="password" autocomplete="off"></label>')],
+    WorkBuddy:['打开 WorkBuddy 的自定义连接器，找到 local-reviewer，首次使用点信任。','https://www.codebuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/MCP-Guide'],
+  }[name];
+  if (!guide) return;
+  openDrawer(name,'',`<p class="description">${escape(guide[0])}</p>
+    ${guide[1]?`<a href="${guide[1]}" target="_blank" rel="noreferrer">打开官方配置说明 ↗</a>`:''}${guide[2]||''}`);
+}
+function projectPage() {
+  const rows=projectOptions().map(repo=>{
+    const item=state.config.projects[repo.toLowerCase()] || {repo,review:true,author:true,days:null};
+    return `<div class="rule"><span class="tag">${item.days || state.config.days} 天</span>
+      <div><p><strong>${escape(repo)}</strong></p><small>${item.review?'Reviewer 开启':'Reviewer 停用'} · ${item.author?'作者跟进开启':'作者跟进停用'}</small></div>
+      <div class="actions">${action('编辑','project-edit',repo)}${action('移除','project-remove',repo,'ghost danger')}</div></div>`;
+  }).join('');
+  return hero('项目','每个 GitHub 仓库可以单独设置跟进范围。',action('＋ 添加项目','project-edit','','primary'))+
+    `<section class="panel"><div class="panel-heading"><h2>GitHub 项目</h2></div>${rows||'<p class="empty">尚未添加项目。</p>'}</section>`;
+}
+function editProject(repo) {
+  const item=state.config.projects[repo.toLowerCase()] || {repo,review:true,author:true};
+  openDrawer(repo?'编辑项目':'添加项目','',`<form class="form" data-form="project">
+    <label>GitHub 仓库<input name="repo" required placeholder="owner/repo" ${repo?'readonly':''} value="${escape(repo)}"></label>
+    <label>项目关注天数 <small>留空使用全局范围</small><input type="number" name="days" min="1" max="365" value="${escape(item.days)}"></label>
+    ${check('review','跟进别人的 PR',item.review)}${check('author','跟进我自己的 PR',item.author)}
+    <div><button class="button primary">保存项目</button></div></form>`);
+}
+function updateMode() {
+  const mode=document.querySelector('#mode');
+  mode.classList.toggle('auto',state.config.mode==='auto');
+  mode.textContent=state.config.mode==='auto'?'自动发布':'草稿模式';
+  displayLanguage(mode);
+}
+function render() {
+  document.querySelector('#reviewed-count').textContent=state.reviewHistory.filter(item=>!item.removed).length || '';
+  document.querySelector('#approval-count').textContent=state.approvals.length || '';
+  document.querySelector('#author-count').textContent = state.own.filter(authorNeedsAttention).length || '';
+
+  document.querySelector('#breadcrumb').textContent = navNames[active];
+  document.querySelector('#sidebar-account').textContent = state.status.login ? '@'+state.status.login : '正在连接 GitHub';
+  document.querySelector('#nav-count').textContent = state.pullRequests.filter(x=>bucket(x)==='review').length || '';
+  document.querySelector('#learn-count').textContent = state.proposals.length || '';
+  updateMode();
+  document.querySelectorAll('nav button').forEach(node => {
+    const history=active==='queue' && filter==='reviewed';
+    const selected=node.classList.contains('reviewed-nav') ? history : node.dataset.tab===active && !history;
+    node.classList.toggle('active',selected);
+    if (selected) node.setAttribute('aria-current','page'); else node.removeAttribute('aria-current');
+  });
+  content.innerHTML = ({queue,reviewDay:reviewDayPage,approvals:approvalsPage,author:authorPage,identity:identityPage,projects:projectPage,profile,activity,settings:settingsPage})[active]();
+  applyRowSearch();
+  display();
+}
+
+function openDrawer(title, subline, body, titleMarkup) {
+  delete drawer.dataset.own;
+  drawer.innerHTML = `<header class="drawer-title"><div>${titleMarkup || ''}<h2 id="detail-title" ${titleMarkup?'data-no-translate':''}>${escape(title)}</h2>${subline || ''}</div>${action('关闭','close','','ghost')}</header><section class="drawer-body">${body}</section>`;
+  displayLanguage(drawer);
+  if (!drawer.open) drawer.showModal();
+}
+function detail(key) {
+  const pr=state.pullRequests.find(item=>item.id===key);
+  if (!pr) throw Error('PR 不存在');
+  const draft=state.drafts[key];
+  const draftText=draft?.saved || draft;
+  const stale = draft && (draft.head !== pr.head || draft.trigger !== pr.triggers.at(-1)?.id);
+  const writable = draft && draft.state === 'draft' && !stale && !['paused','closed','merged','approved','old','filtered','own','ignored','private','draftPR'].includes(pr.phase);
+  const uncertain = draft && ['sending','uncertain'].includes(draft.state) && !stale;
+  const resolveOnly=draft?.resolutions?.length && !draft.approve && !draft.comments.length && !draft.summary;
+  const threadRows=items=>items.map(item=>`<li>${github(item.url)?`<a href="${github(item.url)}" target="_blank" rel="noreferrer">${escape(item.path)} ↗</a>`:escape(item.path)} <span data-no-translate>${escape(item.reason)}</span></li>`).join('');
+  const form = draft ? `<form class="form" data-form="draft" data-id="${escape(key)}" data-version="${escape(draft.version)}">
+    <div><span class="description">最近审查</span> · ${when(draft.at)}${reviewRunDetails(draft)}</div>
+    ${draft.limited?'<p class="notice">部分文件或 diff 过大，评论只覆盖可读范围。</p>':''}
+    ${stale?'<p class="notice">此草稿对应旧的提交或触发。</p>':''}
+    ${uncertain?'<p class="notice">上次发布结果待核对。继续时会检查 GitHub 上是否已经发过。</p>':''}
+    ${draft.reason?`<div><span class="description">审查依据</span><p>${escape(draft.reason)}</p></div>`:''}
+    ${ciPlanMarkup(draft.ciValidation)}
+    ${draft.resolvedThreads?.length?`<div><span class="description">已解决审查讨论</span><ul>${threadRows(draft.resolvedThreads)}</ul></div>`:''}
+    ${(writable || uncertain) && draft.resolutions?.length?`<div><span class="description">建议标记为已解决</span><ul>${threadRows(draft.resolutions.filter(item=>!draft.resolvedThreads?.some(done=>done.id===item.id)))}</ul></div>`:''}
+    ${draft.approve?`<p class="description">${draft.state==='approved'?(draft.approvalOrigin==='account-unmarked'?'已核对账号已有的批准':'已在 GitHub 批准'):'建议批准'}</p>`:
+      draft.state==='quiet'?'<p class="description">已审查，暂无可反馈的问题。</p>':resolveOnly?'':`<label>${draft.replyTo ? '行内回复' : '总评'}<textarea name="summary" ${writable?'':'readonly'}>${escape(draftText.summary)}</textarea></label>`}
+    ${draft.comments.map((comment,i)=>`<label>${escape(comment.path)} · ${comment.line}<textarea name="comment${i}" ${writable?'':'readonly'}>${escape(draft.saved ? draft.saved.comments.find(x=>x.path===comment.path&&x.line===comment.line)?.body || '' : comment.body)}</textarea></label>`).join('')}
+    <label>给替身的反馈 <small>例如，这里先问原因，别断定作者需要修改。</small><textarea name="note" placeholder="这一条哪里像我，哪里需要改？"></textarea></label>
+    <div class="actions">${writable ? (draft.approve ? '<button name="submit" value="publish" class="button primary">在 GitHub 批准</button>' :
+      resolveOnly ? '<button name="submit" value="publish" class="button primary">在 GitHub 标记为已解决</button>' :
+      '<button name="submit" value="save" class="button">保存草稿</button><button name="submit" value="publish" class="button primary">发布到 GitHub</button>') : ''}
+    ${uncertain && pr.phase==='ready' ? '<button name="submit" value="continue" class="button primary">核对并继续</button>' : ''}
+    <button name="submit" value="good" class="button">语气合适</button><button name="submit" value="edit" class="button">记住改法</button>
+    ${writable?'<button name="submit" value="discard" class="button danger">略过草稿</button>':''}</div></form>` :
+    '<p class="description">这里会显示针对当前提交的审查草稿。</p>';
+  openDrawer(pr.title || label(pr), github(pr.url) ? `<a href="${github(pr.url)}" target="_blank" rel="noreferrer">${escape(label(pr))} ↗</a>` : escape(label(pr)),
+    `<div class="actions">${pr.head && !pr.paused ? action('重新审查','generate',key)+action('立即审查 · 免额度','generate-urgent',key,'primary') : ''}${action(pr.paused?'恢复跟进':'暂停跟进','pause',key)}</div>
+    <p class="description">${escape(pr.triggers.slice(-4).map(x=>x.label).join(' · '))}${pr.head?' · '+escape(pr.head.slice(0,8)):''}</p>
+    ${Number.isSafeInteger(pr.changedLines)?`<p class="description">改动行数 ${pr.changedLines} · 自动审查上限 ${state.config.autoReviewMaxLines}</p>`:''}
+    ${form}${summaryMarkup(state.approvals.find(x=>x.id===key))}`,chip(pr.phase));
+}
+function editRule(id) {
+  const rule = state.profile.find(item=>item.id===id);
+  openDrawer(rule?'编辑规则':'添加规则','',`<form class="form" data-form="rule" data-id="${escape(id)}">
+    <label>分类<input name="category" value="${escape(rule?.category)}" required maxlength="30" placeholder="例如 关注点"></label>
+    <label>规则<textarea name="text" required maxlength="500">${escape(rule?.text)}</textarea></label>
+    <div><button class="button primary">保存规则</button></div></form>`);
+}
+
+document.addEventListener('click', async event => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  const {tab,filter:chosen,action:name,id} = button.dataset;
+  if (tab) {
+    leaveLinkedSearch();
+    active=tab;
+    if (tab==='queue' && filter==='reviewed') filter='all';
+    persistPreference({view:active,filter}); render();
+    return;
+  }
+  if (chosen) { leaveLinkedSearch();filter=chosen; persistPreference({filter}); render(); return; }
+  if (!name) return;
+  if (name==='theme') { theme=theme==='dark'?'light':'dark';persistPreference({theme});display();return; }
+  if (name==='language') { language=language==='en'?'zh':'en';persistPreference({language});display();return; }
+  if (name==='project-edit') { editProject(id);return; }
+  if (name==='close') { drawer.close(); return; }
+  if (name==='rule') { editRule(id); return; }
+  if (name==='track-open') {
+    trackOpen=!trackOpen;
+    render();
+    content.querySelector('input[name=pr]')?.focus();
+    return;
+  }
+  if (name==='detail') { if (!state.pullRequests.some(x=>x.id===id) && state.own.some(x=>x.id===id)) authorDetail(id); else detail(id); return; }
+  if (name==='show-reviewed' || name==='history-back') {
+    leaveLinkedSearch();
+    active='queue'; filter=name==='show-reviewed'?'reviewed':'all';
+    if (name==='show-reviewed') reviewedFilter='all';
+    persistPreference({filter,view:active,reviewedFilter});render();return;
+  }
+  if (name==='clear-search') {
+    leaveLinkedSearch();
+    clearTimeout(searchTimer);
+    queries[searchView(active,filter)]='';
+    persistPreference({queries});
+    render();
+    content.querySelector('#queue-search')?.focus();
+    return;
+  }
+  if (name==='history-filter') { reviewedFilter=id;persistPreference({reviewedFilter});render();return; }
+  if (name==='review-day-group') { reviewDaySelection.clear();reviewDayGroup=id;persistPreference({reviewDayGroup});render();return; }
+  if (name==='show-running') {active='queue';filter='running';persistPreference({filter,view:active});render();return;}
+  if (name==='show-automatic') { active='queue';filter='automatic';persistPreference({filter,view:active});render();return; }
+  if (name==='show-deferred') { active='queue';filter='deferred';persistPreference({filter,view:active});render();return; }
+  if (name==='connection') { connectionGuide(id);return; }
+  if (name==='approval-detail') { approvalDetail(id);return; }
+  if (name==='own-detail') { authorDetail(id); return; }
+  if (name==='identity-edit') { editIdentity(id); return; }
+  if (name==='identity-new') { editIdentity('',id); return; }
+  button.disabled = true;
+  try {
+    if (['review-day-sync','review-day-conflict','review-day-ci','review-day-ci-plan','review-day-queue','review-day-remove'].includes(name)) {
+      if (name==='review-day-remove') {
+        const ids=[...content.querySelectorAll('tr:not([hidden]) [data-review-day-select]:checked')].map(box=>box.dataset.reviewDaySelect);
+        if (!ids.length) return;
+        for (let offset=0;offset<ids.length;offset+=200)
+          await request(name,{ids:ids.slice(offset,offset+200),removed:reviewDayGroup!=='removed'});
+        ids.forEach(key=>reviewDaySelection.delete(key));
+      } else await request(name==='review-day-ci'?'review-day-conflict':name,{id,kind:name==='review-day-ci'?'ci':'conflict'});
+      await refresh(true);
+      if (name==='review-day-conflict') toast('已请作者解决合并冲突');
+      if (name==='review-day-ci') toast('已提醒作者查看 CI');
+      if (name==='review-day-queue') toast('已转入审查队列 · 免额度');
+      return;
+    }
+    if (['history-up','history-down','history-remove','history-restore'].includes(name)) {
+      const op=name.slice('history-'.length);
+      let neighbor;
+      if (op==='up' || op==='down') {
+        const rows=[...content.querySelectorAll('[data-review-id]:not([hidden])')];
+        const index=rows.findIndex(row=>row.dataset.reviewId===id);
+        neighbor=rows[index+(op==='up'?-1:1)]?.dataset.reviewId;
+        if (!neighbor) return;
+      }
+      await request('review-history',{id,op,neighbor});
+      if (op==='remove') toast('已从列表移除，可在「已移除」恢复');
+      if (op==='restore') toast('已恢复显示');
+    }
+    if (['review-resume','review-pause'].includes(name)) {
+      const mode=name==='review-resume'?'running':'paused';
+      await request('review-control',{mode});
+      if (mode!=='paused') filter='automatic';
+      toast(mode==='paused'?'已暂停审查':'已恢复审查');
+    }
+    if (name==='project-remove' && confirmUI('移除这个项目配置？现有记录仍保留。')) {
+      await request('project-delete',{repo:id,review:true,author:true});
+      if (selectedProject===id) {selectedProject='';persistPreference({project:selectedProject});}
+      toast('已移除项目配置');
+    }
+    if (name==='own-sync') { await request('own-sync',{}); toast('已请求同步我的 PR'); }
+    if (name==='own-pause') {
+      const item=state.own.find(item=>item.id===id);
+      await request('own-pause',{id,paused:!item.paused});
+      toast(item.paused?'恢复维护':'暂停维护');
+    }
+    if (name==='own-labels') {
+      if (!confirmUI('应用本页显示的 GitHub 标签建议？')) return;
+      await request('own-labels',{id}); toast('标签已更新');
+    }
+    if (['repair','rebase','publish'].some(kind=>name==='own-'+kind)) {
+      const kind=name.slice(4);
+      if (kind==='publish' && !confirmUI('将候选提交推送到此 PR 的 fork 分支，并发送已准备的回复？')) return;
+      await request('own-run',{id,kind});
+      toast(kind==='publish'?'候选已发布':'已启动本机准备');
+    }
+    if (name==='identity-delete' && confirmUI('删除这组身份映射？')) await request('identity-delete',{id});
+    if (name==='sync') { await request('sync',{}); toast('已请求同步'); }
+    if (name==='pause') {
+      const item = state.pullRequests.find(item=>item.id===id);
+      await request('pause',{id,paused:!item.paused});
+      toast(item.paused?'已恢复跟进':'已暂停跟进');
+    }
+    if (name==='generate' || name==='generate-urgent') {
+      const urgent=name==='generate-urgent';
+      await request('generate',{id,urgent}); toast(urgent?'已优先入队 · 免额度':'已加入审查队列');
+    }
+    if (name==='delete-rule' && confirmUI('删除这条画像规则？')) await request('rule-delete',{id});
+    if (name==='accept' || name==='reject') await request('proposal',{id,accept:name==='accept'});
+    if (name.startsWith('learn-')) {
+      toast('正在整理学习建议');
+      await request('learn',{history:name==='learn-history'});
+      toast('学习完成');
+    }
+    await refresh(true);
+    if (drawer.open && ['pause','generate','generate-urgent'].includes(name)) detail(id);
+    if (drawer.open && name.startsWith('own-') && id) authorDetail(id);
+  } catch (error) { toast(error.message); }
+  finally { button.disabled=false; }
+});
+const settingsNames=new Set(['repos','ignore','allowedActors','days','dailyLimit','autoReviewMaxLines','reviewConcurrency','mode','provider','scan','learn','notify',
+  'private','restrictActors','authorEnabled','authorMode','maintenance','codexModel','reasoningEffort']);
+const listSettings=new Set(['repos','ignore','allowedActors']);
+const booleanSettings=new Set(['scan','learn','notify','private','restrictActors','authorEnabled']);
+const numericSettings=new Set(['days','dailyLimit','autoReviewMaxLines','reviewConcurrency']);
+const pendingFields=new WeakMap();
+const fieldTimers=new WeakMap();
+
+function saveField(field) {
+  clearTimeout(fieldTimers.get(field));
+  if (!field.isConnected || !field.checkValidity()) return;
+  if (field.name==='codexModel') {
+    const choice=state.codexModels.find(model=>model.id===field.value);
+    const effort=field.form.elements.reasoningEffort;
+    const selected=choice.efforts.includes(effort.value) ? effort.value : choice.defaultEffort;
+    effort.innerHTML=effortOptions(choice,selected);
+    displayLanguage(effort);
+  }
+  const value=field.type==='checkbox'?field.checked:field.value;
+  if (pendingFields.has(field) && pendingFields.get(field)===value) return;
+  pendingFields.set(field,value);
+  const names=['codexModel','reasoningEffort'].includes(field.name) ? ['codexModel','reasoningEffort'] : [field.name];
+  void saveSettings(field.form,names).then(saved=>{
+    if (!saved && pendingFields.get(field)===value) pendingFields.delete(field);
+  });
+}
+
+function settingsStatus(form,message) {
+  settingsStatusMessage=message;
+  const feedback=form.querySelector('[data-settings-status]');
+  if (feedback) feedback.textContent=translate(message);
+}
+
+function saveSettings(form,names) {
+  const values=new FormData(form);
+  const payload={};
+  for (const name of names) {
+    const value=values.get(name);
+    payload[name]=listSettings.has(name)?String(value||'').split(/[\s,]+/).filter(Boolean):
+      booleanSettings.has(name)?values.has(name):numericSettings.has(name)?Number(value):value;
+  }
+  if (payload.mode==='auto') payload.confirmAuto=true;
+  if (payload.authorMode && payload.authorMode!=='observe' && payload.authorMode!==state.config.authorMode) {
+    if (!confirmUI(payload.authorMode==='auto' ? '允许替身给自己的 PR 打标签、推送通过验证的修改，并简短回复 reviewer？':
+      '允许替身自动给自己的 PR 更新标签？')) {
+      form.elements.authorMode.value=state.config.authorMode;
+      return Promise.resolve(false);
+    }
+    payload.confirmAuthor=true;
+  }
+  if (payload.maintenance==='repair' && payload.maintenance!==state.config.maintenance) {
+    if (!confirmUI('允许替身对工作台本身应用通过验证的候选修复并重启？')) {
+      form.elements.maintenance.value=state.config.maintenance;
+      return Promise.resolve(false);
+    }
+    payload.confirmMaintenance=true;
+  }
+  const revision=form.dataset.revision;
+  settingsStatus(form,'正在保存');
+  const write=settingsWrites.catch(()=>{}).then(async()=>{
+    await request('settings',payload);
+    if (form.dataset.revision===revision) delete form.dataset.dirty;
+    settingsStatus(form,'已即时生效');
+    state=await request('state');
+    updateMode();
+    return true;
+  });
+  settingsWrites=write;
+  return write.catch(error=>{
+    settingsStatus(form,error.message);
+    toast(error.message);
+    return false;
+  });
+}
+
+document.addEventListener('change', event => {
+  const field=event.target;
+  const settingsForm=field.closest('[data-form=settings]');
+  if (settingsForm && settingsNames.has(field.name)) {
+    if (field.checkValidity()) saveField(field);
+    else field.reportValidity();
+    return;
+  }
+  if (event.target.id==='own-filter') { ownFilter=event.target.value; persistPreference({ownFilter}); render(); }
+  if (event.target.id==='review-day-merge') { reviewDayMerge=event.target.value; persistPreference({reviewDayMerge}); render(); }
+  if (event.target.id==='review-day-sort') { reviewDaySort=event.target.value; persistPreference({reviewDaySort}); render(); }
+  if (event.target.id==='review-day-select-all') {
+    for (const box of content.querySelectorAll('tr:not([hidden]) [data-review-day-select]')) {
+      if (event.target.checked) reviewDaySelection.add(box.dataset.reviewDaySelect);
+      else reviewDaySelection.delete(box.dataset.reviewDaySelect);
+    }
+    render();
+  }
+  if (event.target.dataset.reviewDaySelect) {
+    const id=event.target.dataset.reviewDaySelect;
+    if (event.target.checked) reviewDaySelection.add(id);
+    else reviewDaySelection.delete(id);
+    render();
+  }
+  if (event.target.id==='filter') { leaveLinkedSearch();filter=event.target.value; persistPreference({filter}); render(); }
+  if (event.target.id==='project-filter') { leaveLinkedSearch();selectedProject=event.target.value; persistPreference({project:selectedProject}); render(); }
+});
+content.addEventListener('input', event => {
+  const slackForm=event.target.closest('[data-form=review-day-slack]');
+  if (slackForm) slackForm.dataset.dirty='1';
+  if (event.target.id==='queue-search') {
+    const hadLinkedQuery=linkedQuery!==undefined;
+    leaveLinkedSearch();
+    queries[searchView(active,filter)]=event.target.value;
+    if (hadLinkedQuery && selectedProject) {
+      render();
+      content.querySelector('#queue-search')?.focus();
+    }
+    applyRowSearch();
+    clearTimeout(searchTimer);
+    searchTimer=setTimeout(()=>persistPreference({queries}),250);
+  }
+  const form = event.target.closest('[data-form=settings]');
+  if (form) {
+    form.dataset.dirty='1';
+    form.dataset.revision=String(Number(form.dataset.revision || 0)+1);
+    const field=event.target;
+    if (!settingsNames.has(field.name)) return;
+    if (field.matches('select,input[type=checkbox]')) saveField(field);
+    if (numericSettings.has(field.name)) {
+      clearTimeout(fieldTimers.get(field));
+      fieldTimers.set(field,setTimeout(()=>saveField(field),250));
+    }
+  }
+});
+content.addEventListener('focusout',event=>{
+  const field=event.target;
+  if (field.form?.matches('[data-form=settings]') && settingsNames.has(field.name) && field.form.dataset.dirty)
+    saveField(field);
+});
+document.addEventListener('submit',async event => {
+  const form = event.target;
+  if (!form.dataset.form) return;
+  event.preventDefault();
+  const button = event.submitter || form.querySelector('button');
+  if (form.dataset.form==='review-day-slack') {
+    if (button) button.disabled=true;
+    try {
+      const fields=new FormData(form);
+      await request('review-day-slack-settings',{enabled:fields.has('enabled'),workspace:fields.get('workspace'),channel:fields.get('channel')});
+      await refresh(true);
+      toast('已保存 Slack 来源');
+    } catch(error) { toast(error.message); }
+    finally { if (button) button.disabled=false; }
+    return;
+  }
+  const data = new FormData(form);
+  const {form:kind,id,version} = form.dataset;
+  button.disabled = true;
+  try {
+    if (kind==='track') {
+      const urgent=button.value==='urgent';
+      await request('track',{pr:data.get('pr'),urgent,repo:selectedProject});
+      leaveLinkedSearch();
+      trackOpen=false; filter='all'; persistPreference({filter}); toast(urgent?'已优先入队 · 免额度':'已加入队列');
+    }
+    if (kind==='connection') {
+      await request('connection-save',{app:id,...Object.fromEntries(data)});
+      drawer.close();toast('已保存，本机服务正在重连');
+    }
+    if (kind==='project') {
+      await request('project-save',{repo:data.get('repo'),days:data.get('days'),review:data.has('review'),author:data.has('author')});
+      drawer.close(); toast('已保存项目配置');
+    }
+    if (kind==='identity') {
+      const words=name=>String(data.get(name)||'').split(/[\s,]+/).filter(Boolean);
+      await request('identity-save',{id,github:words('github'),slack:words('slack')});
+      drawer.close(); toast('已保存身份映射');
+    }
+    if (kind==='settings') {
+      await saveSettings(form,[...settingsNames]);
+      return;
+    }
+    if (kind==='rule') {
+      await request('rule-save',{id,category:data.get('category'),text:data.get('text')});
+      drawer.close(); toast('已保存画像规则');
+    }
+    if (kind==='draft') {
+      const draft = state.drafts[id];
+      const edited = {summary:data.get('summary') ?? draft.summary,comments:draft.comments.map((item,i)=>({...item,body:data.get('comment'+i)})).filter(item=>item.body.trim())};
+      const verdict = button.value;
+      const changed = JSON.stringify(edited)!==JSON.stringify({summary:draft.summary,comments:draft.comments});
+      if (verdict==='save') {
+        await request('draft-save',{id,version,edited});
+        toast('草稿已保存');
+      } else if (verdict==='publish' || verdict==='continue') {
+        await request('publish',{id,version,edited:verdict==='publish'?edited:null});
+        toast(draft.approve?'已在 GitHub 批准':draft.resolutions?.length && !edited.summary && !edited.comments.length?'已核对 GitHub 审查讨论':'已发布到 GitHub');
+      } else {
+        await request('feedback',{id,version,verdict,note:data.get('note'),after:changed?edited:null});
+        toast('已记录反馈');
+      }
+    }
+    await refresh(true);
+    if (kind==='draft') detail(id);
+  } catch (error) { toast(error.message); }
+  finally { button.disabled=false; }
+});
+display();
+refresh(true).catch(error=>toast(error.message));
+setInterval(()=>refresh().catch(()=>{}),6500);

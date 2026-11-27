@@ -1,0 +1,271 @@
+import { createHash } from 'node:crypto';
+import { gh, parsePR, pull, pullBatch, viewer } from './github.mjs';
+import { ciPlan, fullLabelFor } from './author-policy.mjs';
+import { changedLines } from './review-policy.mjs';
+import { projectAllowed, validRepo } from './projects.mjs';
+import { get, put, log, settings, time } from './store.mjs';
+import { localConfig, repositoryPolicy, reviewDayPolicy } from './local-config.mjs';
+
+const {days,lineLimit}=reviewDayPolicy;
+const windowMs = days * 86400000;
+const slackLookbackMs = 14 * 86400000;
+const boardBucket = 'reviewDayBoard';
+const ciFailuresSet=new Set(['FAILURE','ERROR','TIMED_OUT','ACTION_REQUIRED','STARTUP_FAILURE']);
+const inFlight = new Set();
+const status = { running: false, discovering:false, error: '' };
+let discoverPending=false;
+const key = (repo, number) => repo.toLowerCase() + '#' + number;
+const eligibleProject = repo => projectAllowed(repo,'review');
+
+function projectList() {
+  const config=settings();
+  const projects=config.repos.includes('*')?
+    [...config.repos.filter(repo=>repo!=='*'),...Object.values(config.projects).map(project=>project.repo)] : config.repos;
+  return [...new Map(projects.filter(repo=>validRepo.test(repo) && eligibleProject(repo)).map(repo=>[repo.toLowerCase(),repo])).values()];
+}
+
+export function reviewDaySnapshot() {
+  const cutoff=Date.now()-windowMs;
+  const projects=projectList();
+  const board=get(boardBucket,'current');
+  const rows=(board?.rows || []).filter(row=>projects.some(repo=>repo.toLowerCase()===row.repo.toLowerCase()) &&
+    (!row.private || settings().private))
+    .map(row=>({...row,small:row.changedLines!==undefined && row.changedLines<=lineLimit && Date.parse(row.created)>=cutoff,
+      reminder:get('reviewDayConflict',reminderKey(row))?.url || '',
+      ciReminder:get('reviewDayCI',reminderKey(row))?.url || '',
+      canAnalyzeCI:Boolean(repositoryPolicy(row.repo)?.skip?.label && (row.state==='OPEN' || (!row.state && !row.stale))),
+      validation:reviewDayValidation(row),
+      removed:Boolean(get('reviewDayRemoved',row.id))}));
+  const slack=reviewDaySlackConfig();
+  return {rows,days,lineLimit,configured:projects.length>0,lastSync:board?.at || '',lastDiscovery:board?.discovery || '',
+    slack,slackWorkspaces:(localConfig.slackAccounts || []).map(({workspace,name})=>({workspace,name})),...status};
+}
+
+async function targets(repo, cutoff) {
+  const results=await Promise.all(['created:>='+cutoff,'review:approved'].map(qualifier=>
+    gh('search/issues?q='+encodeURIComponent(`is:pr is:open repo:${repo} ${qualifier}`)+'&per_page=100',undefined,true)));
+  const pages=results.flat();
+  if (pages.some(page=>page.incomplete_results)) throw Error('GitHub 搜索结果不完整');
+  return [...new Set(pages.flatMap(page=>page.items.map(item=>parsePR(item.html_url)?.number).filter(Boolean)))];
+}
+
+async function inspect(repo,numbers,now) {
+  const [owner,name]=repo.split('/');
+  const rows=[];
+  for (let offset=0;offset<numbers.length;offset+=20) {
+    const aliases=numbers.slice(offset,offset+20).map(n=>`p${n}:pullRequest(number:${n}){
+      number title url state isDraft createdAt updatedAt additions deletions headRefOid baseRefName mergeable mergeStateStatus
+      reviewDecision author{login} baseRepository{isPrivate}
+      labels(first:30){nodes{name}}
+      commits(last:1){nodes{commit{oid statusCheckRollup{state contexts(first:30){nodes{
+        ... on CheckRun{name conclusion}
+        ... on StatusContext{context state}
+      }}}}}}
+      latestReviews(first:30){nodes{state commit{oid}}}
+    }`).join('\n');
+    const result=await gh('graphql',{query:`query{repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){${aliases}}}`});
+    if (!result.data?.repository || result.errors?.length) throw Error('GitHub 未能读取 PR 状态');
+    for (const row of Object.values(result.data.repository)) {
+      if (!row || (row.baseRepository?.isPrivate && !settings().private)) continue;
+      const size=changedLines(row);
+      const small=size!==undefined && size<=lineLimit && Date.parse(row.createdAt)>=now-windowMs;
+      const approved=row.state==='OPEN' && (row.reviewDecision==='APPROVED' || row.latestReviews?.nodes?.some(review=>
+        review.state==='APPROVED' && review.commit?.oid===row.headRefOid));
+      const merge=row.mergeable==='CONFLICTING' || row.mergeStateStatus==='DIRTY'?'conflicting':
+        row.mergeable==='MERGEABLE'?'clear':'unknown';
+      const full=fullLabelFor(repo,row.baseRefName);
+      const fullMissing=Boolean(approved && full && !row.labels?.nodes?.some(label=>label.name===full));
+      const commit=row.commits?.nodes?.[0]?.commit;
+      const rollup=commit?.oid===row.headRefOid?commit?.statusCheckRollup:null;
+      const ciFailures=(rollup?.contexts?.nodes || []).filter(check=>ciFailuresSet.has(check?.conclusion || check?.state))
+        .map(check=>check.name || check.context).filter(Boolean);
+      const ci=ciFailuresSet.has(rollup?.state) || ciFailures.length?'failed':
+        rollup?.state==='SUCCESS'?'passed':rollup?'pending':'unknown';
+      rows.push({id:key(repo,row.number),repo,number:row.number,title:row.title,url:row.url,author:row.author?.login,
+        created:row.createdAt,updated:row.updatedAt,head:row.headRefOid,baseRef:row.baseRefName,changedLines:size,
+        private:row.baseRepository?.isPrivate===true,draft:row.isDraft,small,approved:Boolean(approved),merge,
+        ready:!row.isDraft && approved && merge==='clear' && row.mergeStateStatus==='CLEAN' && !fullMissing && ci!=='failed',
+        state:row.state,ci,ciFailures,fullMissing,decision:row.reviewDecision,labels:row.labels?.nodes?.map(label=>label.name) || []});
+    }
+  }
+  return rows;
+}
+
+function savedRows() {
+  return new Map((get(boardBucket,'current')?.rows || []).map(row=>[row.id,row]));
+}
+export async function syncReviewDay(discover = true) {
+  if (status.running) { if (discover) discoverPending=true; return; }
+  const projects=projectList();
+  if (!projects.length) {status.error='';return;}
+  const existing=get(boardBucket,'current');
+  const rows=savedRows();
+  if (!discover && ![...rows.values()].some(row=>!get('reviewDayRemoved',row.id))) return;
+  status.running=true;
+  status.discovering=discover;
+  try {
+    const now=Date.now();
+    const cutoff=new Date(now-windowMs).toISOString().slice(0,10);
+    const failures=[];
+    for (const repo of projects) {
+      const tracked=[...rows.values()].filter(row=>row.repo.toLowerCase()===repo.toLowerCase() &&
+        !get('reviewDayRemoved',row.id) && (!row.private || settings().private));
+      if (!discover && !tracked.length) continue;
+      try {
+        const candidates=discover?await targets(repo,cutoff):[];
+        const numbers=[...new Set([...tracked.map(row=>row.number),...candidates])];
+        for (const row of await inspect(repo,numbers,now)) {
+          const previous=rows.get(row.id);
+          if (get('reviewDayRemoved',row.id) || (!previous && (row.state!=='OPEN' || (!row.small && !row.approved)))) continue;
+          rows.set(row.id,{...previous,...row,
+            githubSource:Boolean(previous?.githubSource || !previous?.slackSource || candidates.includes(row.number)),stale:false});
+        }
+      }
+      catch (error) {
+        failures.push(repo+' · '+error.message);
+        for (const row of tracked) rows.set(row.id,{...row,stale:true,ready:false});
+      }
+    }
+    status.error=failures.join(' · ');
+    for (const row of savedRows().values()) {
+      const previous=rows.get(row.id);
+      if (row.slackSource || !previous) rows.set(row.id,previous?{...previous,slackSource:row.slackSource}:row);
+    }
+    const at=failures.length===projects.length?existing?.at || '':time();
+    put(boardBucket,'current',{at,discovery:discover && failures.length<projects.length ? at : existing?.discovery || '',rows:[...rows.values()]});
+  } finally {
+    status.running=false;
+    status.discovering=false;
+    if (discoverPending) { discoverPending=false; void syncReviewDay(true); }
+  }
+}
+
+export function removeReviewDayRows(ids, removed=true) {
+  if (!Array.isArray(ids) || !ids.length || ids.length>200 || ids.some(id=>typeof id!=='string')) throw Error('请选择要操作的 PR');
+  const rows=new Set(reviewDaySnapshot().rows.map(row=>row.id));
+  if (ids.some(id=>!rows.has(id))) throw Error('列表已变化，请重新选择');
+  for (const id of ids) put('reviewDayRemoved',id,removed?{at:time()}:null);
+}
+
+const channelId=/^[CG][A-Z0-9]{3,}$/;
+const channelName=/^[a-z0-9_-]{1,80}$/;
+export function reviewDaySlackConfig() {
+  const current={enabled:false,workspace:localConfig.slackAccounts?.[0]?.workspace || '',channel:'pr-reviews',
+    ...get(boardBucket,'slack')};
+  const since=get('reviewDaySlackCursor',current.workspace+':'+current.channel)?.at;
+  return {...current,since:since || '',lastSync:since || ''};
+}
+export function saveReviewDaySlack({enabled,workspace,channel}) {
+  const value=typeof channel==='string'?channel.trim().replace(/^#/,''):'';
+  if (typeof enabled!=='boolean' || !(localConfig.slackAccounts || []).some(account=>account.workspace===workspace) ||
+      !(channelId.test(value) || channelName.test(value))) throw Error('请选择 Slack 工作区并输入频道名称或 ID');
+  put(boardBucket,'slack',{enabled,workspace,channel:value});
+}
+export async function importReviewDaySlack({workspace,channel,links,through,complete=true}) {
+  const config=reviewDaySlackConfig();
+  if (!config.enabled || config.workspace!==workspace || config.channel!==channel) return;
+  if (typeof complete!=='boolean' || !Array.isArray(links) || links.length>100 || !Number.isFinite(Date.parse(through)) ||
+      Date.parse(through)>Date.now()+60000 || Date.parse(through)<Date.now()-slackLookbackMs) throw Error('Slack PR 来源参数无效');
+  const sourceName=localConfig.slackAccounts.find(account=>account.workspace===workspace)?.name;
+  const selected=new Map(projectList().map(repo=>[repo.toLowerCase(),repo]));
+  const sources=new Map();
+  for (const {url,ts,channelId:actual,permalink} of links.filter(link=>link && typeof link==='object')) {
+    const pr=typeof url==='string'?parsePR(url):null;
+    if (!pr || !selected.has(pr.repo.toLowerCase()) || !/^\d{10}\.\d{6}$/.test(ts) ||
+        !channelId.test(actual) || (channelId.test(channel) && actual!==channel)) continue;
+    const at=Number(ts)*1000;
+    if (at<Date.now()-windowMs || at>Date.parse(through)+1000) continue;
+    const id=key(pr.repo,pr.number);
+    if (get('reviewDayRemoved',id) || (sources.get(id)?.at || 0)>=at) continue;
+    const path='/archives/'+actual+'/p'+ts.replace('.','');
+    const safeLink=typeof permalink==='string' && /^https:\/\/[a-zA-Z0-9-]+\.slack\.com\//.test(permalink) &&
+      permalink.endsWith(path) ? permalink : 'https://app.slack.com'+path;
+    sources.set(id,{...pr,at,source:{name:sourceName,channel,at:new Date(at).toISOString(),url:safeLink}});
+  }
+  const inspected=[];
+  for (const repo of selected.values()) {
+    const numbers=[...sources.values()].filter(row=>row.repo.toLowerCase()===repo.toLowerCase()).map(row=>row.number);
+    inspected.push(...await inspect(repo,numbers,Date.now()));
+  }
+  const latest=reviewDaySlackConfig();
+  if (!latest.enabled || latest.workspace!==workspace || latest.channel!==channel) return;
+  const rows=savedRows();
+  for (const row of inspected) {
+    const previous=rows.get(row.id);
+    const incoming=sources.get(row.id)?.source;
+    if (!incoming || get('reviewDayRemoved',row.id) || (!previous && row.state!=='OPEN')) continue;
+    rows.set(row.id,{...previous,...row,slackSource:previous?.slackSource?.at>incoming.at?previous.slackSource:incoming});
+  }
+  const existing=get(boardBucket,'current');
+  put(boardBucket,'current',{...existing,rows:[...rows.values()]});
+  const scope=workspace+':'+channel;
+  if (complete && (!latest.since || latest.since<through)) put('reviewDaySlackCursor',scope,{at:through});
+}
+
+const reminderKey=row=>JSON.stringify([row.id,row.head,row.baseRef]);
+
+function reviewDayValidation(row) {
+  const saved=get('reviewDayValidation',row.id);
+  return saved && saved.head===row.head && saved.baseRef===row.baseRef &&
+    (!row.labels || JSON.stringify(saved.labels)===JSON.stringify([...row.labels].sort())) &&
+    saved.approved===row.approved ? saved.plan : null;
+}
+
+export async function analyzeReviewDayCI(id) {
+  const row=reviewDaySnapshot().rows.find(item=>item.id===id);
+  if (!row || row.removed) throw Error('列表已变化，请重新选择');
+  const path=`repos/${row.repo}/pulls/${row.number}`;
+  const files=(await gh(path+'/files?per_page=100',undefined,true)).flat();
+  const [current, metadata]=await Promise.all([pull(row.repo,row.number),pullBatch(row.repo,[row.number])]);
+  const fresh=metadata.get(row.number);
+  if (!eligibleProject(row.repo) || (current.base.repo.private && !settings().private) ||
+      current.state!=='open' || current.head.sha!==row.head || current.base.ref!==row.baseRef ||
+      fresh?.head.sha!==row.head || fresh.baseRef!==row.baseRef ||
+      files.length!==current.changed_files) throw Error('PR 状态已变化，请先同步');
+  const labels=current.labels.map(label=>label.name).sort();
+  const approved=row.approved || fresh.decision==='APPROVED';
+  const plan=ciPlan({...row,approved,decision:fresh.decision,draft:current.draft},
+    files.flatMap(file=>[file.filename,file.previous_filename].filter(Boolean)),labels);
+  if (!plan) throw Error('该项目未配置昂贵 CI 标签策略');
+  put('reviewDayValidation',id,{head:row.head,baseRef:row.baseRef,approved,labels,plan});
+  const currentBoard=get(boardBucket,'current');
+  if (currentBoard) put(boardBucket,'current',{...currentBoard,
+    rows:currentBoard.rows.map(item=>item.id===id && item.head===row.head?{...item,labels,approved}:item)});
+}
+
+export async function askReviewDayRebase(id, kind='conflict') {
+  const row=reviewDaySnapshot().rows.find(item=>item.id===id);
+  if (!['conflict','ci'].includes(kind)) throw Error('提醒类型无效');
+  const ci=kind==='ci';
+  const bucket=ci?'reviewDayCI':'reviewDayConflict';
+  if (!row || row.removed || (row.state && row.state!=='OPEN') || row.stale ||
+      (ci?row.ci!=='failed':row.merge!=='conflicting')) throw Error(ci?'当前 PR 没有已确认的 CI 失败':'请同步后重新确认合并冲突');
+  const receiptKey=reminderKey(row);
+  const lock=kind+':'+receiptKey;
+  if (get(bucket,receiptKey)?.url) return;
+  if (inFlight.has(lock)) throw Error('正在发送提醒');
+  inFlight.add(lock);
+  try {
+    const digest=createHash('sha256').update(ci?lock:receiptKey).digest('hex').slice(0,24);
+    const marker='<!-- local-reviewer-review-day:'+digest+' -->';
+    const endpoint=`repos/${row.repo}/issues/${row.number}/comments`;
+    const [current, comments, account, checks]=await Promise.all([
+      pull(row.repo,row.number),gh(endpoint+'?per_page=100',undefined,true),viewer(),
+      ci?inspect(row.repo,[row.number],Date.now()):[],
+    ]);
+    if (!eligibleProject(row.repo) || (current.base.repo.private && !settings().private) ||
+        current.state!=='open' || current.head.sha!==row.head || current.base.ref!==row.baseRef ||
+        get('reviewDayRemoved',id) || (ci?checks[0]?.head!==row.head || checks[0]?.ci!=='failed':
+          !(current.mergeable===false || current.mergeable_state==='dirty'))) throw Error('PR 状态已变化，请先同步');
+    if (current.user?.login?.toLowerCase()===account.login.toLowerCase()) throw Error('这是你的 PR，请直接处理冲突');
+    const already=comments.flat().find(comment=>comment.user?.login?.toLowerCase()===account.login.toLowerCase() &&
+      comment.body?.endsWith(marker));
+    const check=String(checks[0]?.ciFailures[0] || '').replace(/[^a-zA-Z0-9 _./()\[\]-]/g,'').trim().slice(0,90);
+    const message=ci?(check?`The ${check} check is failing. Could you take a look?`:'CI is failing on this PR. Could you take a look?'):
+      'This PR still has merge conflicts. Could you rebase it and resolve them?';
+    const posted=already || await gh(endpoint,{body:message+'\n\n'+marker});
+    if (!posted?.html_url) throw Error('冲突提醒发送结果待核对');
+    put(bucket,receiptKey,{url:posted.html_url,at:time()});
+    if (!already) log(ci?'已提醒作者查看 CI':'已请作者解决合并冲突',row.id);
+  } finally { inFlight.delete(lock); }
+}

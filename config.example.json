@@ -1,0 +1,58 @@
+{
+  "runtime": {
+    "port": 4317,
+    "quotaTimeZone": "UTC",
+    "workspaceTitle": {
+      "en": "Review workspace",
+      "zh": "审查工作台"
+    },
+    "groupMentionReviewDays": 7,
+    "reviewDay": {
+      "days": 14,
+      "lineLimit": 100,
+      "refreshMs": 120000
+    },
+    "intervals": {
+      "reviewSync": 60000,
+      "review": 9000,
+      "authorSync": 120000,
+      "author": 9000,
+      "learning": 3600000,
+      "approval": 60000
+    }
+  },
+  "defaults": {
+    "repos": [],
+    "projects": {},
+    "ignore": [],
+    "allowedActors": [],
+    "restrictActors": false,
+    "days": 30,
+    "dailyLimit": 10,
+    "autoReviewMaxLines": 500,
+    "reviewConcurrency": 5,
+    "reviewMode": "running",
+    "reviewEpoch": "",
+    "mode": "draft",
+    "provider": "codex",
+    "codexModel": "default",
+    "reasoningEffort": "medium",
+    "scan": false,
+    "learn": false,
+    "notify": false,
+    "private": false,
+    "authorEnabled": false,
+    "authorMode": "observe",
+    "maintenance": "off",
+    "preferences": {
+      "language": "en",
+      "theme": "light",
+      "view": "queue",
+      "filter": "all"
+    }
+  },
+  "models": [],
+  "profile": [],
+  "repositoryPolicies": {},
+  "slackAccounts": []
+}

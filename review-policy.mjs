@@ -1,0 +1,82 @@
+import { actorLogins } from './identity.mjs';
+import { settings, get, put, time } from './store.mjs';
+import { repositoryPolicy, runtime } from './local-config.mjs';
+
+export const newestTrigger = pr => pr?.triggers?.at(-1);
+export const reviewRequest = pr => newestTrigger(pr)?.kind==='manual'
+  ? pr.triggers.findLast(event=>event.kind!=='manual') || mentionTrigger(pr) || newestTrigger(pr)
+  : newestTrigger(pr);
+const verified=event=>event?.kind==='mention' && event.verified===true || event?.kind==='slack' && event.explicit===true;
+export const mentionTrigger = pr => verified(pr?.intake) ? pr.intake : pr?.triggers?.find(verified) || null;
+export const trackingTrigger = pr => mentionTrigger(pr) || (pr?.intake?.kind==='manual' ? pr.intake : null);
+export const changedLines = pr => Number.isSafeInteger(pr?.additions) && Number.isSafeInteger(pr.deletions) ? pr.additions+pr.deletions : undefined;
+export const outsideReviewScope = (pr, limit = settings().autoReviewMaxLines) =>
+  newestTrigger(pr)?.kind!=='manual' && Number.isSafeInteger(pr?.changedLines) && pr.changedLines>limit;
+export function focusedChange(repo,files) {
+  const pattern=repositoryPolicy(repo)?.focusedPathPattern;
+  return Boolean(pattern && files.length && files.every(file=>pattern.test(file)));
+}
+export const manualPriority = pr => Boolean(pr?.urgentReview || (newestTrigger(pr)?.kind==='manual' &&
+  newestTrigger(pr).urgent===true && newestTrigger(pr).head===pr.head));
+
+export function githubMentions(text) {
+  if (!text) return new Set();
+  const source=text.replace(/<!--[^]*?-->/g,' ').replace(/^```[^\n]*\n[^]*?^```.*$/gm,' ')
+    .replace(/^~~~[^\n]*\n[^]*?^~~~.*$/gm,' ').replace(/^\s*>.*$/gm,' ')
+    .replace(/(`+)[^\n]*?\1/g,' ');
+  return new Set([...source.matchAll(/(?:^|[^\w.@/\\-])@([A-Za-z0-9-]+)(?![\w-])/g)].map(match=>match[1].toLowerCase()));
+}
+export const mentionsMe=(text,login)=>Boolean(login && githubMentions(text).has(login.toLowerCase()));
+
+export function hasRecentOtherReview(reviews,viewer,author,days,now=Date.now()) {
+  if (!(days>0)) return false;
+  return reviews.some(review=>{
+    const actor=review.user?.login?.toLowerCase();
+    const at=Date.parse(review.submitted_at);
+    return actor && actor!==viewer?.toLowerCase() && actor!==author?.toLowerCase() &&
+      review.user.__typename!=='Bot' && !actor.endsWith('[bot]') &&
+      ['APPROVED','CHANGES_REQUESTED','COMMENTED'].includes(review.state) && at>=now-days*86400000 && at<=now;
+  });
+}
+const dateFormat=new Intl.DateTimeFormat('en-CA',{timeZone:runtime.quotaTimeZone,year:'numeric',month:'2-digit',day:'2-digit'});
+export function quota(date=new Date()) {
+  const day=dateFormat.format(date);
+  const entry=get('reviewDay',day) || {day,prs:[]};
+  return {...entry,limit:settings().dailyLimit,used:entry.prs.length};
+}
+export function reviewPriority(pr) {
+  if (manualPriority(pr)) return 3;
+  const author=pr.author?.toLowerCase();
+  const event=reviewRequest(pr);
+  if (author && event?.kind==='followup' && event.actor?.toLowerCase()===author && trackingTrigger(pr)) return 2;
+  return Number(Boolean(author && verified(event) &&
+    settings().allowedActors.some(name=>name.toLowerCase()===author) &&
+    actorLogins(event).some(login=>login.toLowerCase()===author)));
+}
+export const quotaExempt = pr => reviewPriority(pr)>0;
+export function compareReviewPriority(left,right) {
+  return reviewPriority(right)-reviewPriority(left) ||
+    Number(newestTrigger(right)?.kind==='manual')-Number(newestTrigger(left)?.kind==='manual') ||
+    String(right.remoteUpdated || right.updated || '').localeCompare(String(left.remoteUpdated || left.updated || ''));
+}
+export function fitsQuota(pr, entry=quota()) {
+  return quotaExempt(pr) || entry.prs.includes(pr.id) || entry.used<entry.limit;
+}
+export function claim(pr) {
+  if (quotaExempt(pr)) return true;
+  const entry=quota();
+  if (!fitsQuota(pr,entry)) return false;
+  if (!entry.prs.includes(pr.id)) put('reviewDay',entry.day,{day:entry.day,prs:[...entry.prs,pr.id],at:time()});
+  return true;
+}
+
+export function quotaPartition(rows,entry=quota()) {
+  let remaining=Math.max(0,entry.limit-entry.used);
+  const scheduled=[],deferred=[];
+  for (const row of rows) {
+    if (quotaExempt(row) || entry.prs.includes(row.id)) scheduled.push(row);
+    else if (remaining>0) {remaining--;scheduled.push(row);}
+    else deferred.push(row);
+  }
+  return {scheduled,deferred};
+}

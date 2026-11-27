@@ -1,0 +1,1 @@
+{"type":"object","additionalProperties":false,"required":["zh","en"],"properties":{"zh":{"$ref":"#/$defs/section"},"en":{"$ref":"#/$defs/section"}},"$defs":{"section":{"type":"object","additionalProperties":false,"required":["background","changes","validation"],"properties":{"background":{"type":"string"},"changes":{"type":"string"},"validation":{"type":"string"}}}}}

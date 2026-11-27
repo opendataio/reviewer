@@ -1,0 +1,154 @@
+import { strict as assert } from 'node:assert';
+import { spawn } from 'node:child_process';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { createServer } from 'node:net';
+import { setTimeout as sleep } from 'node:timers/promises';
+const root=resolve(process.argv[2] || new URL('.', import.meta.url).pathname);
+const temporary=await mkdtemp(join(tmpdir(),'reviewer-smoke-'));
+process.env.REVIEWER_STATE=temporary;
+process.env.REVIEWER_CONFIG=join(temporary,'config.json');
+const repo='example/project';
+const fullJobs=['Build example','Build client'];
+const expensiveSkip='skip-long-jobs';
+const defaults={repos:[repo],ignore:[],allowedActors:[],restrictActors:false,days:18,reviewConcurrency:3,dailyLimit:4,
+  projects:{},preferences:{language:'en',theme:'light',view:'queue',filter:'all',ownFilter:'all'},
+  reviewMode:'running',reviewEpoch:'',mode:'auto',provider:'codex',codexModel:'fixture-model',reasoningEffort:'medium',
+  scan:false,learn:false,authorEnabled:false,authorMode:'observe',maintenance:'off',notify:false,private:false};
+await writeFile(process.env.REVIEWER_CONFIG,JSON.stringify({
+  runtime:{port:1,quotaTimeZone:'Etc/GMT-8',workspaceTitle:{en:'Fixture workspace'},
+    reviewDay:{days:21,lineLimit:75,refreshMs:90000},
+    intervals:{authorSync:60000,author:60000,reviewSync:60000,review:60000,learning:60000,approval:60000}},
+  defaults,profile:[],models:[],
+  repositoryPolicies:{[repo]:{
+    documentationPattern:'^docs/',packagingPattern:'^build/',labels:[['docs','^docs/','Docs change']],
+    focusedPathPattern:'^docs/',
+    full:{label:'full',basePattern:'^release$',sourcePattern:'^src/',jobs:fullJobs},
+    skip:{label:expensiveSkip,overrideLabels:['run-ci']}
+  }},
+}));
+const {labelPlan,fullConclusion}=await import('./author-policy.mjs');
+const store=await import('./store.mjs');
+const ids=await import('./identity.mjs');
+const checks = [];
+const docs=['docs/quickstart.md'];
+const before={repo,baseRef:'release',draft:false,decision:'REVIEW_REQUIRED'};
+const after={...before,decision:'APPROVED'};
+assert.ok(labelPlan(before,docs,[]).add.some(x=>x.label===expensiveSkip));
+assert.ok(!labelPlan(before,['docs/conf.py','src/example.py'],[]).add.some(x=>x.label===expensiveSkip));
+assert.ok(labelPlan(after,docs,[]).add.some(x=>x.label==='full'));
+assert.ok(labelPlan(after,docs,[expensiveSkip],[expensiveSkip]).remove.includes(expensiveSkip));
+assert.equal(fullConclusion({status:'completed',conclusion:'success'},fullJobs.map(name=>({name,conclusion:'success'})),fullJobs),'passed');
+assert.equal(fullConclusion({status:'completed',conclusion:'success'},fullJobs.map(name=>({name,conclusion:'skipped'})),fullJobs),'incomplete');
+assert.equal(fullConclusion({status:'completed',conclusion:'success'},fullJobs.slice(1).map(name=>({name,conclusion:'success'})),fullJobs),'incomplete');
+checks.push('CI approval and full job coverage');
+store.put('config','settings',{...store.settings(),restrictActors:true,allowedActors:['dragon'],ignore:['blocked']});
+ids.saveIdentity({github:['Dragon','other'],slack:['T1234:U1234','T5678:U7777']});
+assert.ok(ids.actorAllowed({kind:'slack',slackId:'T1234:U1234'}));
+assert.ok(!ids.actorAllowed({kind:'slack',slackId:'T0000:U1234'}));
+assert.ok(!ids.actorAllowed({kind:'mention',actor:'stranger'}));
+assert.ok(ids.actorAllowed({kind:'manual'}));
+assert.ok(ids.actorAllowed({kind:'mention',actor:'DRAGON'}));
+checks.push('identity and whitelist');
+const policy=await import('./review-policy.mjs');
+const {reviewDayPolicy}=await import('./local-config.mjs');
+assert.deepEqual(reviewDayPolicy,{days:21,lineLimit:75,refreshMs:90000});
+assert.ok(policy.focusedChange(repo,['docs/guide.md']));
+assert.ok(!policy.focusedChange(repo,['docs/guide.md','src/example.py']));
+assert.ok(!policy.focusedChange('example/another-project',['docs/guide.md']));
+assert.ok(policy.mentionsMe('Can @Example-Reviewer review this?', 'example-reviewer'));
+for (const text of ['@example-reviewer-team','me@example-reviewer.example','`@example-reviewer`',
+  '> @example-reviewer referenced earlier','\\@example-reviewer','https://example.com/@example-reviewer']) assert.ok(!policy.mentionsMe(text,'example-reviewer'),text);
+assert.equal(policy.mentionTrigger({triggers:[{kind:'requested'},{kind:'assigned'}]}),null);
+assert.equal(policy.quota(new Date('2026-11-26T16:00Z')).day,'2026-11-27');
+store.put('config','settings',{...store.settings(),dailyLimit:1});
+const normal={id:'one',author:'stranger',triggers:[{kind:'mention',actor:'stranger',verified:true}]};
+const blockedByQuota={...normal,id:'two'};
+const exempt={id:'exempt',author:'dragon',triggers:[{kind:'mention',actor:'DRAGON',verified:true}]};
+assert.ok(policy.claim(normal));
+assert.ok(policy.claim(normal));
+assert.ok(!policy.claim(blockedByQuota));
+assert.ok(policy.fitsQuota(exempt));
+const manual={kind:'manual'};
+assert.equal(policy.reviewRequest({...exempt,triggers:[...exempt.triggers,manual]}),exempt.triggers[0]);
+assert.ok(policy.fitsQuota({...exempt,triggers:[...exempt.triggers,manual]}));
+assert.ok(!policy.fitsQuota({...exempt,triggers:[...exempt.triggers,{kind:'rerequest',actor:'dragon'},manual]}));
+const followup={...blockedByQuota,triggers:[...normal.triggers,{kind:'followup',actor:'stranger'}]};
+assert.ok(policy.fitsQuota(followup));
+assert.ok(policy.claim(followup));
+assert.ok(!policy.quotaExempt({...followup,triggers:[...normal.triggers,{kind:'followup',actor:'someone-else'}]}));
+assert.equal([exempt,normal,followup].sort(policy.compareReviewPriority)[0].id,followup.id);
+assert.ok(policy.claim(exempt));
+assert.equal(policy.quota().used,1);
+assert.ok(!policy.quotaExempt({...exempt,author:'someone-else'}));
+assert.ok(!policy.quotaExempt({...exempt,triggers:[{kind:'rerequest',actor:'dragon'}]}));
+assert.ok(policy.quotaExempt({...exempt,triggers:[{kind:'slack',slackId:'T1234:U1234',explicit:true}]}));
+assert.deepEqual(policy.quotaPartition([blockedByQuota,exempt]).scheduled.map(x=>x.id),[exempt.id]);
+assert.deepEqual([
+  {...normal,updated:'2026-11-26T03:00:00Z'},
+  {...exempt,updated:'2026-11-26T01:00:00Z'},
+  {...blockedByQuota,updated:'2026-11-26T04:00:00Z',triggers:[{kind:'manual'}]},
+].sort(policy.compareReviewPriority).map(x=>x.id),[exempt.id,blockedByQuota.id,normal.id]);
+checks.push('allowlisted author explicit mention takes queue priority');
+const day=policy.quota().day;
+store.del('reviewDay',day);
+store.put('config','settings',{...store.settings(),dailyLimit:defaults.dailyLimit});
+checks.push('literal @mention admission and configured daily quota');
+const history=await import('./review-history.mjs');
+const one={id:'test/project#1',repo:'test/project',number:1,triggers:[{kind:'mention',verified:true}]};
+const two={...one,id:'test/project#2',number:2};
+history.noteReview(one,{state:'sent',at:'2026-11-26T01:00:00Z',sentAt:'2026-11-26T01:01:00Z',commentUrl:'https://github.com/test/project/pull/1#r1'});
+history.noteReview(two,{state:'quiet',at:'2026-11-26T02:00:00Z'});
+assert.deepEqual(history.reviewedRows([{...one,phase:'author'}]).map(x=>x.id),[two.id,one.id]);
+history.changeReviewHistory({id:one.id,op:'up',neighbor:two.id});
+assert.deepEqual(history.reviewedRows([]).map(x=>x.id),[one.id,two.id]);
+history.changeReviewHistory({id:one.id,op:'remove'});
+history.noteReview(one,{state:'quiet',at:'2026-11-26T03:00:00Z'});
+assert.equal(history.reviewedRows([])[0].removed,true);
+assert.equal(history.reviewedRows([])[0].commentUrl,'https://github.com/test/project/pull/1#r1');
+history.changeReviewHistory({id:one.id,op:'restore'});
+assert.equal(history.reviewedRows([{...one,phase:'merged'}])[0].phase,'merged');
+checks.push('persisted review history, ordering, removal, restore, and sent receipts');
+
+
+const network=createServer();
+await new Promise(resolve=>network.listen(0,'127.0.0.1',resolve));
+const port=network.address().port;
+await new Promise(resolve=>network.close(resolve));
+const base='http://127.0.0.1:'+port;
+const child=spawn(process.execPath,[join(root,'server.mjs')],{stdio:'ignore',env:{
+ PATH:process.env.PATH, HOME:process.env.HOME,REVIEWER_STATE:temporary,REVIEWER_MODEL_DIR:temporary,
+ REVIEWER_NO_BACKGROUND:'1',REVIEWER_PORT:String(port),REVIEWER_NO_NOTIFY:'1',
+}});
+try {
+  let health;
+  for (let attempt=0;attempt<35;attempt++) {
+    health=await fetch(base+'/health').then(x=>x.json()).catch(()=>null);
+    if (health?.ok) break;
+    await sleep(100);
+  }
+  assert.ok(health?.ok);
+  const result=await fetch(base+'/api/state').then(x=>x.json());
+  assert.equal(result.config.days,defaults.days);
+  assert.equal(result.config.reviewMode,'running');
+  assert.equal(result.config.mode,'auto');
+  assert.equal(result.config.reviewConcurrency,defaults.reviewConcurrency);
+  assert.deepEqual(result.activeReviews,[]);
+  assert.deepEqual(result.budget,{day:result.budget.day,limit:defaults.dailyLimit,used:0});
+  assert.equal(result.workspaceTitle.en,'Fixture workspace');
+  assert.equal(result.config.codexModel,defaults.codexModel);
+  assert.ok(Array.isArray(result.automaticQueue));
+  assert.ok(Array.isArray(result.own));
+  const csrf=await fetch(base+'/api/review-control',{method:'POST',body:JSON.stringify({mode:'running'})});
+  assert.equal(csrf.status,403);
+  const front=await fetch(base+'/').then(x=>x.text());
+  assert.match(front,/我的 PR/);
+  assert.match(front,/人物与身份/);
+  assert.ok((await fetch(base+'/app.js')).ok);
+  checks.push('health, API defaults and dashboard boot');
+  console.log('PASS: '+checks.join(' · '));
+} finally {
+  child.kill();
+  await rm(temporary,{recursive:true,force:true});
+}

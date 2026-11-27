@@ -1,0 +1,14 @@
+{
+  "name": "local-pr-reviewer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "setup": "node setup.mjs",
+    "start": "node start.mjs",
+    "test": "node smoke.mjs"
+  }
+}

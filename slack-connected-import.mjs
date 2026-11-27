@@ -1,0 +1,36 @@
+import { endpoint, localConfig } from './local-config.mjs';
+
+if (process.argv[2]==='--accounts') {
+  console.log(JSON.stringify(localConfig.slackAccounts || []));
+  process.exit(0);
+}
+
+const base=endpoint+'/api/';
+const state=await fetch(base+'state',{signal:AbortSignal.timeout(10000)});
+if (!state.ok) throw Error('无法连接本地 Reviewer');
+const {nonce,slackSeen,reviewDay}=await state.json();
+if (process.argv[2]==='--review-day-config') {
+  console.log(JSON.stringify(reviewDay.slack));
+  process.exit(0);
+}
+if (process.argv[2]==='--missing-profiles') {
+  const workspace=process.argv[3];
+  if (!(localConfig.slackAccounts || []).some(account=>account.workspace===workspace)) throw Error('Slack 工作区未配置');
+  const members=slackSeen.filter(row=>row.slackId.startsWith(workspace+':') && !row.displayName)
+    .map(row=>row.slackId.split(':')[1]);
+  console.log(JSON.stringify(members));
+  process.exit(0);
+}
+let body='';
+for await (const chunk of process.stdin) {
+  body+=chunk;
+  if (Buffer.byteLength(body)>32000) throw Error('Slack 同步内容过长');
+}
+const profiles=process.argv[2]==='--profiles';
+const board=process.argv[2]==='--review-day';
+const result=await fetch(base+(profiles?'slack-profiles':board?'review-day-slack':'slack-mentions'),{
+  method:'POST', headers:{'content-type':'application/json','x-reviewer-token':nonce},
+  body, signal:AbortSignal.timeout(30000),
+});
+if (!result.ok) throw Error((await result.json()).error || 'Slack 同步失败');
+console.log(profiles?'Slack profile sync accepted':board?'Review Day Slack sync accepted':'Slack mention sync accepted');

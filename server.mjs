@@ -1,0 +1,355 @@
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { randomBytes, createHash } from 'node:crypto';
+import { get, list, put, record, del, log, settings, time } from './store.mjs';
+import { status, poll, nextReview, activeReviews, enqueueManual, regenerate, publish, saveDraft, saveFeedback, learn, onSlack } from './review.mjs';
+import { actorAllowed, githubId, saveIdentity, removeIdentity, recentSlackProfiles, refreshSlackProfiles } from './identity.mjs';
+import { checkedProject, projectAllowed } from './projects.mjs';
+import { authorStatus, pollAuthor, nextAuthor, pauseOwn, applyLabels, runAuthor } from './author.mjs';
+import { activityFloor, newestTrigger, trackingTrigger, quota, inRange, reviewQueue, setReviewMode } from './review.mjs';
+import { backfillReviewHistory, reviewedRows, changeReviewHistory } from './review-history.mjs';
+import { checkRate } from './github.mjs';
+import { saveConnection } from './connection-config.mjs';
+import { nextApproval } from './approval.mjs';
+import { analyzeReviewDayCI, askReviewDayRebase, importReviewDaySlack, removeReviewDayRows, reviewDaySnapshot, saveReviewDaySlack, syncReviewDay } from './review-day.mjs';
+import { manualPriority, quotaExempt, quotaPartition, reviewPriority, outsideReviewScope } from './review-policy.mjs';
+import { slack, slackStatus, slackConfigured, slackBridgeConfigured, importSlackMentions } from './slack.mjs';
+import { codexModels } from './model-options.mjs';
+import { mobileServe, port, reviewDayPolicy, runtime } from './local-config.mjs';
+
+const host = '127.0.0.1:' + port;
+const nonce = randomBytes(24).toString('hex');
+const assets = { '/': ['index.html','text/html'], '/style.css': ['style.css','text/css'], '/app.js': ['app.js','text/javascript'], '/i18n.js': ['i18n.js','text/javascript'] };
+const send = (res, code, value) => {
+  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(value));
+};
+const cleanList = (array, regex) => {
+  if (!Array.isArray(array) || array.length > 40 || array.some(x => typeof x !== 'string' || !regex.test(x))) throw Error('列表格式无效');
+  const values = new Map(array.map(x => [x.toLowerCase(), x]));
+  return [...values.values()];
+};
+function rules(input) {
+  const category = String(input.category || '').trim();
+  const text = String(input.text || '').trim();
+  if (!category || category.length > 30 || !text || text.length > 500) throw Error('请输入分类和规则');
+  return { category, text };
+}
+async function body(req) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > 32000) throw Error('输入过长');
+    chunks.push(chunk);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+}
+backfillReviewHistory();
+function snapshot() {
+  const config = settings();
+  const drafts = Object.fromEntries(list('draft').map(draft => [draft.id, draft]));
+  const pullRequests = list('pr').filter(trackingTrigger).map(pr => {
+    if (pr.paused) return { ...pr, phase: 'paused' };
+    if (!projectAllowed(pr.repo,'review') || config.ignore.some(login => login.toLowerCase() === pr.author?.toLowerCase()) ||
+        !config.repos.some(repo => repo === '*' || repo.toLowerCase() === pr.repo.toLowerCase())) return { ...pr, phase: 'ignored' };
+    if (['merged','closed'].includes(pr.phase)) return pr;
+    if (!inRange(pr)) return {...pr,phase:'old'};
+    if (newestTrigger(pr) && !actorAllowed(['followup','rerequest'].includes(newestTrigger(pr).kind)?trackingTrigger(pr):newestTrigger(pr))) return {...pr,phase:'filtered'};
+    if (['queued','ready'].includes(pr.phase) && outsideReviewScope(pr,config.autoReviewMaxLines)) return {...pr,phase:'oversize'};
+    return pr;
+  });
+  const own = list('own').map(pr=>({...pr,phase:pr.paused?'paused':
+    pr.phase!=='closed' && pr.remoteUpdated<activityFloor(pr.repo)?'old':
+    !projectAllowed(pr.repo,'author')?'disabled':pr.phase,
+    candidate:pr.candidate && {...pr.candidate,directory:undefined},workspace:undefined}));
+  const budget=quota();
+  const eligible=reviewQueue();
+  const {scheduled,deferred}=quotaPartition(eligible,budget);
+  return { nonce, config, codexModels, workspaceTitle:runtime.workspaceTitle, quotaTimeZone:runtime.quotaTimeZone, status,
+    pullRequests, drafts, own, authorStatus, reviewDay:reviewDaySnapshot(), identities:list('identity'), slackSeen:recentSlackProfiles(),
+    maintenance:list('maintenance').slice(0,20),intake:list('intake').slice(0,100),
+    budget:{day:budget.day,limit:budget.limit,used:budget.used},
+    activeReviews:activeReviews(),
+    automaticQueue:scheduled.map(x=>x.id),
+    deferredQueue:deferred.map(x=>x.id),
+    quotaExempt:pullRequests.filter(quotaExempt).map(x=>x.id),
+    followupPriority:pullRequests.filter(pr=>reviewPriority(pr)===2).map(x=>x.id),
+    manualPriority:pullRequests.filter(manualPriority).map(x=>x.id),
+    reviewHistory:reviewedRows(pullRequests),
+    approvals:list('approval'), profile: list('profile'), proposals: list('proposal'),
+    activity: list('activity').slice(0,35), feedback: list('feedback').slice(0,30),
+    connections: { slackConfigured, slackStatus, slackBridgeConfigured, slackBridgeRuns:list('slackBridgeRun'),
+      buildkiteConfigured:Boolean(process.env.BUILDKITE_API_TOKEN),
+      slackMembers:process.env.SLACK_USER_IDS || '', doubao: Boolean(runtime.doubaoEndpoint && process.env.ARK_API_KEY && process.env.ARK_MODEL) } };
+}
+async function route(action, input) {
+  if (action==='review-day-sync') { void syncReviewDay(true); return; }
+  if (action==='review-day-conflict') { await askReviewDayRebase(input.id,input.kind); return; }
+  if (action==='review-day-ci-plan') { await analyzeReviewDayCI(input.id); return; }
+  if (action==='review-day-slack-settings') { saveReviewDaySlack(input); return; }
+  if (action==='review-day-slack') { await importReviewDaySlack(input); return; }
+  if (action==='review-day-remove') { removeReviewDayRows(input.ids,input.removed!==false); return; }
+  if (action==='review-day-queue') {
+    const row=reviewDaySnapshot().rows.find(item=>item.id===input.id);
+    if (!row || row.removed || (row.state && row.state!=='OPEN') || row.draft) throw Error('这个 PR 当前无法转入审查队列');
+    await enqueueManual(row.url,true,row.repo);
+    void nextReview();
+    return;
+  }
+  if (action==='slack-profiles') { refreshSlackProfiles(input.workspace,input.profiles); return; }
+  if (action==='slack-mentions') {
+    if (!settings().scan) return;
+    await importSlackMentions(input.workspace,input.messages,onSlack);
+    put('slackBridgeRun',input.workspace,{workspace:input.workspace,at:time()});
+    return;
+  }
+  if (action === 'sync') { if (!settings().scan) throw Error('请先恢复后台跟进'); void poll(true); return; }
+  if (action === 'track') { await enqueueManual(input.pr,input.urgent===true,input.repo); void nextReview(); return; }
+  if (action === 'settings') {
+    const config=settings();
+    const updatingModel = Object.hasOwn(input,'codexModel') || Object.hasOwn(input,'reasoningEffort');
+    const explicitEffort = Object.hasOwn(input,'reasoningEffort');
+    input={...config,...input};
+    const change = {
+      repos: cleanList(input.repos, /^(?:\*|[\w.-]{1,100}\/[\w.-]{1,100})$/),
+      ignore: cleanList(input.ignore, /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/),
+      mode: input.mode === 'auto' ? 'auto' : 'draft',
+      provider: input.provider === 'doubao' ? 'doubao' : 'codex',
+      codexModel: input.codexModel,
+      reasoningEffort: input.reasoningEffort,
+      scan: input.scan === true, learn: input.learn === true, notify: input.notify === true, private: input.private === true,
+    };
+    if (updatingModel) {
+      const choice=codexModels.find(model=>model.id===change.codexModel);
+      if (!choice) throw Error('这个 Codex 模型不可用');
+      if (!choice.efforts.includes(change.reasoningEffort)) {
+        if (explicitEffort) throw Error('这个模型不支持所选思考深度');
+        change.reasoningEffort=choice.defaultEffort;
+      }
+    }
+    change.reviewConcurrency=Number(input.reviewConcurrency ?? config.reviewConcurrency);
+    if (!Number.isInteger(change.reviewConcurrency) || change.reviewConcurrency<1 || change.reviewConcurrency>20)
+      throw Error('并发度可以设为 1 到 20');
+    change.dailyLimit=Number(input.dailyLimit ?? config.dailyLimit);
+    if (!Number.isInteger(change.dailyLimit)||change.dailyLimit<1||change.dailyLimit>100) throw Error('每天可审查 1 到 100 个 PR');
+    change.autoReviewMaxLines=Number(input.autoReviewMaxLines);
+    if (!Number.isSafeInteger(change.autoReviewMaxLines) || change.autoReviewMaxLines<1 || change.autoReviewMaxLines>100000)
+      throw Error('自动审查上限可设为 1 到 100000 行');
+    change.days = Number(input.days ?? config.days);
+    if (!Number.isInteger(change.days) || change.days < 1 || change.days > 365) throw Error('关注范围为 1 到 365 天');
+    change.restrictActors = input.restrictActors ?? config.restrictActors;
+    if (typeof change.restrictActors !== 'boolean') throw Error('白名单开关无效');
+    change.allowedActors = cleanList(input.allowedActors ?? config.allowedActors,githubId);
+    change.authorEnabled = input.authorEnabled ?? config.authorEnabled;
+    if (typeof change.authorEnabled !== 'boolean') throw Error('自己的 PR 开关无效');
+    change.authorMode = ['observe','labels','auto'].includes(input.authorMode) ? input.authorMode : config.authorMode;
+    if (change.authorMode !== config.authorMode && change.authorMode !== 'observe' && input.confirmAuthor !== true)
+      throw Error('请确认自动维护授权');
+    change.maintenance = ['off','recover','repair'].includes(input.maintenance) ? input.maintenance : config.maintenance;
+    if (change.maintenance === 'repair' && config.maintenance !== 'repair' && input.confirmMaintenance !== true)
+      throw Error('请确认自动修复和部署授权');
+    if (change.provider === 'doubao' && !(runtime.doubaoEndpoint && process.env.ARK_API_KEY && process.env.ARK_MODEL)) throw Error('豆包凭证尚未配置');
+    if (change.mode === 'auto' && config.mode !== 'auto' && input.confirmAuto !== true) throw Error('请确认授权自动发布');
+    change.reviewMode=config.reviewMode;
+    const modelChanged=change.provider!==config.provider ||
+      (change.provider==='codex' && (change.codexModel!==config.codexModel || change.reasoningEffort!==config.reasoningEffort));
+    change.reviewEpoch=modelChanged ? randomBytes(8).toString('hex') : config.reviewEpoch;
+    change.projects=config.projects;
+    change.preferences=config.preferences;
+    change.autoSince = change.mode === 'auto' ? (config.mode === 'auto' && config.autoSince || time()) : null;
+    put('config','settings',change);
+    log('已更新跟进设置');
+    void nextReview();
+    void nextAuthor();
+    void poll(true);
+    void pollAuthor(true);
+    return;
+  }
+  if (action==='review-history') {changeReviewHistory(input);return;}
+  if (action === 'connection-save') {
+    await saveConnection(input.app,input);
+    log('已保存应用连接设置');
+    return;
+  }
+  if (action === 'preferences') {
+    const config=settings();
+    const update={...config.preferences};
+    for (const [key,values] of Object.entries({language:['zh','en'],theme:['light','dark'],
+      view:['queue','reviewDay','approvals','author','profile','identity','projects','activity','settings'],
+      filter:['all','automatic','deferred','oversize','reviewed','running','review','author','paused','complete'],
+      ownFilter:['all','needs','failedCI','conflict','prepared','paused','history'],reviewedFilter:['all','sent','quiet','removed'],
+      reviewDayGroup:['all','small','approved','removed'],reviewDayMerge:['all','ready','clear','conflicting','unknown','ended'],
+      reviewDaySort:['merge','source','size','conflict','ci','updated']})) {
+      if (values.includes(input[key])) update[key]=input[key];
+    }
+    if (typeof input.query==='string') update.query=input.query.slice(0,150);
+    if (input.queries && typeof input.queries==='object') {
+      update.queries={...update.queries};
+      for (const view of ['queue','author','reviewed','reviewDay']) {
+        if (typeof input.queries[view]==='string') update.queries[view]=input.queries[view].slice(0,150);
+      }
+      delete update.query;
+    }
+    if (typeof input.project==='string' && (input.project==='' || config.repos.some(repo=>repo.toLowerCase()===input.project.toLowerCase()))) update.project=input.project;
+    put('config','settings',{...config,preferences:update});
+    return;
+  }
+  if (action === 'project-save' || action === 'project-delete') {
+    const config=settings();
+    const item=checkedProject(input);
+    const key=item.repo.toLowerCase();
+    const projects={...config.projects};
+    const repos=config.repos.filter(repo=>repo.toLowerCase()!==key);
+    if (action==='project-delete') delete projects[key];
+    else { projects[key]=item; repos.push(item.repo); }
+    put('config','settings',{...config,repos,projects});
+    log(action==='project-delete'?'已移除项目配置':'已保存项目配置',null);
+    void poll(true); void pollAuthor(true);
+    return;
+  }
+  if (action === 'diagnostic') {
+    if (settings().maintenance==='off') return;
+    const path=input.path==='public/app.js'?'public/app.js':'';
+    if (!path) return;
+    const text=String(input.error || '').replace(/(?:token|api[_-]?key|password)\s*[:=]\s*[^\s]+/gi,'[redacted]')
+      .replace(/\b(?:gh[pousr]_|github_pat_|xox[abprs]-|sk-)[\w-]{10,}\b/g,'[redacted]').slice(0,1000);
+    const line=Math.min(100000,Math.max(0,Number(input.line)||0));
+    const key=createHash('sha256').update(path+'\n'+line+'\n'+text).digest('hex').slice(0,30);
+    if (!get('diagnostic',key)) {
+      put('diagnostic',key,{id:key,path,line,error:text,at:time()});
+      record('maintenance',{text:'已收集页面异常现场',detail:path+':'+line+' · '+text});
+      for (const item of list('diagnostic').slice(59)) del('diagnostic',item.id);
+    }
+    return;
+  }
+  if (action === 'review-control') {
+    setReviewMode(input.mode);
+    void nextReview();
+    return;
+  }
+  if (action === 'identity-save') {
+    saveIdentity(input);
+    log('已更新 GitHub / Slack 身份映射');
+    return;
+  }
+  if (action === 'identity-delete') {
+    removeIdentity(input.id);
+    log('已删除 GitHub / Slack 身份映射');
+    return;
+  }
+  if (action === 'own-sync') { void pollAuthor(true); return; }
+  if (action === 'own-pause') { pauseOwn(input.id,input.paused===true); return; }
+  if (action === 'own-labels') { await applyLabels(input.id); return; }
+  if (action === 'own-run') {
+    if (!['repair','rebase','publish'].includes(input.kind)) throw Error('维护操作无效');
+    if (input.kind==='publish') { await runAuthor(input.id,input.kind); return; }
+    const item=get('own',input.id);
+    if (!item) throw Error('找不到这个 PR');
+    if (item.paused || item.protectedIntent || authorStatus.running || !settings().authorEnabled)
+      throw Error('PR 已暂停、已有任务在运行或处于专项验证');
+    void runAuthor(input.id,input.kind).catch(error=>log(error.message,input.id));
+    return;
+  }
+  if (action === 'learn') { await learn(true, input.history === true); return; }
+  if (action === 'rule-save') {
+    const values = rules(input);
+    if (!input.id) record('profile', { ...values, source: '用户指定' });
+    else {
+      const existing = get('profile', input.id);
+      if (!existing) throw Error('规则不存在');
+      put('profile', input.id, { ...existing, ...values, edited: true });
+    }
+    log('已更新画像规则');
+    return;
+  }
+  if (action === 'rule-delete') {
+    del('profile', input.id);
+    log('已删除画像规则');
+    return;
+  }
+  if (action === 'proposal') {
+    const proposal = get('proposal', input.id);
+    if (!proposal) throw Error('建议不存在');
+    if (input.accept) record('profile', { ...rules(proposal), source: proposal.source });
+    del('proposal', input.id);
+    log(input.accept ? '已采纳画像建议' : '已略过画像建议');
+    return;
+  }
+  const pr = get('pr', input.id);
+  if (!pr) throw Error('PR 不存在');
+  if (action === 'pause') {
+    put('pr', pr.id, { ...pr, paused: input.paused === true });
+    log(input.paused ? '已暂停跟进' : '已恢复跟进', pr.id);
+    if (!input.paused) void poll(true);
+    return;
+  }
+  if (action === 'generate') { await regenerate(pr.id,input.urgent===true); void nextReview(); return; }
+  if (action === 'draft-save') {await saveDraft(pr.id,input); return;}
+  if (action === 'feedback') {
+    if (get('draft', pr.id)?.version !== input.version) throw Error('草稿已更新，请重新打开');
+    saveFeedback(pr.id, input);
+    void learn();
+    return;
+  }
+  if (action === 'publish') { await publish(pr.id, input.version, input.edited); return; }
+  throw Error('操作不存在');
+}
+
+async function handleRequest(req, res, remote) {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self'; script-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+  const origin=remote?.origin || 'http://'+host;
+  if (remote) {
+    const login=req.headers['tailscale-user-login'];
+    const allowedHosts=[new URL(origin).host,'127.0.0.1:'+remote.port];
+    if (!allowedHosts.includes(req.headers.host) || typeof login!=='string' ||
+        login.toLowerCase()!==remote.login.toLowerCase())
+      return send(res,403,{error:'请使用已授权的 Tailscale 账号访问'});
+  } else if (req.headers.host!==host) return send(res,403,{error:'仅允许本机入口'});
+  const url=URL.parse(req.url,origin);
+  if (url?.origin!==origin) return send(res,403,{error:'请求来源无效'});
+  if (req.method === 'GET') {
+    if (url.pathname === '/health') return send(res,200,{ok:true,pid:process.pid});
+    if (url.pathname === '/api/state') return send(res, 200, snapshot());
+    const asset = assets[url.pathname];
+    if (!asset) return send(res, 404, { error: '页面不存在' });
+    try {
+      const buffer = await readFile(new URL('public/' + asset[0], import.meta.url));
+      res.writeHead(200, { 'Content-Type': asset[1] + '; charset=utf-8' });
+      return res.end(buffer);
+    } catch { return send(res, 404, { error: '页面尚未安装' }); }
+  }
+  if (req.method !== 'POST' || !url.pathname.startsWith('/api/') ||
+      req.headers['x-reviewer-token'] !== nonce ||
+      ((remote || req.headers.origin) && req.headers.origin!==origin)) return send(res, 403, { error: '请求无权操作' });
+  try {
+    await route(url.pathname.slice(5), await body(req));
+    return send(res, 200, { ok: true });
+  } catch (error) { return send(res, 400, { error: error.message }); }
+}
+
+if (mobileServe) {
+  createServer((req,res)=>void handleRequest(req,res,mobileServe))
+    .on('error',error=>console.error('Reviewer private ingress unavailable:',error.message))
+    .listen(mobileServe.port,'127.0.0.1');
+}
+
+createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', () => {
+  console.log('Reviewer listening http://' + host);
+  if (process.env.REVIEWER_NO_BACKGROUND) return;
+  void checkRate();
+  void poll();
+  void slack(onSlack);
+  void pollAuthor();
+  void syncReviewDay(false);
+  setInterval(() => void pollAuthor(), runtime.intervals.authorSync);
+  setInterval(() => void nextAuthor(), runtime.intervals.author);
+  setInterval(() => void poll(), runtime.intervals.reviewSync);
+  setInterval(() => void nextReview(), runtime.intervals.review);
+  setInterval(() => void learn(), runtime.intervals.learning);
+  setInterval(() => void nextApproval(), runtime.intervals.approval);
+  setInterval(() => void syncReviewDay(false), reviewDayPolicy.refreshMs);
+});

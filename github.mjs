@@ -1,0 +1,183 @@
+import { execFile } from 'node:child_process';
+const env = { ...process.env, GH_PROMPT_DISABLED: '1', GH_HOST: 'github.com' };
+export function parsePR(value) {
+  const match = String(value).trim().match(/^(?:https:\/\/github\.com\/)?([\w.-]+\/[\w.-]+)(?:\/pull\/|#)([1-9]\d{0,8})(?:\/?(?:[?#][^\s]*)?)$/i);
+  return match && { repo: match[1], number: Number(match[2]) };
+}
+let restRetryAt=0;
+let rateProbe;
+export const restReady = () => !rateProbe && Date.now()>=restRetryAt;
+export async function checkRate() {
+  if (rateProbe) return rateProbe;
+  rateProbe=gh('rate_limit').then(result=>{
+    const core=result.resources.core;
+    restRetryAt=core.remaining>0?0:(core.reset*1000+1000);
+  }).catch(()=>{}).finally(()=>{rateProbe=null;});
+  return rateProbe;
+}
+export async function gh(endpoint, payload, pages = false) {
+  const core=endpoint!=='graphql' && endpoint!=='rate_limit' && !endpoint.startsWith('search/');
+  if (core && Date.now()<restRetryAt) throw Error('GitHub REST 配额已用尽，将自动重试');
+
+  const args = ['api', '--hostname', 'github.com', endpoint];
+  if (payload !== undefined) args.push('--method', 'POST', '--input', '-');
+  if (pages) args.push('--paginate', '--slurp');
+  return new Promise((resolve, reject) => {
+    const child = execFile('gh', args, { env, maxBuffer: 24 * 1024 * 1024, timeout: 45000 }, (error, stdout, stderr) => {
+      if (error) {
+        if (core && /API rate limit exceeded/i.test(stderr)) {
+          restRetryAt=Date.now()+60000;
+          void checkRate();
+          reject(Error('GitHub REST 配额已用尽，将自动重试'));
+          return;
+        }
+        reject(Error('GitHub ' + (stderr.match(/HTTP (\d+)/)?.[1] || (error.killed ? '超时' : '请求失败'))));
+        return;
+      }
+      try { resolve(JSON.parse(stdout)); } catch { reject(Error('GitHub 返回了无效的 JSON')); }
+    });
+    if (payload !== undefined) {
+      child.stdin.on('error', () => {});
+      child.stdin.end(JSON.stringify(payload));
+    }
+  });
+}
+export async function search(qualifiers, limit = 40) {
+  const data = await gh('search/issues?q=' + encodeURIComponent('is:pr ' + qualifiers) +
+    '&sort=updated&order=desc&per_page=' + limit);
+  return data.items.map(x => parsePR(x.html_url)).filter(Boolean);
+}
+export const pull = (repo, number) => gh(`repos/${repo}/pulls/${number}`);
+export const conversation = (repo, number) => Promise.all([
+  gh(`repos/${repo}/issues/${number}/comments?per_page=100`, undefined, true).then(x => x.flat()),
+  gh(`repos/${repo}/pulls/${number}/comments?per_page=100`, undefined, true).then(x => x.flat()),
+  gh(`repos/${repo}/pulls/${number}/reviews?per_page=100`, undefined, true).then(x => x.flat()),
+]);
+export function lines(files) {
+  const result = new Map();
+  for (const file of files) {
+    if (!file.patch) continue;
+    const allowed = new Set();
+    let line = 0;
+    for (const text of file.patch.split('\n')) {
+      const hunk = text.match(/^@@ -\d+(?:,\d+)? \+(\d+)/);
+      if (hunk) line = Number(hunk[1]);
+      else if (line > 0 && /^[ +]/.test(text)) allowed.add(line++);
+    }
+    result.set(file.filename, allowed);
+  }
+  return result;
+}
+
+export async function pullBatch(repo, numbers) {
+  const [owner, name] = repo.split('/');
+  const fields = `number title url state isDraft createdAt updatedAt headRefOid body additions deletions mergeable mergeStateStatus reviewDecision baseRefName baseRefOid headRefName
+    baseRef { target { oid } }
+    headRepository { nameWithOwner defaultBranchRef { name } owner { login } }
+    author { login } assignees(first: 30) { nodes { login } }
+    reviewRequests(first: 50) { nodes { requestedReviewer { ... on User { login } } } }
+    baseRepository { nameWithOwner isPrivate }`;
+  const aliases = numbers.map(number => `p${number}:pullRequest(number:${number}){${fields}}`).join('\n');
+  const query = `query { repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){${aliases}} }`;
+  const result = await gh('graphql', { query });
+  return new Map(Object.values(result.data.repository || {}).filter(Boolean).map(pr => [pr.number, {
+    number: pr.number, title: pr.title, body: pr.body, html_url: pr.url, state: pr.state === 'OPEN' ? 'open' : 'closed', merged:pr.state==='MERGED',
+    draft: pr.isDraft, created_at:pr.createdAt, updated_at: pr.updatedAt, additions:pr.additions,deletions:pr.deletions,
+    merge:pr.mergeStateStatus, mergeable:pr.mergeable, decision:pr.reviewDecision,
+    head: { sha:pr.headRefOid, ref:pr.headRefName, repo:pr.headRepository }, baseRef:pr.baseRefName, baseSha:pr.baseRefOid,
+    baseTip:pr.baseRef?.target?.oid, user: pr.author || { login: 'ghost' },
+    assignees: pr.assignees.nodes, requested_reviewers: pr.reviewRequests.nodes.map(x => x.requestedReviewer).filter(x => x?.login),
+    base: { repo: { full_name: pr.baseRepository?.nameWithOwner || repo, private: pr.baseRepository?.isPrivate } },
+  }]));
+}
+
+export async function viewer() {
+  const response = await gh('graphql',{query:'query{viewer{login}}'});
+  if (response.data?.viewer?.login) return response.data.viewer;
+  return gh('user');
+}
+
+const conversationQuery=`query($owner:String!,$name:String!,$number:Int!){
+  repository(owner:$owner,name:$name){pullRequest(number:$number){
+    comments(last:35){nodes{fullDatabaseId body createdAt updatedAt url author{login}}}
+    reviews(last:35){nodes{fullDatabaseId body submittedAt updatedAt url state commit{oid} author{login __typename}}}
+    reviewThreads(last:40){nodes{path comments(last:10){nodes{fullDatabaseId replyTo{fullDatabaseId}
+      body createdAt updatedAt url author{login} line}}}}
+  }}
+}`;
+export async function recentConversation(repo, number) {
+  const [owner,name]=repo.split('/');
+  const result=await gh('graphql',{query:conversationQuery,variables:{owner,name,number}});
+  const pr=result.data?.repository?.pullRequest;
+  if (!pr) throw Error('GitHub 404');
+  const common=item=>({id:Number(item.fullDatabaseId),body:item.body,user:item.author,created_at:item.createdAt,
+    updated_at:item.updatedAt,html_url:item.url});
+  return [
+    pr.comments.nodes.map(common),
+    pr.reviewThreads.nodes.flatMap(thread=>thread.comments.nodes.map(item=>({...common(item),path:thread.path,line:item.line,
+      in_reply_to_id:item.replyTo?Number(item.replyTo.fullDatabaseId):null}))),
+    pr.reviews.nodes.map(item=>({...common(item),submitted_at:item.submittedAt,state:item.state,commit_id:item.commit?.oid})),
+  ];
+}
+export async function reviewThreadsFor(repo,number,head) {
+  const [owner,name]=repo.split('/');
+  const query=`query($owner:String!,$name:String!,$number:Int!,$after:String){
+    repository(owner:$owner,name:$name){pullRequest(number:$number){
+      headRefOid state isDraft
+      reviewThreads(first:50,after:$after){pageInfo{hasNextPage endCursor} nodes{
+        id path isResolved resolvedBy{login} viewerCanResolve comments(first:20){totalCount nodes{
+          id body updatedAt url author{login} replyTo{id} pullRequestReview{fullDatabaseId}
+        }}
+      }}
+    }}
+  }`;
+  const threads=[];
+  let after=null;
+  do {
+    const result=await gh('graphql',{query,variables:{owner,name,number,after}});
+    const pr=result.data?.repository?.pullRequest;
+    if (pr?.headRefOid!==head || pr.state!=='OPEN' || pr.isDraft) return null;
+    const connection=pr.reviewThreads;
+    threads.push(...connection.nodes);
+    after=connection.pageInfo.hasNextPage ? connection.pageInfo.endCursor : null;
+  } while (after);
+  return threads;
+}
+
+export async function resolveReviewThread(id) {
+  const query=`mutation($id:ID!){
+    resolveReviewThread(input:{threadId:$id}){thread{id isResolved}}
+  }`;
+  const result=await gh('graphql',{query,variables:{id}});
+  const thread=result.data?.resolveReviewThread?.thread;
+  if (thread?.id!==id || thread.isResolved!==true) throw Error('GitHub 讨论解决状态待核对');
+}
+export async function approvalContext(repo,number) {
+  const [owner,name]=repo.split('/');
+  const query=`query($owner:String!,$name:String!,$number:Int!){
+    repository(owner:$owner,name:$name){pullRequest(number:$number){
+      title body url headRefOid changedFiles baseRepository{isPrivate} files(first:35){nodes{path changeType}}
+    }}
+  }`;
+  const result=await gh('graphql',{query,variables:{owner,name,number}});
+  return result.data?.repository?.pullRequest;
+}
+
+export async function latestReviewRequest(repo, number, login) {
+  const [owner,name]=repo.split('/');
+  const query=`query($owner:String!,$name:String!,$number:Int!){
+    repository(owner:$owner,name:$name){pullRequest(number:$number){
+      timelineItems(last:30,itemTypes:[REVIEW_REQUESTED_EVENT,REVIEW_REQUEST_REMOVED_EVENT]){
+        nodes{
+          __typename
+          ... on ReviewRequestedEvent {id createdAt actor{login} requestedReviewer{... on User{login}}}
+          ... on ReviewRequestRemovedEvent {id createdAt actor{login} requestedReviewer{... on User{login}}}
+        }
+      }
+    }}
+  }`;
+  const response=await gh('graphql',{query,variables:{owner,name,number}});
+  const nodes=response.data?.repository?.pullRequest?.timelineItems?.nodes || [];
+  const latest=nodes.findLast(event=>event.requestedReviewer?.login?.toLowerCase()===login.toLowerCase());
+  return latest?.__typename==='ReviewRequestedEvent' ? latest : null;
+}
