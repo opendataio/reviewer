@@ -577,6 +577,7 @@ function editIdentity(id, member='') {
 }
 
 function approvalReviewMarkup(item) {
+  if (!Object.hasOwn(item,'reviewEvidence')) return '';
   const evidence=item.reviewEvidence;
   const link=(url,text)=>github(url)?`<a href="${github(url)}" target="_blank" rel="noreferrer">${escape(text)} ↗</a>`:escape(text);
   const opinions={APPROVED:'已批准',CHANGES_REQUESTED:'要求修改',COMMENTED:'已提交审查',DISMISSED:'审查已撤销'};
@@ -843,7 +844,7 @@ function approvalDetail(id) {
   if (!item) return;
   const link=github(item.url);
   openDrawer(item.title,link?`<a href="${link}" target="_blank" rel="noreferrer">${escape(label(item))} ↗</a>`:'',summaryMarkup(item),chip('approved'));
-  void updateApprovalReviewDrawer(id).catch(error=>toast(error.message));
+  if (Object.hasOwn(item,'reviewEvidence')) void updateApprovalReviewDrawer(id).catch(error=>toast(error.message));
 }
 function connectionGuide(name) {
   const form=(id,fields)=>`<form class="form" data-form="connection" data-id="${id}">${fields}
