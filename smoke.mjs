@@ -117,7 +117,20 @@ history.changeReviewHistory({id:one.id,op:'restore'});
 assert.equal(history.reviewedRows([{...one,phase:'merged'}])[0].phase,'merged');
 checks.push('persisted review history, ordering, removal, restore, and sent receipts');
 
-const {authorFollowup,bindingApproval,hasBindingApproval,recentReviewers,requiredReviewDayCI,reviewDaySlackConfig,reviewDaySnapshot,saveReviewDaySlack}=await import('./review-day.mjs');
+const {assignedRecommendation,authorFollowup,bindingApproval,hasBindingApproval,recentReviewers,requiredReviewDayCI,
+  reviewDaySlackConfig,reviewDaySnapshot,saveReviewDaySlack}=await import('./review-day.mjs');
+const adviceTime=Date.parse('2026-11-27T12:00:00Z');
+const assignedRow={repo,updated:'2026-11-26T12:00:00Z',changedFiles:2,ready:true,approved:true,merge:'clear',ci:'passed'};
+const advice=overrides=>assignedRecommendation({...assignedRow,...overrides},adviceTime);
+assert.equal(advice({}),'merge');
+assert.equal(advice({changedFiles:0}),'empty');
+assert.equal(advice({stale:true}),'unknown');
+assert.equal(advice({authorFollowup:{}}),'author');
+assert.equal(advice({ready:false,ci:'failed'}),'failedCI');
+assert.equal(advice({ready:false,draft:true,updated:'2026-10-01T12:00:00Z'}),'inactiveDraft');
+assert.equal(advice({ready:false,merge:'conflicting',updated:'2026-10-01T12:00:00Z'}),'inactiveConflict');
+assert.equal(advice({ready:false,merge:'conflicting'}),'conflict');
+checks.push('assigned PR recommendations use current merge, diff, CI and activity evidence');
 const optionalFailure={name:'Optional benchmark',conclusion:'FAILURE',isRequired:false};
 const requiredCheck={context:'Build',state:'SUCCESS',isRequired:true};
 const requiredCI=(nodes,hasNextPage=false)=>requiredReviewDayCI({contexts:{nodes,pageInfo:{hasNextPage}}});
@@ -240,15 +253,21 @@ try {
   assert.ok(Array.isArray(result.own));
   const preferences=await fetch(base+'/api/preferences',{method:'POST',
     headers:{'content-type':'application/json','x-reviewer-token':result.nonce},
-    body:JSON.stringify({filter:'quotaFree',reviewDaySort:'review',reviewDaySortReverse:true})});
+    body:JSON.stringify({filter:'quotaFree',reviewDaySort:'review',reviewDaySortReverse:true,view:'assigned',
+      assignedGroup:'close',assignedSort:'size',assignedSortReverse:true,queries:{assigned:'branch'}})});
   assert.equal(preferences.status,200);
   assert.equal(store.settings().preferences.filter,'quotaFree');
   assert.equal(store.settings().preferences.reviewDaySort,'review');
   assert.equal(store.settings().preferences.reviewDaySortReverse,true);
+  assert.deepEqual(result.assigned.rows,[]);
+  const {view,assignedGroup,assignedSort,assignedSortReverse,queries}=store.settings().preferences;
+  assert.deepEqual({view,assignedGroup,assignedSort,assignedSortReverse,query:queries.assigned},
+    {view:'assigned',assignedGroup:'close',assignedSort:'size',assignedSortReverse:true,query:'branch'});
   const csrf=await fetch(base+'/api/review-control',{method:'POST',body:JSON.stringify({mode:'running'})});
   assert.equal(csrf.status,403);
   const front=await fetch(base+'/').then(x=>x.text());
   assert.match(front,/我的 PR/);
+  assert.match(front,/分配给我/);
   assert.match(front,/人物与身份/);
   assert.ok((await fetch(base+'/app.js')).ok);
   checks.push('health, API defaults and dashboard boot');

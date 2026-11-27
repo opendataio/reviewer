@@ -11,8 +11,8 @@ import { backfillReviewHistory, reviewedRows, changeReviewHistory } from './revi
 import { checkRate } from './github.mjs';
 import { saveConnection } from './connection-config.mjs';
 import { nextApproval } from './approval.mjs';
-import { analyzeReviewDayCI, askReviewDayRebase, importReviewDaySlack, removeReviewDayRows, reviewDaySnapshot,
-  reviewDaySlackOutbox, reviewDaySlackReceipt, saveReviewDaySlack, syncReviewDay } from './review-day.mjs';
+import { analyzeReviewDayCI, askReviewDayRebase, assignedPRSnapshot, importReviewDaySlack, removeReviewDayRows, reviewDaySnapshot,
+  reviewDaySlackOutbox, reviewDaySlackReceipt, saveReviewDaySlack, syncAssignedPRs, syncReviewDay } from './review-day.mjs';
 import { manualPriority, quotaExempt, quotaPartition, reviewPriority, outsideReviewScope } from './review-policy.mjs';
 import { slack, slackStatus, slackConfigured, slackBridgeConfigured, importSlackMentions } from './slack.mjs';
 import { codexModels } from './model-options.mjs';
@@ -70,7 +70,8 @@ function snapshot() {
   const eligible=reviewQueue();
   const {scheduled,deferred}=quotaPartition(eligible,budget);
   return { nonce, config, codexModels, workspaceTitle:runtime.workspaceTitle, quotaTimeZone:runtime.quotaTimeZone, status,
-    pullRequests, drafts, own, authorStatus, reviewDay:reviewDaySnapshot(), identities:list('identity'), slackSeen:recentSlackProfiles(),
+    pullRequests, drafts, own, authorStatus, reviewDay:reviewDaySnapshot(), assigned:assignedPRSnapshot(),
+    identities:list('identity'), slackSeen:recentSlackProfiles(),
     maintenance:list('maintenance').slice(0,20),intake:list('intake').slice(0,100),
     budget:{day:budget.day,limit:budget.limit,used:budget.used},
     activeReviews:activeReviews(),
@@ -88,16 +89,18 @@ function snapshot() {
 }
 async function route(action, input) {
   if (action==='review-day-sync') { void syncReviewDay(true); return; }
+  if (action==='assigned-sync') { void syncAssignedPRs(); return; }
   if (action==='review-day-conflict') { await askReviewDayRebase(input.id,input.kind); return; }
   if (action==='review-day-ci-plan') { await analyzeReviewDayCI(input.id); return; }
   if (action==='review-day-slack-settings') { saveReviewDaySlack(input); return; }
   if (action==='review-day-slack') { await importReviewDaySlack(input); return; }
   if (action==='review-day-slack-receipt') { await reviewDaySlackReceipt(input); return; }
   if (action==='review-day-remove') { removeReviewDayRows(input.ids,input.removed!==false); return; }
-  if (action==='review-day-queue') {
-    const row=reviewDaySnapshot().rows.find(item=>item.id===input.id);
+  if (action==='review-day-queue' || action==='assigned-queue') {
+    const assigned=action==='assigned-queue';
+    const row=(assigned?assignedPRSnapshot():reviewDaySnapshot()).rows.find(item=>item.id===input.id);
     if (!row || row.removed || (row.state && row.state!=='OPEN') || row.draft) throw Error('这个 PR 当前无法转入审查队列');
-    await enqueueManual(row.url,true,row.repo);
+    await enqueueManual(row.url,true,row.repo,undefined,{assigned});
     void nextReview();
     return;
   }
@@ -180,19 +183,21 @@ async function route(action, input) {
     const config=settings();
     const update={...config.preferences};
     for (const [key,values] of Object.entries({language:['zh','en'],theme:['light','dark'],
-      view:['queue','reviewDay','approvals','author','profile','identity','projects','activity','settings'],
+      view:['queue','reviewDay','assigned','approvals','author','profile','identity','projects','activity','settings'],
       filter:['all','automatic','quotaFree','deferred','oversize','reviewed','running','review','author','paused','complete'],
       ownFilter:['all','needs','failedCI','conflict','prepared','paused','history'],reviewedFilter:['all','sent','quiet','removed'],
       reviewDayGroup:['all','small','approved','removed'],reviewDayMerge:['all','ready','clear','conflicting','unknown','ended'],
-      reviewDaySort:['merge','source','size','pr','review','ci','updated']})) {
+      reviewDaySort:['merge','source','size','pr','review','ci','updated'],
+      assignedGroup:['all','merge','close','wait'],assignedSort:['recommendation','pr','size','review','merge','ci','updated']})) {
       if (values.includes(input[key])) update[key]=input[key];
     }
     if (typeof input.reviewDaySortReverse==='boolean') update.reviewDaySortReverse=input.reviewDaySortReverse;
+    if (typeof input.assignedSortReverse==='boolean') update.assignedSortReverse=input.assignedSortReverse;
     if (Array.isArray(input.hiddenReviewDaySeries)) update.hiddenReviewDaySeries=Object.keys(seriesNames).filter(key=>input.hiddenReviewDaySeries.includes(key));
     if (typeof input.query==='string') update.query=input.query.slice(0,150);
     if (input.queries && typeof input.queries==='object') {
       update.queries={...update.queries};
-      for (const view of ['queue','author','reviewed','reviewDay']) {
+      for (const view of ['queue','author','reviewed','reviewDay','assigned']) {
         if (typeof input.queries[view]==='string') update.queries[view]=input.queries[view].slice(0,150);
       }
       delete update.query;
@@ -212,6 +217,7 @@ async function route(action, input) {
     put('config','settings',{...config,repos,projects});
     log(action==='project-delete'?'已移除项目配置':'已保存项目配置',null);
     void poll(true); void pollAuthor(true);
+    void syncAssignedPRs();
     return;
   }
   if (action === 'diagnostic') {
@@ -352,6 +358,7 @@ createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', (
   void slack(onSlack);
   void pollAuthor();
   void syncReviewDay(false);
+  void syncAssignedPRs();
   setInterval(() => void pollAuthor(), runtime.intervals.authorSync);
   setInterval(() => void nextAuthor(), runtime.intervals.author);
   setInterval(() => void poll(), runtime.intervals.reviewSync);
@@ -359,4 +366,5 @@ createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', (
   setInterval(() => void learn(), runtime.intervals.learning);
   setInterval(() => void nextApproval(), runtime.intervals.approval);
   setInterval(() => void syncReviewDay(false), reviewDayPolicy.refreshMs);
+  setInterval(() => void syncAssignedPRs(), Math.max(300000,reviewDayPolicy.refreshMs));
 });

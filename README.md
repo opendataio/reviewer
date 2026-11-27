@@ -17,6 +17,8 @@ Open [Reviewer](http://127.0.0.1:4317/). Add a repository in **Projects**, then 
 
 There are no npm dependencies. Run `npm test` for a local smoke test.
 
+**Assigned to me** tracks open pull requests assigned to your GitHub account in review-enabled projects. The table shows merge and close recommendations with their evidence. **Review now** requests priority review without using the daily quota. Merge and close decisions stay with you on GitHub.
+
 ## Local configuration
 
 `npm run setup` creates a local `config.json` from `config.example.json` and preserves any existing configuration. The default state directory is `.reviewer` in the checkout. To use another directory, pass the same path to setup and startup, for example `npm run setup -- "$PWD/../reviewer-data"` and `npm start -- "$PWD/../reviewer-data"`.

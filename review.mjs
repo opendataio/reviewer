@@ -90,7 +90,7 @@ export function trigger(target, event) {
     notify(target.repo+'#'+target.number+' · 作者再次 @ 你');
   }
 }
-export async function enqueueManual(value,urgent = false,selectedRepo,channelEvent) {
+export async function enqueueManual(value,urgent = false,selectedRepo,channelEvent,{assigned=false} = {}) {
   const input=String(value ?? '').trim();
   const number=input.match(/^#?([1-9]\d{0,8})$/)?.[1];
   const repos=number ? projectRepos('review') : [];
@@ -103,6 +103,7 @@ export async function enqueueManual(value,urgent = false,selectedRepo,channelEve
   const pr=get('pr',key);
   if (!allowed(target.repo)) throw Error('请先在设置里添加该仓库');
   if (remote.state!=='open' || remote.draft) throw Error('只能审查开放且非 Draft 的 PR');
+  if (assigned && !remote.assignees?.some(user=>same(user.login,account.login))) throw Error('这个 PR 已不再分配给你');
   if (remote.base.repo.private && !settings().private) throw Error('请先允许审查私有仓库');
   if (same(remote.user.login,account.login)) throw Error('自己的 PR 请在「我的 PR」里处理');
   if (pr?.paused || blocked(remote.user.login)) throw Error('这个 PR 已暂停或作者已被忽略');

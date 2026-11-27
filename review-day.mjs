@@ -4,7 +4,7 @@ import { ciPlan, fullLabelFor } from './author-policy.mjs';
 import { changedLines } from './review-policy.mjs';
 import { enqueueManual, nextReview } from './review.mjs';
 import { reviewOrigin } from './review-origin.mjs';
-import { projectAllowed, validRepo } from './projects.mjs';
+import { projectAllowed, projectDays, validRepo } from './projects.mjs';
 import { get, list, put, log, settings, time } from './store.mjs';
 import { localConfig, repositoryPolicy, reviewDayPolicy, runtime } from './local-config.mjs';
 
@@ -16,6 +16,7 @@ const ciFailuresSet=new Set(['FAILURE','ERROR','TIMED_OUT','ACTION_REQUIRED','ST
 const ciPassingSet=new Set(['SUCCESS','NEUTRAL','SKIPPED']);
 const inFlight = new Set();
 const status = { running: false, discovering:false, error: '' };
+const assignedStatus = { running:false,error:'' };
 let discoverPending=false;
 const key = (repo, number) => repo.toLowerCase() + '#' + number;
 const eligibleProject = repo => projectAllowed(repo,'review');
@@ -126,7 +127,7 @@ async function targets(repo, cutoff) {
   return [...new Set(pages.flatMap(page=>page.items.map(item=>parsePR(item.html_url)?.number).filter(Boolean)))];
 }
 
-async function inspect(repo,numbers,now) {
+async function inspect(repo,numbers,now,assignee) {
   const [owner,name]=repo.split('/');
   const rows=[];
   let batchSize=10;
@@ -135,6 +136,7 @@ async function inspect(repo,numbers,now) {
     const aliases=batch.map(n=>`p${n}:pullRequest(number:${n}){
       number title url state isDraft createdAt updatedAt mergedAt mergedBy{login} additions deletions headRefOid baseRefName mergeable mergeStateStatus
       reviewDecision author{login} baseRepository{isPrivate}
+      ${assignee?'changedFiles assignees(first:100){nodes{login}}':''}
       labels(first:30){nodes{name}}
       commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){
         pageInfo{hasNextPage}
@@ -163,6 +165,7 @@ async function inspect(repo,numbers,now) {
     if (!result.data?.repository || result.errors?.length) throw Error('GitHub 未能读取 PR 状态');
     for (const row of Object.values(result.data.repository)) {
       if (!row || (row.baseRepository?.isPrivate && !settings().private)) continue;
+      if (assignee && (row.state!=='OPEN' || !row.assignees.nodes.some(user=>user.login.toLowerCase()===assignee))) continue;
       const size=changedLines(row);
       const small=size!==undefined && size<=lineLimit && Date.parse(row.createdAt)>=now-windowMs;
       const approved=hasBindingApproval(row);
@@ -185,11 +188,69 @@ async function inspect(repo,numbers,now) {
         ready:!row.isDraft && approved && merge==='clear' && mergeStatusReady && !fullMissing,
         state:row.state,ci,ciFailures,fullMissing,decision:row.reviewDecision,reviewers:recentReviewers(row,now),
         authorFollowup:authorFollowup(row,result.data.viewer?.login),
+        ...(assignee?{changedFiles:row.changedFiles}:{}),
         labels:row.labels?.nodes?.map(label=>label.name) || []});
     }
     offset+=batch.length;
   }
   return rows;
+}
+
+export function assignedRecommendation(row,now=Date.now()) {
+  if (row.stale) return 'unknown';
+  if (row.changedFiles===0) return 'empty';
+  if (row.ready && !row.authorFollowup && row.decision!=='CHANGES_REQUESTED') return 'merge';
+  const inactive=Date.parse(row.updated)<now-projectDays(row.repo)*86400000;
+  if (row.draft) return inactive?'inactiveDraft':'draft';
+  if (row.merge==='conflicting') return inactive?'inactiveConflict':'conflict';
+  if (row.ci==='failed') return 'failedCI';
+  if (row.authorFollowup || row.decision==='CHANGES_REQUESTED') return 'author';
+  if (row.ci==='pending') return 'pendingCI';
+  if (row.fullMissing) return 'full';
+  if (!row.approved) return 'review';
+  return 'blocked';
+}
+
+export function assignedPRSnapshot() {
+  const projects=projectList();
+  const board=get('assignedPRs','current');
+  const now=Date.now();
+  const rows=(board?.rows || []).filter(row=>projects.some(repo=>repo.toLowerCase()===row.repo.toLowerCase()) &&
+    (!row.private || settings().private)).map(row=>({...row,recommendation:assignedRecommendation(row,now),
+      reviewers:(row.reviewers || []).filter(reviewer=>Date.parse(reviewerActivityAt(reviewer))>=now-reviewerWindowMs)}));
+  return {rows,login:board?.login || '',configured:projects.length>0,lastSync:board?.at || '',...assignedStatus};
+}
+
+export async function syncAssignedPRs() {
+  const projects=projectList();
+  if (assignedStatus.running || !projects.length) return;
+  assignedStatus.running=true;
+  try {
+    const {login}=await viewer();
+    const assignee=login.toLowerCase();
+    const previous=get('assignedPRs','current');
+    const rows=[];
+    const failures=[];
+    for (const repo of projects) {
+      try {
+        const pages=await gh(`repos/${repo}/issues?state=open&assignee=${encodeURIComponent(login)}&per_page=100`,undefined,true);
+        const numbers=[...new Set(pages.flat().filter(issue=>issue.pull_request).map(issue=>issue.number))];
+        rows.push(...await inspect(repo,numbers,Date.now(),assignee));
+      } catch (error) {
+        failures.push(repo+' · '+error.message);
+        if (previous?.login===login) rows.push(...previous.rows.filter(row=>row.repo===repo).map(row=>({...row,stale:true})));
+      }
+    }
+    assignedStatus.error=failures.join(' · ');
+    const at=failures.length<projects.length?time():previous?.at || '';
+    put('assignedPRs','current',{login,rows,at});
+  } catch (error) {
+    assignedStatus.error=error.message;
+    const previous=get('assignedPRs','current');
+    if (previous) put('assignedPRs','current',{...previous,rows:previous.rows.map(row=>({...row,stale:true}))});
+  } finally {
+    assignedStatus.running=false;
+  }
 }
 
 function savedRows() {
