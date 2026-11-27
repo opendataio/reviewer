@@ -29,7 +29,7 @@ export function reviewDaySnapshot() {
   const projects=projectList();
   const board=get(boardBucket,'current');
   const slack=reviewDaySlackConfig();
-  const rows=(board?.rows || []).filter(row=>visibleSource(row,slack) && projects.some(repo=>repo.toLowerCase()===row.repo.toLowerCase()) &&
+  const rows=(board?.rows || []).filter(row=>!row.draft && visibleSource(row,slack) && projects.some(repo=>repo.toLowerCase()===row.repo.toLowerCase()) &&
     (!row.private || settings().private))
     .map(row=>({...row,small:row.changedLines!==undefined && row.changedLines<=lineLimit && Date.parse(row.created)>=cutoff,
       slackSource:inSlackWindow(row.slackSource,slack)?row.slackSource:undefined,
@@ -44,7 +44,7 @@ export function reviewDaySnapshot() {
 
 async function targets(repo, cutoff) {
   const results=await Promise.all(['created:>='+cutoff,'review:approved'].map(qualifier=>
-    gh('search/issues?q='+encodeURIComponent(`is:pr is:open repo:${repo} ${qualifier}`)+'&per_page=100',undefined,true)));
+    gh('search/issues?q='+encodeURIComponent(`is:pr is:open draft:false repo:${repo} ${qualifier}`)+'&per_page=100',undefined,true)));
   const pages=results.flat();
   if (pages.some(page=>page.incomplete_results)) throw Error('GitHub 搜索结果不完整');
   return [...new Set(pages.flatMap(page=>page.items.map(item=>parsePR(item.html_url)?.number).filter(Boolean)))];
@@ -118,7 +118,7 @@ export async function syncReviewDay(discover = true) {
         const numbers=[...new Set([...tracked.map(row=>row.number),...candidates])];
         for (const row of await inspect(repo,numbers,now)) {
           const previous=rows.get(row.id);
-          if (get('reviewDayRemoved',row.id) || (!previous && (row.state!=='OPEN' || (!row.small && !row.approved)))) continue;
+          if (get('reviewDayRemoved',row.id) || (!previous && (row.draft || row.state!=='OPEN' || (!row.small && !row.approved)))) continue;
           rows.set(row.id,{...previous,...row,
             githubSource:Boolean(previous?.githubSource || !previous?.slackSource || candidates.includes(row.number)),stale:false});
         }
@@ -251,8 +251,12 @@ export async function importReviewDaySlack({workspace,channel,links,through,comp
     const message=sources.get(row.id);
     const incoming=message?.source;
     if (!incoming || get('reviewDayRemoved',row.id) || (!previous && row.state!=='OPEN')) continue;
+    if (row.draft) {
+      if (previous) rows.set(row.id,{...previous,...row});
+      continue;
+    }
     rows.set(row.id,{...previous,...row,slackSource:inSlackWindow(previous?.slackSource,latest) && previous.slackSource.at>incoming.at?previous.slackSource:incoming});
-    if (row.state==='OPEN' && !row.draft && row.changedLines!==0) {
+    if (row.state==='OPEN' && row.changedLines!==0) {
       for (const [id,request] of requests.get(row.id) || []) {
         if (!get('reviewDaySlackWork',id)) put('reviewDaySlackWork',id,{id,workspace,channel,channelId:request.channelId,
           ts:request.ts,pr:row.id,url:row.url,head:row.head,at:request.source.at});
@@ -282,7 +286,8 @@ const activeSlackTask=(task,config)=>config.enabled && task.workspace===config.w
 export function reviewDaySlackOutbox() {
   const config=reviewDaySlackConfig();
   if (!config.enabled) return [];
-  return list('reviewDaySlackWork').filter(task=>activeSlackTask(task,config))
+  const rows=savedRows();
+  return list('reviewDaySlackWork').filter(task=>activeSlackTask(task,config) && !rows.get(task.pr)?.draft)
     .flatMap(task=>{
       const outcome=slackOutcome(task);
       const step=!task.seen?'seen':outcome && !task.replied?'reply':task.replied && !task.reacted?'react':

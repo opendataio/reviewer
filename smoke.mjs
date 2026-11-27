@@ -123,19 +123,22 @@ const window=reviewDaySlackConfig();
 assert.equal(window.startTime,'08:00');
 assert.equal(window.endTime,'08:00');
 assert.match(window.windowStart,/T00:00:00/);
-const boardRows=[1,2,3].map(number=>({id:repo+'#'+number,repo,number,
-  githubSource:number===3,slackSource:{channel:'reviews',workspace:'T1234',
-    at:new Date(Date.parse(window.windowStart)+(number===1?0:-1)).toISOString()}}));
+const boardRows=[1,2,3,4,5].map(number=>({id:repo+'#'+number,repo,number,draft:number>=4,
+  githubSource:number===3 || number===4,slackSource:{channel:'reviews',workspace:'T1234',
+    at:new Date(Date.parse(window.windowStart)+([2,3].includes(number)?-1:0)).toISOString()}}));
 store.put('reviewDayBoard','current',{rows:boardRows});
 const visible=reviewDaySnapshot().rows;
 assert.deepEqual(visible.map(row=>row.number),[1,3]);
 assert.equal(visible[0].slackSource.channel,'reviews');
 assert.equal(visible[1].slackSource,undefined);
+boardRows[3].draft=false;
+store.put('reviewDayBoard','current',{rows:boardRows});
+assert.deepEqual(reviewDaySnapshot().rows.map(row=>row.number),[1,3,4]);
 saveReviewDaySlack({enabled:true,workspace:'T1234',channel:'reviews',startTime:'09:30',endTime:'17:00'});
 assert.equal(reviewDaySlackConfig().startTime,'09:30');
 assert.equal(reviewDaySlackConfig().endTime,'17:00');
 assert.throws(()=>saveReviewDaySlack({enabled:true,workspace:'T1234',channel:'reviews',startTime:'29:30'}));
-checks.push('Slack window bounds, configuration, and source pruning');
+checks.push('Slack window bounds, configuration, source pruning, and draft exclusion');
 
 
 const network=createServer();
