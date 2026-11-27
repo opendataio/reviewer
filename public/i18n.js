@@ -27,6 +27,7 @@ const phrases = {
   '提醒作者查看 CI':'Ask author to check CI','已提醒作者查看 CI':'Asked the author to check CI',
   '当前 PR 没有已确认的 CI 失败':'No confirmed CI failure for this PR.','正在发送提醒':'Sending reminder',
   'PR 状态已变化，请先同步':'The PR status changed. Sync first.',
+  '免额度审查请求':'Requests without quota limit','Slack 优先 · 免额度':'Slack priority · No quota charge',
   '转入审查队列 · 免额度':'Queue for review · No quota charge','已转入审查队列 · 免额度':'Queued for review · No quota charge',
   '已转入审查队列':'Queued for review','这个 PR 当前无法转入审查队列':'This PR cannot be queued right now.',
   '近两周小 PR':'Small PRs from the past two weeks','已批准未合并':'Approved and unmerged',

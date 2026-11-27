@@ -206,8 +206,9 @@ try {
   assert.ok(Array.isArray(result.own));
   const preferences=await fetch(base+'/api/preferences',{method:'POST',
     headers:{'content-type':'application/json','x-reviewer-token':result.nonce},
-    body:JSON.stringify({reviewDaySort:'review',reviewDaySortReverse:true})});
+    body:JSON.stringify({filter:'quotaFree',reviewDaySort:'review',reviewDaySortReverse:true})});
   assert.equal(preferences.status,200);
+  assert.equal(store.settings().preferences.filter,'quotaFree');
   assert.equal(store.settings().preferences.reviewDaySort,'review');
   assert.equal(store.settings().preferences.reviewDaySortReverse,true);
   const csrf=await fetch(base+'/api/review-control',{method:'POST',body:JSON.stringify({mode:'running'})});

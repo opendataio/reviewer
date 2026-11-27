@@ -113,7 +113,7 @@ export async function enqueueManual(value,urgent = false,selectedRepo,channelEve
   if (channelEvent && size!==undefined && size>settings().autoReviewMaxLines) return false;
   if (pr?.head===remote.head.sha && (runningReviews.has(key) ||
       (channelEvent && ['queued','ready','quiet','author','approved'].includes(pr.phase) && signal?.kind==='reviewDaySlack') ||
-      (pr.phase==='queued' && signal?.kind==='manual' && (!urgent || manualPriority(pr))))) return channelEvent?signal.id:key;
+      (pr.phase==='queued' && signal?.kind==='manual' && (manualPriority(pr) || (!urgent && !channelEvent))))) return channelEvent?signal.id:key;
   const draft=get('draft',key);
   if (publishing.has(key) || (draft?.head===remote.head.sha && ['sending','uncertain'].includes(draft.state)))
     throw Error('请先核对上次发布结果');

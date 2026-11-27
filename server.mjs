@@ -181,7 +181,7 @@ async function route(action, input) {
     const update={...config.preferences};
     for (const [key,values] of Object.entries({language:['zh','en'],theme:['light','dark'],
       view:['queue','reviewDay','approvals','author','profile','identity','projects','activity','settings'],
-      filter:['all','automatic','deferred','oversize','reviewed','running','review','author','paused','complete'],
+      filter:['all','automatic','quotaFree','deferred','oversize','reviewed','running','review','author','paused','complete'],
       ownFilter:['all','needs','failedCI','conflict','prepared','paused','history'],reviewedFilter:['all','sent','quiet','removed'],
       reviewDayGroup:['all','small','approved','removed'],reviewDayMerge:['all','ready','clear','conflicting','unknown','ended'],
       reviewDaySort:['merge','source','size','pr','review','ci','updated']})) {

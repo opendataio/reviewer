@@ -68,6 +68,8 @@ Click a column header to sort and click it again to reverse the order. The defau
 
 New requests in the configured review channel can enter the priority review queue without a personal mention or a daily quota charge. The bridge acknowledges the message with 👀 before queueing. It replies in the original thread when the review finishes, then adds 💬. A published GitHub approval also gets ✅. Confirmed conflicts and PRs above the automatic size limit get a short status reply. Existing repository settings, review limits, and publishing mode still apply. The initial historical import only populates the board.
 
+Select **Requests without quota limit** in the review queue to see these requests and their outcomes while the PRs are still open. Review Day links admitted Slack requests directly to this view.
+
 The daily Slack window defaults to 08:00 through 08:00 the next day in the configured quota time zone. Edit **Start time** and **End time** to change it. Only messages in that window are read and displayed. Slack-only entries outside the window drop off the board. Entries also collected from GitHub stay under their GitHub source.
 
 **Analyze CI scope** uses the current PR file list and repository policy to suggest a validation scope. Check how your repository's skip label affects smoke coverage. Configure `repositoryPolicies.<repo>.skip.smokePattern` and `smokeBlockPattern` to specify the lightweight and full-validation boundaries. Before asking an author about conflicts or CI, Reviewer checks the current head and status.
