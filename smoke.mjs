@@ -117,7 +117,23 @@ history.changeReviewHistory({id:one.id,op:'restore'});
 assert.equal(history.reviewedRows([{...one,phase:'merged'}])[0].phase,'merged');
 checks.push('persisted review history, ordering, removal, restore, and sent receipts');
 
-const {reviewDaySlackConfig,reviewDaySnapshot,saveReviewDaySlack}=await import('./review-day.mjs');
+const {recentReviewers,reviewDaySlackConfig,reviewDaySnapshot,saveReviewDaySlack}=await import('./review-day.mjs');
+const lastWeek='2026-11-15T12:00:00Z';
+const recentReview='2026-11-26T08:00:00Z';
+const inlineComment='2026-11-26T09:00:00Z';
+const threadComment='2026-11-26T10:00:00Z';
+const review=(login,submittedAt,body='')=>({author:{login},submittedAt,body,url:'https://github.com/example/project/pull/1#pullrequestreview-1'});
+const comment=(login,createdAt,id)=>({author:{login},createdAt,url:'https://github.com/example/project/pull/1#'+id});
+const discussions=recentReviewers({author:{login:'owner'},reviews:{nodes:[review('owner',recentReview),review('bot[bot]',recentReview),
+  review('inactive',lastWeek),review('approval-only',recentReview),review('Reviewer',lastWeek,'Please update this'),
+  {...review('reviewer',recentReview),comments:{nodes:[comment('reviewer',inlineComment,'discussion_r1')]}}]},
+  comments:{nodes:[comment('Reviewer',threadComment,'issuecomment-1'),comment('bystander',threadComment,'issuecomment-2')]}},
+  Date.parse('2026-11-27T12:00:00Z'));
+assert.deepEqual(discussions.map(item=>[item.login,item.lastCommentAt,item.lastReviewAt]),[
+  ['Reviewer',threadComment,recentReview],['approval-only','',recentReview],
+]);
+assert.match(discussions[0].commentUrl,/#issuecomment-1$/);
+checks.push('recent reviewers, last comment links, and review-only fallback');
 saveReviewDaySlack({enabled:true,workspace:'T1234',channel:'reviews'});
 const window=reviewDaySlackConfig();
 assert.equal(window.startTime,'08:00');

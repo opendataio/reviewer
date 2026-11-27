@@ -32,6 +32,7 @@ const phrases = {
   '筛选合并状态':'Filter merge status','所有合并状态':'All merge statuses',
   '可合并':'Ready to merge','无冲突':'No conflicts','待核对':'Awaiting confirmation','审查状态':'Review status','下一步':'Next step',
   '还有修改请求':'Changes requested','还有合并条件待满足':'Merge requirements remain',
+  '上次评论':'Last comment','上次审查':'Last review','更多审查者':'More reviewers',
   '请作者解决冲突':'Ask author to resolve conflicts','已提醒作者 ↗':'View conflict reminder ↗',
   '去 GitHub 处理冲突 ↗':'Resolve conflicts on GitHub ↗','去 GitHub 合并 ↗':'Merge on GitHub ↗',
   '同步 Review Day':'Sync Review Day','正在同步 Review Day':'Syncing Review Day',

@@ -58,6 +58,8 @@ Use **Import PRs** to collect open PRs created in the last 14 days with up to 10
 
 Draft PRs are excluded from GitHub and Slack intake. A tracked PR is hidden while it is a draft and can reappear after it is marked ready for review.
 
+**Review status** shows reviewers active in the past seven days and links to each reviewer's latest comment. An approval or other submitted review without a comment uses the review timestamp instead. You can search the board by reviewer login.
+
 Click a column header to sort and click it again to reverse the order. The default order prioritizes PRs closest to merging. Use **Remove** on a row or select multiple rows with the checkboxes. Use **Removed** to restore entries. **Queue for review · No quota charge** moves a PR into the review queue with manual priority. GitHub is where you merge the PR.
 
 **Slack PR source** is off by default. Choose a configured workspace and channel, such as `pr-reviews`, turn on import, and save. A connected Slack bridge must supply the channel results to Reviewer. The page shows whether import is off, awaiting its first sync, or has synced, along with the last successful sync time. Look for `Slack: #pr-reviews` in the **Source** column. A PR found in Slack and on GitHub has both sources on the same row.

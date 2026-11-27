@@ -9,6 +9,7 @@ import { localConfig, repositoryPolicy, reviewDayPolicy, runtime } from './local
 
 const {days,lineLimit}=reviewDayPolicy;
 const windowMs = days * 86400000;
+const reviewerWindowMs = 7 * 86400000;
 const boardBucket = 'reviewDayBoard';
 const ciFailuresSet=new Set(['FAILURE','ERROR','TIMED_OUT','ACTION_REQUIRED','STARTUP_FAILURE']);
 const inFlight = new Set();
@@ -16,6 +17,38 @@ const status = { running: false, discovering:false, error: '' };
 let discoverPending=false;
 const key = (repo, number) => repo.toLowerCase() + '#' + number;
 const eligibleProject = repo => projectAllowed(repo,'review');
+const reviewerActivityAt = reviewer => reviewer.lastCommentAt > reviewer.lastReviewAt ? reviewer.lastCommentAt : reviewer.lastReviewAt;
+
+export function recentReviewers(row,now) {
+  const author=row.author?.login?.toLowerCase();
+  const reviewers=new Map();
+  const recordComment=(reviewer,comment)=>{
+    if (comment.createdAt && (!reviewer.lastCommentAt || comment.createdAt>reviewer.lastCommentAt)) {
+      reviewer.lastCommentAt=comment.createdAt;
+      reviewer.commentUrl=comment.url;
+    }
+  };
+  for (const review of row.reviews?.nodes || []) {
+    const id=review?.author?.login?.toLowerCase();
+    if (!id || id===author || id.endsWith('[bot]') || review.author.__typename==='Bot' || !review.submittedAt) continue;
+    const reviewer=reviewers.get(id) || {login:review.author.login,lastReviewAt:'',lastCommentAt:''};
+    if (review.submittedAt>reviewer.lastReviewAt) {
+      reviewer.lastReviewAt=review.submittedAt;
+      reviewer.reviewUrl=review.url;
+    }
+    if (review.body?.trim()) recordComment(reviewer,{createdAt:review.submittedAt,url:review.url});
+    for (const comment of review.comments?.nodes || []) {
+      if (comment?.author?.login?.toLowerCase()===id) recordComment(reviewer,comment);
+    }
+    reviewers.set(id,reviewer);
+  }
+  for (const comment of row.comments?.nodes || []) {
+    const reviewer=reviewers.get(comment?.author?.login?.toLowerCase());
+    if (reviewer) recordComment(reviewer,comment);
+  }
+  return [...reviewers.values()].filter(reviewer=>Date.parse(reviewerActivityAt(reviewer))>=now-reviewerWindowMs)
+    .sort((a,b)=>reviewerActivityAt(b).localeCompare(reviewerActivityAt(a)) || a.login.localeCompare(b.login));
+}
 
 function projectList() {
   const config=settings();
@@ -25,7 +58,8 @@ function projectList() {
 }
 
 export function reviewDaySnapshot() {
-  const cutoff=Date.now()-windowMs;
+  const now=Date.now();
+  const cutoff=now-windowMs;
   const projects=projectList();
   const board=get(boardBucket,'current');
   const slack=reviewDaySlackConfig();
@@ -33,6 +67,7 @@ export function reviewDaySnapshot() {
     (!row.private || settings().private))
     .map(row=>({...row,small:row.changedLines!==undefined && row.changedLines<=lineLimit && Date.parse(row.created)>=cutoff,
       slackSource:inSlackWindow(row.slackSource,slack)?row.slackSource:undefined,
+      reviewers:(row.reviewers || []).filter(reviewer=>Date.parse(reviewerActivityAt(reviewer))>=now-reviewerWindowMs),
       reminder:get('reviewDayConflict',reminderKey(row))?.url || '',
       ciReminder:get('reviewDayCI',reminderKey(row))?.url || '',
       canAnalyzeCI:Boolean(repositoryPolicy(row.repo)?.skip?.label && (row.state==='OPEN' || (!row.state && !row.stale))),
@@ -63,6 +98,10 @@ async function inspect(repo,numbers,now) {
         ... on StatusContext{context state}
       }}}}}}
       latestReviews(first:30){nodes{state commit{oid}}}
+      reviews(last:20,states:[COMMENTED,APPROVED,CHANGES_REQUESTED]){nodes{
+        author{login __typename} submittedAt url body comments(last:2){nodes{author{login} createdAt url}}
+      }}
+      comments(last:20){nodes{author{login} createdAt url}}
     }`).join('\n');
     const result=await gh('graphql',{query:`query{repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){${aliases}}}`});
     if (!result.data?.repository || result.errors?.length) throw Error('GitHub 未能读取 PR 状态');
@@ -86,7 +125,8 @@ async function inspect(repo,numbers,now) {
         created:row.createdAt,updated:row.updatedAt,head:row.headRefOid,baseRef:row.baseRefName,changedLines:size,
         private:row.baseRepository?.isPrivate===true,draft:row.isDraft,small,approved:Boolean(approved),merge,
         ready:!row.isDraft && approved && merge==='clear' && row.mergeStateStatus==='CLEAN' && !fullMissing && ci!=='failed',
-        state:row.state,ci,ciFailures,fullMissing,decision:row.reviewDecision,labels:row.labels?.nodes?.map(label=>label.name) || []});
+        state:row.state,ci,ciFailures,fullMissing,decision:row.reviewDecision,reviewers:recentReviewers(row,now),
+        labels:row.labels?.nodes?.map(label=>label.name) || []});
     }
   }
   return rows;

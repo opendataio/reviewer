@@ -497,7 +497,14 @@ function reviewDayPage() {
     const slackURL=/^https:\/\/[a-zA-Z0-9-]+\.slack\.com\/archives\/[CG][A-Z0-9]+\/p\d+$/.test(source?.url || '')?escape(source.url):'';
     const tracked=state.pullRequests.find(item=>item.id===row.id && item.head===row.head);
     const queued=tracked && ['queued','checking','ready'].includes(tracked.phase) && state.quotaExempt.includes(row.id);
-    return `<tr data-search="${searchable(row,source && 'slack:#'+source.channel,source && 'slack:'+source.channel,source?.name)}">
+    const reviewers=row.reviewers || [];
+    const recentReviews=reviewers.map(item=>{
+      const url=github(item.commentUrl || item.reviewUrl);
+      const at=when(item.lastCommentAt || item.lastReviewAt);
+      return `<div class="description"><strong data-no-translate>@${escape(item.login)}</strong> ·
+        ${item.lastCommentAt?'上次评论':'上次审查'} ${url?`<a href="${url}" target="_blank" rel="noreferrer">${at} ↗</a>`:at}</div>`;
+    });
+    return `<tr data-search="${searchable(row,source && 'slack:#'+source.channel,source && 'slack:'+source.channel,source?.name,...reviewers.map(item=>'@'+item.login))}">
       <td><input type="checkbox" data-review-day-select="${escape(row.id)}" aria-label="${escape(label(row))}" ${reviewDaySelection.has(row.id)?'checked':''}></td>
       <td><a class="pr-title" href="${link}" target="_blank" rel="noreferrer" data-no-translate>${escape(row.title)} ↗</a>
         <div class="pr-meta">${escape(label(row))}${row.author?' · @'+escape(row.author):''} · ${escape(row.baseRef)}</div>
@@ -507,7 +514,8 @@ function reviewDayPage() {
       <td>${row.changedLines ?? '—'}</td>
       <td>${row.approved?'<span class="chip approved">已批准</span>':'待审查'}
         ${row.draft?'<span class="chip draftPR">Draft PR</span>':''}
-        ${row.decision==='CHANGES_REQUESTED'?'<div class="pr-meta">还有修改请求</div>':''}</td>
+        ${row.decision==='CHANGES_REQUESTED'?'<div class="pr-meta">还有修改请求</div>':''}
+        ${recentReviews.slice(0,3).join('')}${recentReviews.length>3?`<details><summary>更多审查者</summary>${recentReviews.slice(3).join('')}</details>`:''}</td>
       <td><span class="chip ${kind}">${status}</span>${!row.stale && row.approved && !row.ready && row.merge==='clear' && !row.draft?
         `<div class="description">${row.fullMissing?'缺少 full 标签':'还有合并条件待满足'}</div>`:''}</td>
       <td><span class="chip ${row.ci==='failed'?'error':row.ci==='passed'?'watching':'checking'}">${{failed:'CI 失败',passed:'CI 通过',pending:'CI 进行中',unknown:'CI 待核对'}[row.ci] || 'CI 待核对'}</span>
