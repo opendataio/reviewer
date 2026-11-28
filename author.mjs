@@ -283,6 +283,19 @@ async function git(cwd,args,timeout = 120000) {
   return (await run('git',[...gitArgs,...args],{cwd,env:gitEnv,timeout,maxBuffer:5*1024*1024})).stdout.trim();
 }
 const remoteURL = repo => 'https://github.com/'+repo+'.git';
+export function authorFetchFailure(error, branch) {
+  const stderr=readOutput(error.stderr).trim();
+  const permanent=/authentication failed|could not read (?:username|password)|repository not found|couldn.t find remote ref|permission denied|(?:error|HTTP)[: ]+(?:401|403|404)\b|certificate (?:problem|verification failed)/i;
+  const reason=stderr.split('\n').find(line=>/^(?:fatal:|error:|remote:)/i.test(line)) || stderr.split('\n')[0];
+  const detail=branch+(reason?' · '+reason:error.killed?' · Git 拉取超时':'');
+  return Object.assign(Error(detail,{cause:error}),{authorKind:'fetch',retryable:!permanent.test(stderr)});
+}
+async function fetchAuthorBranch(directory,repo,branch) {
+  try { await git(directory,['-c','http.lowSpeedLimit=1024','-c','http.lowSpeedTime=45',
+    'fetch','--no-tags',remoteURL(repo),'refs/heads/'+branch],600000); }
+  catch(error) { throw authorFetchFailure(error,branch); }
+}
+const unresolvedConflict = message => Object.assign(Error(message),{authorKind:'conflict'});
 const blockedPath = /(^|\/)(?:AGENTS\.md|CODEOWNERS|\.git|\.env(?:\..*)?|\.pre-commit-config\.yaml)(?:$|\/)/i;
 const validPath = path => typeof path==='string' && path.length<=250 && !isAbsolute(path) &&
   path.split('/').every(piece=>piece && piece!=='.' && piece!=='..') && !blockedPath.test(path) && !/[\\\r\n\0]/.test(path);
@@ -785,10 +798,10 @@ async function prepare(pr, options) {
   const directory=await mkdtemp(join(roots,'pr-'+pr.number+'-'));
   set(pr.id,{workspace:directory});
   await git(directory,['init','--quiet']);
-  await git(directory,['fetch','--no-tags',remoteURL(pr.repo),'refs/heads/'+pr.baseRef]);
+  await fetchAuthorBranch(directory,pr.repo,pr.baseRef);
   const base=await git(directory,['rev-parse','FETCH_HEAD']);
   if (base!==pr.baseSha) throw updatedBase();
-  await git(directory,['fetch','--no-tags',remoteURL(pr.headRepo),'refs/heads/'+pr.headRef]);
+  await fetchAuthorBranch(directory,pr.headRepo,pr.headRef);
   if (await git(directory,['rev-parse','FETCH_HEAD'])!==pr.head) throw Error('作者分支提交已经更新');
   await git(directory,['checkout','--quiet','--detach',pr.head]);
   const origin=await git(directory,['merge-base',base,pr.head]);
@@ -807,17 +820,21 @@ async function prepare(pr, options) {
           const batch=conflicts.slice(offset,offset+4);
           const context=await filesIn(directory,batch,true);
           const unsupported=batch.filter(path=>!Object.hasOwn(context,path));
-          if (unsupported.length) throw Error('无法自动读取冲突文件 · '+unsupported.join('、'));
+          if (unsupported.length) throw unresolvedConflict('无法自动读取冲突文件 · '+unsupported.join('、'));
           if (!editablePhase(pr)) throw Error('PR 已暂停');
           const result=await model(settings(),'author',authorPrompt,{task:'Resolve this rebase conflict',files:context});
           const changed=await changes(directory,result.edits,context);
-          if (changed.length!==batch.length) throw Error('rebase 冲突需要本人处理 · '+batch.join('、'));
+          if (changed.length!==batch.length) throw unresolvedConflict('rebase 冲突需要本人处理 · '+batch.join('、'));
           for (const name of changed) if (conflictMarker.test(await readFile(join(directory,name),'utf8')))
-            throw Error('rebase 冲突尚未处理完整 · '+name);
+            throw unresolvedConflict('rebase 冲突尚未处理完整 · '+name);
         }
         await git(directory,['add','--',...conflicts]);
         try { await git(directory,['-c','merge.conflictStyle=diff3','rebase','--continue']); break; }
-        catch {if (attempt===3) throw Error('rebase 尚有冲突，已保留现场');}
+        catch {if (attempt===3) {
+          const remaining=await git(directory,['diff','--name-only','--diff-filter=U']);
+          if (remaining) throw unresolvedConflict('rebase 尚有冲突，已保留现场');
+          throw Error('Git 未能完成 rebase');
+        }}
       }
     }
     set(pr.id,{conflictFiles:[]});
@@ -866,8 +883,16 @@ function actionFingerprint(pr) {
   return JSON.stringify([4,pr.head,pr.baseSha,pr.baseRef,Boolean(pr.conflict),Boolean(pr.behind),(pr.feedback || []).map(x=>x.id).sort(),checkFingerprint(pr.checks)]);
 }
 const authorHold = (pr, kind, detail = '') => ({kind,detail,fingerprint:actionFingerprint(pr)});
+const legacyFetch = pr => /^Command failed: git .*\bfetch --no-tags\b/.test(pr.intervention?.detail || pr.error || pr.lastAction || '');
+export function authorFetchRetry(pr,mode) {
+  if (mode!=='auto' || pr.paused || pr.protectedIntent || !pr.canPush || (pr.autoCount||0)>=4) return false;
+  if (legacyFetch(pr)) return true;
+  return Boolean(pr.fetchRetry?.fingerprint===actionFingerprint(pr) && pr.nextAttempt);
+}
 export function authorAttention(pr,mode) {
   if (pr.paused || ['paused','old','closed','private','disabled'].includes(pr.phase)) return null;
+  if (authorFetchRetry(pr,mode)) return null;
+  if (legacyFetch(pr) || (pr.nextAttempt && pr.fetchRetry?.fingerprint===actionFingerprint(pr))) return {kind:'fetch',detail:pr.baseRef};
   if (pr.intervention?.fingerprint===actionFingerprint(pr)) return pr.intervention;
   if (pr.phase==='error') return {kind:'operation',detail:pr.error};
   if (pr.protectedIntent && (pr.conflict || pr.feedback?.length)) return {kind:'protected'};
@@ -967,7 +992,7 @@ export async function runAuthor(id, action, automatic = false) {
       }
     }
     if (action!=='rebase' && !(hasConflict(pr) || (allowRebase && pr.behind)) && !pr.feedback.length && !actionable.length) {
-      set(id,{phase:'watching',lastAction:logs.length?'已完成 CI 归因':'暂无需要处理的改动'});
+      set(id,{phase:'watching',fetchRetry:null,lastAction:logs.length?'已完成 CI 归因':'暂无需要处理的改动'});
       return;
     }
     const candidate=await prepare(pr,{rebase:action==='rebase',allowRebase,logs:actionable});
@@ -975,7 +1000,7 @@ export async function runAuthor(id, action, automatic = false) {
     const kind=candidate.unchanged?(hasConflict(pr)?'conflict':'noFix'):
       candidate.protectedChange || candidate.manualPatch?'patchScope':
       candidate.validation?.testStatus==='unavailable'?'tests':null;
-    set(id,{candidate,phase:candidate.unchanged?'needs':'prepared',lastAction:candidate.note,
+    set(id,{candidate,phase:candidate.unchanged?'needs':'prepared',lastAction:candidate.note,fetchRetry:null,
       intervention:kind?authorHold(pr,kind,candidate.note):null});
     log(candidate.unchanged ? '自己的 PR 暂无可自动发布的补丁' : '自己的 PR 候选补丁已验证',id);
     if (automatic && !kind && settings().authorMode==='auto') {
@@ -983,11 +1008,16 @@ export async function runAuthor(id, action, automatic = false) {
     }
   } catch(error) {
     const problem=readableNote(error.message);
-    const retry=error.retryable || /GitHub (?:429|5\d\d|超时|请求失败)|GitHub REST 配额/.test(problem);
+    const fingerprint=actionFingerprint(pr);
+    const fetch=error.authorKind==='fetch';
+    const attempts=(pr.fetchRetry?.fingerprint===fingerprint ? pr.fetchRetry.attempts : 0)+1;
+    const retryFetch=fetch && error.retryable && automatic && attempts<3;
+    const retryOther=!fetch && (error.retryable || /GitHub (?:429|5\d\d|超时|请求失败)|GitHub REST 配额/.test(problem));
     if (permission(pr)) {
       set(id,{phase:'error',error:problem,lastAction:problem,
-        intervention:authorHold(pr,hasConflict(pr)?'conflict':'operation',problem),
-        ...(retry?{checked:'',nextAttempt:Date.now()+5*60000}:{})});
+        intervention:retryFetch?null:authorHold(pr,error.authorKind || 'operation',problem),
+        fetchRetry:retryFetch?{fingerprint,attempts}:null,
+        ...((retryFetch || retryOther)?{checked:'',nextAttempt:Date.now()+5*60000}:{nextAttempt:0})});
     }
     log('自己的 PR 操作暂未完成 · '+problem,id);
     if (!automatic) throw error;
@@ -1010,8 +1040,8 @@ export async function nextAuthor() {
       await runAuthor(resume.id,'repair',true).catch(()=>{});
       return;
     }
-    const eligible=pullRequests.filter(pr=>pr.canPush && pr.checked && ['needs','error'].includes(pr.phase) && (pr.autoCount||0)<4 &&
-      (actionFingerprint(pr)!==pr.attempt || (pr.nextAttempt && pr.nextAttempt<=now) ||
+    const eligible=pullRequests.filter(pr=>pr.canPush && pr.checked && (['needs','error'].includes(pr.phase) || legacyFetch(pr)) && (pr.autoCount||0)<4 &&
+      (legacyFetch(pr) || actionFingerprint(pr)!==pr.attempt || (pr.nextAttempt && pr.nextAttempt<=now) ||
         (pr.nextCIAttempt && pr.nextCIAttempt<=now && pr.checks.length && !pr.behind && !hasConflict(pr))));
     const candidate=eligible.find(hasConflict) ||
       eligible.find(pr=>pr.checks.length || pr.feedback.length || pr.behind);

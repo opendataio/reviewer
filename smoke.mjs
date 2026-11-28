@@ -59,7 +59,7 @@ updateReviewDayReport({id:finalReport.id,status:'published',url:setupWindow.dest
 assert.equal(queueReviewDayReport(false,'viewer',end+1000).status,'published');
 store.del('reviewDayBoard','window');
 checks.push('explicit Review Day window, daylight saving validation and durable report receipts');
-const {authorAttention}=await import('./author.mjs');
+const {authorAttention,authorFetchFailure,authorFetchRetry}=await import('./author.mjs');
 const unresolved={phase:'needs',canPush:true,ciScopeKnown:true,feedback:[],checks:[],
   ciDiagnosis:{checks:[{name:'Required build',logState:'read',conclusion:{origin:'unknown'}}]}};
 assert.equal(authorAttention(unresolved,'auto').kind,'ci');
@@ -69,6 +69,19 @@ assert.equal(authorAttention({...unresolved,canPush:false,conflict:true},'auto')
 assert.equal(authorAttention({...unresolved,ciScopeKnown:false},'auto').kind,'ciScope');
 assert.equal(authorAttention({...unresolved,ciDiagnosis:{checks:[{name:'CI',conclusion:{origin:'base',action:'hold'}}]}},'auto'),null);
 assert.equal(authorAttention({...unresolved,phase:'prepared',candidate:{validation:{testStatus:'unavailable'}}},'auto').kind,'tests');
+const oldFetch={...unresolved,phase:'error',baseRef:'dev',conflict:true,
+  intervention:{kind:'conflict',detail:'Command failed: git -c core.hooksPath=/dev/null fetch --no-tags https://github.com/example/project.git refs/heads/dev'}};
+assert.equal(authorFetchRetry(oldFetch,'auto'),true);
+assert.equal(authorFetchRetry({...oldFetch,paused:true},'auto'),false);
+assert.equal(authorAttention(oldFetch,'auto'),null);
+assert.equal(authorAttention(oldFetch,'observe').kind,'fetch');
+const fetchTimeout=authorFetchFailure({killed:true},'dev');
+assert.equal(fetchTimeout.message,'dev · Git 拉取超时');
+assert.equal(fetchTimeout.authorKind,'fetch');
+assert.equal(fetchTimeout.retryable,true);
+const fetchDenied=authorFetchFailure({stderr:'fatal: Authentication failed'},'dev');
+assert.equal(fetchDenied.retryable,false);
+assert.match(fetchDenied.message,/Authentication failed/);
 checks.push('author attention distinguishes queued work, paused PRs, and decisions requiring the owner');
 const {ciReminderText,incidentIdentity}=await import('./ci-incidents.mjs');
 const {compareBuildkiteFailurePriority}=await import('./author-ci-policy.mjs');

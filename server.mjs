@@ -5,7 +5,7 @@ import { get, list, put, record, del, log, settings, time } from './store.mjs';
 import { status, poll, nextReview, activeReviews, enqueueManual, regenerate, publish, saveDraft, saveFeedback, confirmHumanComment, learningProposalVisible, learn, onSlack } from './review.mjs';
 import { actorAllowed, githubId, saveIdentity, removeIdentity, recentSlackProfiles, refreshSlackProfiles } from './identity.mjs';
 import { checkedProject, projectAllowed } from './projects.mjs';
-import { authorStatus, authorAttention, pollAuthor, nextAuthor, pauseOwn, applyLabels, runAuthor } from './author.mjs';
+import { authorStatus, authorAttention, authorFetchRetry, pollAuthor, nextAuthor, pauseOwn, applyLabels, runAuthor } from './author.mjs';
 import { activityFloor, newestTrigger, trackingTrigger, quota, inRange, reviewQueue, setReviewMode } from './review.mjs';
 import { backfillReviewHistory, reviewedRows, changeReviewHistory } from './review-history.mjs';
 import { checkRate, viewer } from './github.mjs';
@@ -75,8 +75,11 @@ function snapshot() {
   const own = list('own').map(pr=>{
     const phase=pr.paused?'paused':pr.phase!=='closed' && pr.remoteUpdated<activityFloor(pr.repo)?'old':
       !projectAllowed(pr.repo,'author')?'disabled':pr.phase;
-    const attention=authorStatus.running===pr.id?null:authorAttention({...pr,phase},config.authorMode);
-    return {...pr,phase,attention,candidate:pr.candidate && {...pr.candidate,directory:undefined},workspace:undefined};
+    const mode=config.authorEnabled?config.authorMode:'observe';
+    const attention=authorStatus.running===pr.id?null:authorAttention({...pr,phase},mode);
+    const retryingFetch=authorStatus.running!==pr.id && !['closed','disabled','old','private'].includes(phase) &&
+      authorFetchRetry(pr,mode);
+    return {...pr,phase,attention,retryingFetch,candidate:pr.candidate && {...pr.candidate,directory:undefined},workspace:undefined};
   });
   const budget=quota();
   const eligible=reviewQueue();

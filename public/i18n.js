@@ -1,4 +1,5 @@
 const phrases = {
+  'Git 拉取失败':'Git fetch failed','Git 拉取待重试':'Waiting to retry Git fetch','Git 拉取超时':'Git fetch timed out',
   '需要你介入':'Needs your attention','等待自动处理':'Queued for maintenance','冲突需要你处理':'Conflict needs your input',
   '需要你判断如何修改':'Needs a decision on the fix','候选改动需要你确认':'Patch needs your approval',
   '本机测试环境未就绪':'Local test environment unavailable','自动维护遇到问题':'Automatic maintenance failed',
