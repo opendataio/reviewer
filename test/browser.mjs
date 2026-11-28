@@ -226,6 +226,23 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   await send('Page.reload');
   await until(async()=>JSON.stringify(await dateValues())===expectedDates);
   assert.equal(await syncDisabled(),true);
+  const ownDate=new Date().toISOString();
+  const own={repo,headRef:'feature',remoteUpdated:ownDate,phase:'needs',ciScopeKnown:true,canPush:true,conflict:true,feedback:[]};
+  put('config','settings',{...config.defaults,authorMode:'auto'});
+  put('own',repo+'#6',{...own,id:repo+'#6',number:6,title:'Still queued'});
+  put('own',repo+'#7',{...own,id:repo+'#7',number:7,title:'Needs CI access',ciScopeKnown:false});
+  await evaluate('fixtureRefresh()');
+  await evaluate("document.querySelector('[data-tab=author]').click()");
+  const authorRows=()=>evaluate("Array.from(document.querySelectorAll('tr[data-pr-search]'), row=>row.textContent)");
+  assert.ok((await authorRows()).some(row=>row.includes('Still queued') && row.includes('Queued for maintenance')));
+  assert.ok((await authorRows()).some(row=>row.includes('Needs CI access') && row.includes('Needs your attention')));
+  await evaluate(`(() => {
+    const field=document.querySelector('#own-filter');
+    field.value='needs';
+    field.dispatchEvent(new Event('change',{bubbles:true}));
+  })()`);
+  assert.equal((await authorRows()).length,1);
+  assert.match((await authorRows())[0],/Could not verify required CI checks/);
   const humanUrl='https://github.com/example/project/pull/1#issuecomment-1';
   put('humanComment',humanUrl,{id:humanUrl,url:humanUrl,at});
   await evaluate('fixtureRefresh()');
@@ -237,7 +254,7 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   await evaluate("document.querySelector('[data-action=human-comment-remove]').click()");
   await until(()=>evaluate("!document.querySelector('[data-action=human-comment-remove]')"));
   assert.match(await evaluate("document.querySelector('#content').textContent"),/No confirmed comments yet/);
-  console.log('PASS: focused search defers updates, the workspace time zone is stable, the connection notice recovers, auto-merge badges are filterable, and confirmed review samples can be removed');
+  console.log('PASS: focused search defers updates, the workspace time zone is stable, the connection notice recovers, auto-merge and author attention filters work, and confirmed review samples can be removed');
 } finally {
   socket?.close();
   for (const child of children) {

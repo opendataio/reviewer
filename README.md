@@ -118,7 +118,7 @@ Run `mcp.mjs` with Node.js as a custom MCP connector and give it `REVIEWER_CONFI
 
 ## My PRs
 
-**My PRs** tracks PRs you authored and shows reviewer feedback, failed CI, conflicts, how far a branch is behind, and suggested labels. Author maintenance starts in observe mode. You can pause maintenance for each PR.
+**My PRs** tracks PRs you authored and shows reviewer feedback, failed CI, conflicts, how far a branch is behind, and suggested labels. Author maintenance starts in observe mode. You can pause maintenance for each PR. In automatic mode, conflicts take priority. The **Needs your attention** status explains work that needs a decision, including unresolved conflicts, ambiguous feedback, and CI that cannot be attributed confidently.
 
 Candidate patches are prepared in an isolated local checkout. Publishing verifies the diff and each commit's DCO, targets a separate fork branch owned by the signed-in user, uses the original head SHA as a push lease, and sends a short English reply after the push is confirmed. Automatic maintenance allows up to four automatic pushes in a repair chain. It requires a passing `pre-commit run --all-files` and the repository's pytest environment for affected Python tests.
 
@@ -126,7 +126,7 @@ Configure labels and full builds in `repositoryPolicies`. Full build status uses
 
 Reviewer reads the available GitHub Actions logs for failed jobs. Add a read-only Buildkite token in **Connections & settings** or as `BUILDKITE_API_TOKEN`. For macOS TLS proxies, Buildkite requests use both Node's default CAs and the system trust store. A Buildkite retry requires build write access.
 
-Reviewer compares each failing check with runs on the target branch and other PRs. It retries a clear transient failure once per commit and check when the original job supports retry. It attempts a fix on the PR when the target branch passes and the failure points to the PR's changes. A shared failure can lead to a separate draft fix when the same failure reproduces on the target branch, the focused test passes with a small fix, and local checks pass. Conflict repair uses the current base and rechecks both branch heads before publishing. After a rebase it waits for CI on the new head before making more fixes.
+Reviewer compares each failing check with runs on the target branch and other PRs. It retries a clear transient failure once per commit and check when the original job supports retry. It attempts a fix on the PR when the target branch passes and the failure points to the PR's changes. A shared failure can lead to a separate draft fix when the same failure reproduces on the target branch, the focused test passes with a small fix, and local checks pass. Conflict repair uses the current base and rechecks both branch heads before publishing. After a rebase, it verifies the new head and uses CI evidence from that head. Only required CI failures enter the repair workflow. Automatic review-feedback repairs are limited to five files and 100 changed lines. Larger repairs and changes to GitHub workflows or actions are presented for review.
 
 ## Local service and mobile access
 

@@ -59,6 +59,17 @@ updateReviewDayReport({id:finalReport.id,status:'published',url:setupWindow.dest
 assert.equal(queueReviewDayReport(false,'viewer',end+1000).status,'published');
 store.del('reviewDayBoard','window');
 checks.push('explicit Review Day window, daylight saving validation and durable report receipts');
+const {authorAttention}=await import('./author.mjs');
+const unresolved={phase:'needs',canPush:true,ciScopeKnown:true,feedback:[],checks:[],
+  ciDiagnosis:{checks:[{name:'Required build',logState:'read',conclusion:{origin:'unknown'}}]}};
+assert.equal(authorAttention(unresolved,'auto').kind,'ci');
+assert.equal(authorAttention({...unresolved,paused:true},'auto'),null);
+assert.equal(authorAttention({...unresolved,ciDiagnosis:null,conflict:true},'auto'),null);
+assert.equal(authorAttention({...unresolved,canPush:false,conflict:true},'auto').kind,'branch');
+assert.equal(authorAttention({...unresolved,ciScopeKnown:false},'auto').kind,'ciScope');
+assert.equal(authorAttention({...unresolved,ciDiagnosis:{checks:[{name:'CI',conclusion:{origin:'base',action:'hold'}}]}},'auto'),null);
+assert.equal(authorAttention({...unresolved,phase:'prepared',candidate:{validation:{testStatus:'unavailable'}}},'auto').kind,'tests');
+checks.push('author attention distinguishes queued work, paused PRs, and decisions requiring the owner');
 const {ciReminderText,incidentIdentity}=await import('./ci-incidents.mjs');
 const {compareBuildkiteFailurePriority}=await import('./author-ci-policy.mjs');
 const prCI={id:repo+'#1',repo,head:'first'};

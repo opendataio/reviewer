@@ -479,7 +479,24 @@ function settingsPage() {
 }
 const fullStatus = {waiting:'等 Full Build',running:'Full Build 运行中',passed:'Full Build 通过',failed:'Full Build 失败',
   incomplete:'Full Build 不完整',draft:'Draft，等待 Full Build',unknown:'Full Build 待核对'};
-const authorNeedsAttention=pr=>['needs','prepared','error'].includes(pr.phase);
+const authorNeedsAttention=pr=>Boolean(pr.attention);
+const authorAttentionText={
+  conflict:'冲突需要你处理',noFix:'需要你判断如何修改',patchScope:'候选改动需要你确认',
+  tests:'本机测试环境未就绪',operation:'自动维护遇到问题',branch:'分支无法由 Reviewer 更新',
+  limit:'已达本轮自动修复上限',ci:'CI 需要你核对',ciScope:'无法确认哪些 CI 是必需的',
+  candidate:'候选补丁待你发布',manual:'有待你处理的改动',protected:'专项验证需要你处理',
+};
+function authorIntervention(pr) {
+  const item=pr.attention;
+  if (!item) return '';
+  return `<span class="chip author">需要你介入</span><div class="description">${authorAttentionText[item.kind]}
+    ${item.detail?`<div>${escape(item.detail)}</div>`:''}</div>`;
+}
+function authorPhase(pr) {
+  if (pr.attention) return authorIntervention(pr);
+  if (pr.phase==='needs' && state.config.authorMode==='auto') return '<span class="chip reviewing">等待自动处理</span>';
+  return chip(pr.phase);
+}
 const authorConflict=pr=>pr.conflict ?? pr.merge==='DIRTY';
 const ciEvidenceStatus={read:'已读取日志',retry:'日志暂不可用，将重试',unavailable:'日志不可访问',
   unconfigured:'Buildkite 尚未连接',unsupported:'此 CI 来源暂无日志接入'};
@@ -491,15 +508,15 @@ function authorPage() {
   const all=state.own.filter(x=>matchesProject(x) && !['old','closed','disabled'].includes(x.phase));
   const filters={all:'全部',needs:'等我处理',failedCI:'失败检查',conflict:'有冲突',prepared:'候选已验证',paused:'已暂停',history:'已关闭或超期'};
   const result=ownFilter==='history'?state.own.filter(x=>matchesProject(x) && ['old','closed','disabled'].includes(x.phase)):
-    all.filter(x=>ownFilter==='all' || x.phase===ownFilter || (ownFilter==='needs' && authorNeedsAttention(x)) ||
+    all.filter(x=>ownFilter==='all' || (ownFilter==='needs'?authorNeedsAttention(x):x.phase===ownFilter) ||
       (ownFilter==='failedCI' && x.checks?.length) || (ownFilter==='conflict' && authorConflict(x)));
   const rows=result.sort((a,b)=>b.remoteUpdated.localeCompare(a.remoteUpdated)).map(pr=>`<tr ${searchAttributes(pr,{author:state.status.login,
-    githubState:pr.phase==='closed'?'closed':'open',source:'github',conflict:authorConflict(pr),
+    githubState:pr.phase==='closed'?'closed':'open',phase:pr.attention?'needs':pr.phase==='needs'?'queued':pr.phase,source:'github',conflict:authorConflict(pr),
     merge:authorConflict(pr)?'conflicting':pr.mergeable==='MERGEABLE'?'clear':undefined,
     ci:pr.checks?.length?'failed':pr.checksPending?'pending':undefined})}>
     <td><button class="link-button pr-title" data-action="own-detail" data-id="${escape(pr.id)}">${escape(pr.title)}</button>
     <div class="pr-meta">${escape(label(pr))} · ${escape(pr.headRef || '')}</div></td>
-    <td>${chip(pr.phase)}</td><td>${pr.checks?.length?`<div class="description">${pr.checks.length} · 失败检查</div>`:''}
+    <td>${authorPhase(pr)}</td><td>${pr.checks?.length?`<div class="description">${pr.checks.length} · 失败检查</div>`:''}
     ${escape(pr.full?fullStatus[pr.full.state]:pr.checksPending?'等 CI':pr.checks?.length?'':'—')}</td>
     <td>${authorConflict(pr)?'<span class="chip error">有冲突</span>':pr.behind?'落后基线':'—'}</td>
     <td>${when(pr.remoteUpdated)}</td><td><div class="row-actions">${action('详情','own-detail',pr.id,'ghost')}
@@ -544,7 +561,7 @@ function authorDetail(key) {
     ${active && candidate?.head && candidate.source===pr.head && candidate.base===pr.baseSha? action('发布候选补丁','own-publish',key,'primary'):''}</div>
     <p class="description">${escape(pr.headRef)} · ${escape(pr.head?.slice(0,8))}${(pr.approved||pr.decision==='APPROVED')?' · 已批准':''}
     ${authorConflict(pr)?' · 有冲突':(pr.merge==='BEHIND'||pr.behind)?' · 落后基线':''}</p>
-    ${pr.error?`<div class="notice">${escape(pr.error)}</div>`:''}
+    ${pr.attention?`<div class="notice">${authorIntervention(pr)}</div>`:pr.error?`<div class="notice">${escape(pr.error)}</div>`:''}
     ${pr.lastAction?`<p class="description">${escape(pr.lastAction)}</p>`:''}
     ${pr.full?`<p>${external(pr.full.url,fullStatus[pr.full.state] || 'Full Build')}</p>`:''}
     ${list('当前标签',(pr.labels||[]).map(escape))}

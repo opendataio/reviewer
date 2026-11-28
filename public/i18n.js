@@ -1,4 +1,11 @@
 const phrases = {
+  '需要你介入':'Needs your attention','等待自动处理':'Queued for maintenance','冲突需要你处理':'Conflict needs your input',
+  '需要你判断如何修改':'Needs a decision on the fix','候选改动需要你确认':'Patch needs your approval',
+  '本机测试环境未就绪':'Local test environment unavailable','自动维护遇到问题':'Automatic maintenance failed',
+  '分支无法由 Reviewer 更新':'Reviewer cannot update this branch','已达本轮自动修复上限':'Automatic repair limit reached',
+  'CI 需要你核对':'CI needs your input','无法确认哪些 CI 是必需的':'Could not verify required CI checks',
+  '候选补丁待你发布':'Candidate ready for you to publish','有待你处理的改动':'Changes need your input',
+  '专项验证需要你处理':'Special-purpose PR needs your input','候选补丁需要本人审核':'The candidate patch needs your approval',
   '建议自动合并':'Auto-merge suggested','已开启自动合并':'Auto-merge enabled',
   '本人评论样本':'Your review examples','本人确认':'Confirmed by you','取消确认':'Remove confirmation',
   '历史学习只使用你确认过的本人评论。请粘贴 GitHub 评论或审查的链接。':'Learning from history uses only comments you confirm as yours. Paste a GitHub comment or review link.',
