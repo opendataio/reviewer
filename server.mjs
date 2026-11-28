@@ -223,7 +223,7 @@ async function route(action, input) {
       view:['queue','reviewDay','assigned','approvals','author','failedCI','profile','identity','projects','activity','settings'],
       filter:['all','automatic','quotaFree','deferred','oversize','reviewed','running','review','author','paused','complete'],
       ownFilter:['all','needs','failedCI','conflict','prepared','paused','history'],reviewedFilter:['all','sent','quiet','removed'],
-      reviewDayGroup:['all','small','approved','removed'],reviewDayMerge:['all','ready','clear','conflicting','unknown','ended'],
+      reviewDayGroup:['all','small','approved','autoMerge','removed'],reviewDayMerge:['all','ready','clear','conflicting','unknown','ended'],
       reviewDaySort:['merge','source','size','pr','review','ci','updated'],
       assignedGroup:['all','merge','close','wait'],assignedSort:['recommendation','pr','size','review','merge','ci','updated'],
       ciIncidentFilter:['all','flaky','failure','unknown']})) {

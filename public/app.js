@@ -289,9 +289,10 @@ function searchAttributes(pr,options) {
   searchRows.set(pr.id,index);
   return `data-pr-search="${escape(pr.id)}" data-search="${escape(index.text)}"`;
 }
+const boardAutoMerge = row => row.state==='OPEN' && !row.stale ? row.autoMerge : undefined;
 function boardSearch(row,source,assignees) {
   return {source,assignees,conflict:row.merge==='conflicting',approved:row.approved && !row.stale,
-    ready:row.ready && !row.stale,
+    ready:row.ready && !row.stale,autoMerge:boardAutoMerge(row),
     phase:row.stale?'stale':row.draft?'draft':row.authorFollowup || row.decision==='CHANGES_REQUESTED'?'author':
       row.approved?'approved':row.state==='OPEN'?'reviewer':row.state?.toLowerCase(),
     extra:[row.slackSource?.name,row.slackSource && 'slack:'+row.slackSource.channel,
@@ -696,7 +697,10 @@ function boardReviewStatus(row) {
 function boardMergeStatus(row) {
   const status=boardEnded(row)?row.state==='MERGED'?'已合并':'已关闭':row.stale?'待核对':row.ready?'可合并':mergeStates[row.merge];
   const kind=boardEnded(row)?'closed':row.stale||row.merge==='unknown'?'checking':row.ready?'approved':row.merge==='conflicting'?'error':'watching';
-  return `<span class="chip ${kind}">${status}</span>${!row.stale && row.approved && !row.ready && row.merge==='clear' && !row.draft?
+  const autoMerge=boardAutoMerge(row);
+  const advice=autoMerge==='suggested'?'<span class="chip watching">建议自动合并</span>':
+    autoMerge==='enabled'?'<span class="chip approved">已开启自动合并</span>':'';
+  return `<span class="chip ${kind}">${status}</span>${advice?`<div>${advice}</div>`:''}${autoMerge!=='suggested' && !row.stale && row.approved && !row.ready && row.merge==='clear' && !row.draft?
         `<div class="description">${row.fullMissing?'缺少 full 标签':'还有合并条件待满足'}</div>`:''}`;
 }
 function boardCIStatus(row) {
@@ -753,15 +757,17 @@ function reviewDayPage() {
   const projects=board.rows.filter(matchesProject);
   const live=projects.filter(row=>!row.removed);
   const removed=projects.filter(row=>row.removed);
-  const groups={all:'全部',small:'近两周小 PR',approved:'已批准未合并',removed:'已移除'};
+  const groups={all:'全部',small:'近两周小 PR',approved:'已批准未合并',autoMerge:'建议自动合并',removed:'已移除'};
   const sortKey=Object.hasOwn(boardSortOptions,reviewDaySort)?reviewDaySort:'merge';
   const header=boardSortHeader('review-day-sort',sortKey,reviewDaySortReverse);
-  const inGroup=reviewDayGroup==='removed'?removed:live.filter(row=>reviewDayGroup==='all' || row[reviewDayGroup]);
+  const suggested=live.filter(row=>boardAutoMerge(row)==='suggested');
+  const inGroup=reviewDayGroup==='removed'?removed:reviewDayGroup==='autoMerge'?suggested:
+    live.filter(row=>reviewDayGroup==='all' || row[reviewDayGroup]);
   const rows=inGroup.filter(row=>reviewDayMerge==='all' || (reviewDayMerge==='ended'?boardEnded(row):
     !boardEnded(row) && (reviewDayMerge==='ready'?row.ready:row.merge===reviewDayMerge)))
     .sort((a,b)=>boardSortOptions[sortKey](a,b)*(reviewDaySortReverse?-1:1) || boardMergeRank(b)-boardMergeRank(a) ||
       b.updated.localeCompare(a.updated) || a.id.localeCompare(b.id));
-  const counts={all:live.length,small:live.filter(row=>row.small).length,approved:live.filter(row=>row.approved).length,removed:removed.length};
+  const counts={all:live.length,small:live.filter(row=>row.small).length,approved:live.filter(row=>row.approved).length,autoMerge:suggested.length,removed:removed.length};
   const tabs=Object.entries(groups).map(([id,name])=>action(name+' '+counts[id],'review-day-group',id,reviewDayGroup===id?'primary':'')).join('');
   const select=`<select id="review-day-merge" aria-label="筛选合并状态">${Object.entries(mergeStates).map(([id,name])=>
     `<option value="${id}" ${reviewDayMerge===id?'selected':''}>${name}</option>`).join('')}</select>`;

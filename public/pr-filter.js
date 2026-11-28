@@ -1,6 +1,6 @@
 const qualifiers={repo:'仓库',author:'作者',reviewer:'审查者',assignee:'负责人',base:'目标分支',label:'标签',
   is:'PR 状态',status:'Reviewer 状态',ci:'CI',merge:'合并状态',source:'来源',recommendation:'建议',result:'审查结果'};
-const commonlyUsed={is:['open','closed','merged','draft','approved','conflict','mergeable','running','quota-free'],
+const commonlyUsed={is:['open','closed','merged','draft','approved','conflict','mergeable','running','quota-free','auto-merge-suggested','auto-merge-enabled'],
   ci:['passed','failed','pending','none','unknown'],merge:['clear','conflicting','unknown'],
   source:['github','slack','manual','assigned']};
 const normalize=value=>String(value ?? '').toLowerCase();
@@ -57,6 +57,7 @@ export function indexPR(pr,options={}) {
   const disposition=merged===true?'merged':githubState;
   const is=[disposition,draft===true?'draft':draft===false?'ready-for-review':'',approved?'approved':'',paused?'paused':'',
     fields.conflict?'conflict':'',fields.ready?'mergeable':'',fields.quotaFree?'quota-free':'',
+    fields.autoMerge==='suggested'?'auto-merge-suggested':'',fields.autoMerge==='enabled'?'auto-merge-enabled':'',
     fields.running?'running':'',phase==='queued'?'queued':''].filter(Boolean);
   const record={repo,author,base:baseRef,label:labels,reviewer:reviewers?.map(item=>item.login),assignee:assignees,is,status:phase,
     ci:fields.ci,merge:fields.merge,source:fields.source,recommendation,result};

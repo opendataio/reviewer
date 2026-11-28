@@ -41,6 +41,12 @@ try {
       labels:['needs review'],merge:'clear',ci:'passed'},
   ]});
   seed('Original title');
+  put('reviewDayBoard','current',{at,rows:[
+    {id:repo+'#4',repo,number:4,title:'Ready after CI',url:'https://github.com/'+repo+'/pull/4',updated:at,state:'OPEN',
+      merge:'clear',ci:'pending',approved:true,autoMerge:'suggested'},
+    {id:repo+'#5',repo,number:5,title:'Auto-merge already enabled',url:'https://github.com/'+repo+'/pull/5',updated:at,state:'OPEN',
+      merge:'clear',ci:'pending',approved:true,autoMerge:'enabled'},
+  ]});
   const summary={background:'Background',changes:'Changes',validation:'Validation'};
   const approvalId=repo+'#2';
   put('approval',approvalId,{id:approvalId,repo,number:2,head:'fixture-head',title:'Approved fixture',summary:{en:summary,zh:summary},checked:at});
@@ -170,6 +176,22 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   assert.equal(jira.project,'ENG');
   assert.equal(jira.issueType,'Bug');
   await evaluate("document.querySelector('[data-tab=reviewDay]').click()");
+  const boardRows=()=>evaluate("Array.from(document.querySelectorAll('tr[data-pr-search]:not([hidden])'), row=>row.textContent)");
+  assert.ok((await boardRows()).some(text=>text.includes('Auto-merge suggested')));
+  assert.ok((await boardRows()).some(text=>text.includes('Auto-merge enabled')));
+  await evaluate("document.querySelector('[data-action=review-day-group][data-id=autoMerge]').click()");
+  assert.equal((await boardRows()).length,1);
+  assert.match((await boardRows())[0],/Ready after CI/);
+  await until(()=>fetch(base+'/api/state').then(r=>r.json()).then(s=>s.config.preferences.reviewDayGroup==='autoMerge'));
+  await evaluate("document.querySelector('[data-action=review-day-group][data-id=all]').click()");
+  await evaluate(`(() => {
+    const field=document.querySelector('#queue-search');
+    field.value='is:auto-merge-enabled';
+    field.dispatchEvent(new Event('input',{bubbles:true}));
+  })()`);
+  assert.equal((await boardRows()).length,1);
+  assert.match((await boardRows())[0],/Auto-merge already enabled/);
+  await evaluate("document.querySelector('[data-action=clear-search]').click()");
   const windowForm='[data-form=review-day-window]';
   const syncDisabled=()=>evaluate("document.querySelector('[data-action=review-day-sync]').disabled");
   const dateValues=()=>evaluate(`Array.from(document.querySelectorAll('${windowForm} fieldset :is(input,select)'), field=>field.value)`);
@@ -215,7 +237,7 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   await evaluate("document.querySelector('[data-action=human-comment-remove]').click()");
   await until(()=>evaluate("!document.querySelector('[data-action=human-comment-remove]')"));
   assert.match(await evaluate("document.querySelector('#content').textContent"),/No confirmed comments yet/);
-  console.log('PASS: focused search defers updates, the workspace time zone is stable, the connection notice recovers, and confirmed review samples can be removed');
+  console.log('PASS: focused search defers updates, the workspace time zone is stable, the connection notice recovers, auto-merge badges are filterable, and confirmed review samples can be removed');
 } finally {
   socket?.close();
   for (const child of children) {

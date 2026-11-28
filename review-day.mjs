@@ -31,6 +31,15 @@ export function mergeReady({draft,approved,merge,mergeState,ci,fullMissing,decis
     mergeState==='UNSTABLE' && ['passed','none'].includes(ci);
 }
 
+export function autoMergeAdvice({state,draft,enabled,canEnable,approved,merge,mergeState,ci,fullMissing,decision,authorFollowup}) {
+  if (state!=='OPEN') return '';
+  if (enabled) return 'enabled';
+  if (!draft && canEnable===true && approved && decision==='APPROVED' && merge==='clear' &&
+      ['BLOCKED','UNSTABLE'].includes(mergeState) && ci==='pending' && !fullMissing && !authorFollowup)
+    return 'suggested';
+  return '';
+}
+
 export function authorFollowup(row, login) {
   const reviewer=login?.toLowerCase();
   const author=row.author?.login?.toLowerCase();
@@ -143,7 +152,7 @@ async function inspect(repo,numbers,now,assignee,isActive=()=>true) {
     const batch=numbers.slice(offset,offset+batchSize);
     const aliases=batch.map(n=>`p${n}:pullRequest(number:${n}){
       number title url state isDraft createdAt updatedAt mergedAt mergedBy{login} additions deletions headRefOid baseRefName mergeable mergeStateStatus
-      reviewDecision author{login} baseRepository{isPrivate}
+      reviewDecision viewerCanEnableAutoMerge autoMergeRequest{enabledAt} author{login} baseRepository{isPrivate}
       ${assignee?'changedFiles assignees(first:100){nodes{login}}':''}
       labels(first:30){nodes{name}}
       commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){
@@ -185,6 +194,8 @@ async function inspect(repo,numbers,now,assignee,isActive=()=>true) {
       const rollup=commit?.oid===row.headRefOid?commit?.statusCheckRollup:null;
       const {ci,ciFailures}=requiredReviewDayCI(rollup);
       const followup=authorFollowup(row,result.data.viewer?.login);
+      const autoMerge=autoMergeAdvice({state:row.state,draft:row.isDraft,enabled:Boolean(row.autoMergeRequest),canEnable:row.viewerCanEnableAutoMerge,
+        approved,merge,mergeState:row.mergeStateStatus,ci,fullMissing,decision:row.reviewDecision,authorFollowup:followup});
       rows.push({id:key(repo,row.number),repo,number:row.number,title:row.title,url:row.url,author:row.author?.login,
         created:row.createdAt,updated:row.updatedAt,mergedAt:row.mergedAt,mergedBy:row.mergedBy?.login,
         reviewEvents:(row.reviews?.nodes || []).filter(review=>review?.submittedAt && review.author?.login)
@@ -194,7 +205,7 @@ async function inspect(repo,numbers,now,assignee,isActive=()=>true) {
         private:row.baseRepository?.isPrivate===true,draft:row.isDraft,small,approved:Boolean(approved),merge,
         ready:mergeReady({draft:row.isDraft,approved,merge,mergeState:row.mergeStateStatus,ci,fullMissing,
           decision:row.reviewDecision,authorFollowup:followup}),
-        state:row.state,ci,ciFailures,fullMissing,decision:row.reviewDecision,reviewers:recentReviewers(row,now),
+        state:row.state,ci,ciFailures,fullMissing,autoMerge,decision:row.reviewDecision,reviewers:recentReviewers(row,now),
         authorFollowup:followup,
         ...(assignee?{changedFiles:row.changedFiles}:{}),
         labels:row.labels?.nodes?.map(label=>label.name) || []});

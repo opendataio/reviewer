@@ -1,4 +1,5 @@
 const phrases = {
+  '建议自动合并':'Auto-merge suggested','已开启自动合并':'Auto-merge enabled',
   '本人评论样本':'Your review examples','本人确认':'Confirmed by you','取消确认':'Remove confirmation',
   '历史学习只使用你确认过的本人评论。请粘贴 GitHub 评论或审查的链接。':'Learning from history uses only comments you confirm as yours. Paste a GitHub comment or review link.',
   'GitHub 评论链接':'GitHub comment link','这是我发的':'I wrote this','还没有确认过的本人评论。':'No confirmed comments yet.',

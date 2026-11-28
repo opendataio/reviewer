@@ -202,7 +202,7 @@ history.changeReviewHistory({id:one.id,op:'restore'});
 assert.equal(history.reviewedRows([{...one,phase:'merged'}])[0].phase,'merged');
 checks.push('persisted review history, ordering, removal, restore, and sent receipts');
 
-const {assignedRecommendation,authorFollowup,bindingApproval,hasBindingApproval,mergeReady,recentReviewers,requiredReviewDayCI,
+const {assignedRecommendation,autoMergeAdvice,authorFollowup,bindingApproval,hasBindingApproval,mergeReady,recentReviewers,requiredReviewDayCI,
   importReviewDaySlack,reviewDaySlackConfig,reviewDaySlackOutbox,reviewDaySlackReceipt,reviewDaySnapshot,saveReviewDaySlack,
   syncReviewDay}=await import('./review-day.mjs');
 const clean={approved:true,merge:'clear',mergeState:'CLEAN',ci:'passed'};
@@ -213,6 +213,19 @@ for (const blocked of [{decision:'CHANGES_REQUESTED'},{authorFollowup:{url:'thre
 }
 assert.equal(mergeReady({...clean,mergeState:'UNSTABLE'}),true);
 assert.equal(mergeReady({...clean,mergeState:'UNSTABLE',ci:'unknown'}),false);
+const waitingToMerge={...clean,state:'OPEN',mergeState:'BLOCKED',ci:'pending',decision:'APPROVED',canEnable:true};
+assert.equal(autoMergeAdvice(waitingToMerge),'suggested');
+for (const blocker of [{canEnable:false},{approved:false},{decision:'CHANGES_REQUESTED'},{ci:'failed'},{ci:'unknown'},
+  {ci:'passed'},{merge:'conflicting'},{mergeState:'BEHIND'},{draft:true},{authorFollowup:{}},{fullMissing:true}]) {
+  assert.equal(autoMergeAdvice({...waitingToMerge,...blocker}),'');
+}
+assert.equal(autoMergeAdvice({...waitingToMerge,enabled:true,canEnable:false}),'enabled');
+assert.equal(autoMergeAdvice({...waitingToMerge,state:'MERGED',enabled:true}),'');
+const autoMergeFilter=compilePRFilter('is:open is:auto-merge-suggested -ci:failed');
+assert.equal(autoMergeFilter(indexPR({...waitingToMerge,autoMerge:'suggested'})),true);
+assert.equal(autoMergeFilter(indexPR({...waitingToMerge,autoMerge:'enabled'})),false);
+assert.equal(compilePRFilter('is:auto-merge-enabled')(indexPR({...waitingToMerge,autoMerge:'enabled'})),true);
+checks.push('auto-merge suggestions require current approval, pending required checks, and GitHub eligibility');
 const adviceTime=Date.parse('2026-11-27T12:00:00Z');
 const assignedRow={repo,updated:'2026-11-26T12:00:00Z',changedFiles:2,ready:true,approved:true,merge:'clear',ci:'passed'};
 const advice=overrides=>assignedRecommendation({...assignedRow,...overrides},adviceTime);

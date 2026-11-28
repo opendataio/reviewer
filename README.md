@@ -72,7 +72,7 @@ Draft PRs are excluded from GitHub and Slack intake. A tracked PR is hidden whil
 
 **Review status** shows reviewers active in the past seven days and links to each reviewer's latest comment. An approval or other submitted review without a comment uses the review timestamp instead. You can search the board by reviewer login.
 
-Review Day uses the checks GitHub marks as required for each PR. Optional check failures do not affect the CI column, merge readiness, or author reminders.
+Review Day uses the checks GitHub marks as required for each PR. Optional check failures do not affect the CI column, merge readiness, or author reminders. The board suggests auto-merge for approved PRs with pending required checks and no known review or merge blockers. Use **Auto-merge suggested** or `is:auto-merge-suggested` to find them. `is:auto-merge-enabled` finds PRs with auto-merge already enabled on GitHub. Both badges are informational.
 
 **Cumulative trends** uses the same daily window as Slack intake and the selected project. Each series counts a PR once per window, starting in the hour of its first qualifying event. Approval counts require GitHub confirmation that the reviewer can push to the base repository. The personal approval line excludes approvals marked as automated by Reviewer. The Slack chart tracks each PR's first share in the window, first completed review after sharing, and merge after sharing. Submitted GitHub reviews and completed local reviews both count. Toggle any series and hover or use the arrow keys to read cumulative totals by hour.
 
