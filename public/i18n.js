@@ -1,4 +1,13 @@
 const phrases = {
+  '本人评论样本':'Your review examples','本人确认':'Confirmed by you','取消确认':'Remove confirmation',
+  '历史学习只使用你确认过的本人评论。请粘贴 GitHub 评论或审查的链接。':'Learning from history uses only comments you confirm as yours. Paste a GitHub comment or review link.',
+  'GitHub 评论链接':'GitHub comment link','这是我发的':'I wrote this','还没有确认过的本人评论。':'No confirmed comments yet.',
+  '已取消评论确认':'Comment confirmation removed','已确认是你的评论':'Confirmed as your comment',
+  '请粘贴 GitHub PR 评论或审查的链接':'Paste a link to a GitHub PR comment or review',
+  '这个仓库未启用审查':'Review is disabled for this repository','未启用私有仓库学习':'Private repository learning is disabled',
+  '这条评论由 Reviewer 发布':'Reviewer posted this comment',
+  '找不到本账号发布的有正文评论':'Could not find a comment with text from this account',
+  '没有已确认的本人评论可学习':'No confirmed comments to learn from',
   '时间窗口与报告':'Window and reports','时区':'Time zone','例如 Asia/Shanghai':'For example, Asia/Shanghai',
   '开始日期和时间':'Start date and time','结束日期和时间':'End date and time','报告规范 Wiki':'Report instructions Wiki',
   '日期':'Date','小时':'Hour','分钟':'Minute',

@@ -60,9 +60,9 @@ Set `runtime.codexCatalogPath` or `models` to populate the Codex model picker. A
 - Automatic publishing sends actionable feedback in English and can approve a fully reviewed PR when the evidence supports it. Merge conflicts and failed required checks block automatic approval. If there is nothing useful to publish and approval is uncertain, Reviewer saves the outcome without posting.
 - **Reviewed PRs** shows review outcomes and comment links. You can filter published comments, reorder rows, remove entries, or restore them under **Removed**.
 
-Reviewer uses a hidden marker and GitHub review metadata to identify its comments. It excludes identified automatic reviews from profile learning. On follow-up reviews it can resolve a thread it started when the current diff verifies the fix. Threads with unmarked comments from the account stay with the human reviewer. Draft mode displays suggested resolutions for confirmation.
+Reviewer identifies its GitHub posts using hidden markers, review metadata, and available local publication receipts. Required CI and Review Day reminders are identified the same way. On follow-up reviews it can resolve a thread it started when the current diff verifies the fix. Threads with unmarked comments from the account stay with the human reviewer. Draft mode displays suggested resolutions for confirmation.
 
-Use **Review profile** to edit rules and accept or reject suggestions. Feedback such as **Tone fits** or **Save correction** helps tune the profile. Use **Approval brief** to read the PR background, changes, and validation in English and Chinese. Summaries distinguish author-reported testing from GitHub check evidence.
+Use **Review profile** to edit rules and accept or reject suggestions. For historical learning, paste a GitHub comment or review link under **Your review examples** and select **I wrote this**. Reviewer skips unconfirmed comments and edited samples until you confirm them. Feedback such as **Tone fits** or **Save correction** helps tune the profile. Use **Approval brief** to read the PR background, changes, and validation in English and Chinese. Summaries distinguish author-reported testing from GitHub check evidence.
 
 ## Review Day
 

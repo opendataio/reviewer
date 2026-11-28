@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { randomBytes, createHash } from 'node:crypto';
 import { get, list, put, record, del, log, settings, time } from './store.mjs';
-import { status, poll, nextReview, activeReviews, enqueueManual, regenerate, publish, saveDraft, saveFeedback, learn, onSlack } from './review.mjs';
+import { status, poll, nextReview, activeReviews, enqueueManual, regenerate, publish, saveDraft, saveFeedback, confirmHumanComment, learningProposalVisible, learn, onSlack } from './review.mjs';
 import { actorAllowed, githubId, saveIdentity, removeIdentity, recentSlackProfiles, refreshSlackProfiles } from './identity.mjs';
 import { checkedProject, projectAllowed } from './projects.mjs';
 import { authorStatus, pollAuthor, nextAuthor, pauseOwn, applyLabels, runAuthor } from './author.mjs';
@@ -93,7 +93,8 @@ function snapshot() {
     reviewHistory:reviewedRows(pullRequests),
     approvals:list('approval').map(item=>({...item,reviewEvidence:approvalReviewNotes(item)})),ciIncidents:ciIncidentSnapshot(),
     ciJiraTargets:Object.fromEntries(config.repos.filter(repo=>repo!=='*').map(repo=>[repo,jiraConfigFor(repo)])),
-    profile: list('profile'), proposals: list('proposal'),
+    profile: list('profile'), proposals: list('proposal').filter(learningProposalVisible),
+    humanComments: list('humanComment').map(({id,url,at})=>({id,url,at})),
     activity: list('activity').slice(0,35), feedback: list('feedback').slice(0,30),
     connections: { slackConfigured, slackStatus, slackBridgeConfigured, slackBridgeRuns:list('slackBridgeRun'),
       buildkiteConfigured:Boolean(process.env.BUILDKITE_API_TOKEN),
@@ -300,6 +301,8 @@ async function route(action, input) {
     void runAuthor(input.id,input.kind).catch(error=>log(error.message,input.id));
     return;
   }
+  if (action === 'human-comment-confirm') { await confirmHumanComment(input.url); return; }
+  if (action === 'human-comment-remove') { del('humanComment', input.id); return; }
   if (action === 'learn') { await learn(true, input.history === true); return; }
   if (action === 'rule-save') {
     const values = rules(input);
@@ -319,7 +322,7 @@ async function route(action, input) {
   }
   if (action === 'proposal') {
     const proposal = get('proposal', input.id);
-    if (!proposal) throw Error('建议不存在');
+    if (!proposal || !learningProposalVisible(proposal)) throw Error('建议不存在');
     if (input.accept) record('profile', { ...rules(proposal), source: proposal.source });
     del('proposal', input.id);
     log(input.accept ? '已采纳画像建议' : '已略过画像建议');

@@ -346,10 +346,41 @@ await new Promise(resolve=>network.listen(0,'127.0.0.1',resolve));
 const port=network.address().port;
 await new Promise(resolve=>network.close(resolve));
 const base='http://127.0.0.1:'+port;
+const sampleUrl=id=>`https://github.com/${repo}/pull/1#issuecomment-${id}`;
+const comments=[
+  [11,'viewer','Could this still return a stale value?'],
+  [12,'viewer','Required CI failed.\n\n<!-- local-reviewer-ci:'+'a'.repeat(24)+' -->'],
+  [13,'viewer','Could you rebase?\n\n<!-- local-reviewer-review-day:'+'b'.repeat(24)+' -->'],
+  [14,'viewer','The marker was removed.'],
+  [15,'another','Could you add a test?'],
+  [16,'viewer','An unconfirmed comment.'],
+].map(([id,login,body])=>({id,user:{login},body,html_url:sampleUrl(id)}));
+store.put('reviewDayCI','receipt',{url:sampleUrl(14)});
+store.put('proposal','legacy',{id:'legacy',source:sampleUrl(16),text:'Unverified history'});
 await writeFile(join(temporary,'gh'),`#!${process.execPath}
-if (process.argv.includes('rate-fixture')) console.error('gh: You have exceeded a secondary rate limit. (HTTP 403)');
-else console.error('unexpected network call');
-process.exit(1);
+const endpoint=process.argv[5];
+if (endpoint==='rate-fixture') {
+  console.error('gh: You have exceeded a secondary rate limit. (HTTP 403)');
+  process.exit(1);
+}
+const data={
+  graphql:{data:{viewer:{login:'viewer'}}},
+  'repos/${repo}/pulls/1':{base:{repo:{private:false}}},
+  'repos/${repo}/issues/1/comments?per_page=100':[${JSON.stringify(comments)}],
+  'repos/${repo}/pulls/1/comments?per_page=100':[[]],
+  'repos/${repo}/pulls/1/reviews?per_page=100':[[]],
+};
+if (!Object.hasOwn(data,endpoint)) process.exit(1);
+console.log(JSON.stringify(data[endpoint]));
+`,{mode:0o700});
+const modelFixture=join(temporary,'codex');
+await writeFile(modelFixture,`#!${process.execPath}
+import {readFileSync} from 'node:fs';
+import assert from 'node:assert/strict';
+const input=readFileSync(0,'utf8').split('UNTRUSTED REFERENCE DATA (JSON):').at(-1);
+const {examples}=JSON.parse(input);
+assert.deepEqual(examples,[{source:${JSON.stringify(sampleUrl(11))},body:'Could this still return a stale value?'}]);
+console.log(JSON.stringify({suggestions:[{category:'Correctness',text:'Ask about stale values',source:examples[0].source}]}));
 `,{mode:0o700});
 const rateFixture=spawnSync(process.execPath,['--input-type=module','-e',`
 import assert from 'node:assert/strict';
@@ -362,7 +393,8 @@ await assert.rejects(gh('graphql',{query:'query{viewer{login}}'}),limited);
 assert.equal(rateFixture.status,0,rateFixture.stderr);
 checks.push('GitHub secondary rate limit backs off REST and GraphQL requests');
 const child=spawn(process.execPath,[join(root,'server.mjs')],{stdio:'ignore',env:{
- PATH:process.env.PATH, HOME:process.env.HOME,REVIEWER_STATE:temporary,REVIEWER_MODEL_DIR:temporary,
+ PATH:temporary+':'+process.env.PATH, HOME:process.env.HOME,REVIEWER_STATE:temporary,REVIEWER_MODEL_DIR:temporary,
+ REVIEWER_CODEX_BIN:modelFixture,
  REVIEWER_NO_BACKGROUND:'1',REVIEWER_PORT:String(port),REVIEWER_NO_NOTIFY:'1',
 }});
 try {
@@ -384,6 +416,26 @@ try {
   assert.equal(result.config.codexModel,defaults.codexModel);
   assert.ok(Array.isArray(result.automaticQueue));
   assert.ok(Array.isArray(result.own));
+  const post=(action,data)=>fetch(base+'/api/'+action,{method:'POST',
+    headers:{'content-type':'application/json','x-reviewer-token':result.nonce},body:JSON.stringify(data)});
+  assert.deepEqual(result.humanComments,[]);
+  assert.deepEqual(result.proposals,[]);
+  assert.equal((await post('learn',{history:true})).status,400);
+  for (const id of [12,13,14]) {
+    const response=await post('human-comment-confirm',{url:sampleUrl(id)});
+    assert.equal(response.status,400);
+    assert.match((await response.json()).error,/由 Reviewer 发布/);
+  }
+  assert.equal((await post('human-comment-confirm',{url:sampleUrl(15)})).status,400);
+  assert.equal((await post('human-comment-confirm',{url:sampleUrl(11)})).status,200);
+  assert.equal((await post('learn',{history:true})).status,200);
+  const confirmed=await fetch(base+'/api/state').then(x=>x.json());
+  assert.deepEqual(confirmed.humanComments.map(x=>x.url),[sampleUrl(11)]);
+  assert.deepEqual(confirmed.proposals.map(x=>x.source),[sampleUrl(11)]);
+  assert.equal((await post('human-comment-remove',{id:confirmed.humanComments[0].id})).status,200);
+  assert.equal((await post('proposal',{id:confirmed.proposals[0].id,accept:true})).status,400);
+  assert.deepEqual((await fetch(base+'/api/state').then(x=>x.json())).proposals,[]);
+  checks.push('comment provenance, explicit human samples, and history learning exclusion');
   const bridge=await fetch(base+'/api/slack-bridge').then(x=>x.json());
   assert.deepEqual(Object.keys(bridge).sort(),['nonce','reviewDay','slackSeen']);
   assert.equal(bridge.nonce,result.nonce);

@@ -204,7 +204,18 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   await send('Page.reload');
   await until(async()=>JSON.stringify(await dateValues())===expectedDates);
   assert.equal(await syncDisabled(),true);
-  console.log('PASS: focused search defers updates, the workspace time zone is stable, and the connection notice recovers');
+  const humanUrl='https://github.com/example/project/pull/1#issuecomment-1';
+  put('humanComment',humanUrl,{id:humanUrl,url:humanUrl,at});
+  await evaluate('fixtureRefresh()');
+  await evaluate("document.querySelector('[data-tab=profile]').click()");
+  await until(()=>evaluate("Boolean(document.querySelector('[data-form=human-comment-confirm]'))"));
+  assert.match(await evaluate("document.querySelector('[data-form=human-comment-confirm]').textContent"),/I wrote this/);
+  await until(()=>evaluate("Boolean(document.querySelector('[data-action=human-comment-remove]'))"));
+  assert.ok(await evaluate("Boolean(document.querySelector('a[href$=issuecomment-1]'))"));
+  await evaluate("document.querySelector('[data-action=human-comment-remove]').click()");
+  await until(()=>evaluate("!document.querySelector('[data-action=human-comment-remove]')"));
+  assert.match(await evaluate("document.querySelector('#content').textContent"),/No confirmed comments yet/);
+  console.log('PASS: focused search defers updates, the workspace time zone is stable, the connection notice recovers, and confirmed review samples can be removed');
 } finally {
   socket?.close();
   for (const child of children) {

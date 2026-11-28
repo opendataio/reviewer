@@ -401,10 +401,20 @@ function profile() {
   const entries = state.profile.map(rule => `<div class="rule"><span class="tag">${escape(rule.category)}</span>
     <div><p data-no-translate>${escape(rule.text)}</p><small>${ruleSource(rule.source)}${rule.edited?' · 已编辑':''}</small></div>
     <div class="actions">${action('编辑','rule',rule.id)}${action('删除','delete-rule',rule.id,'ghost danger')}</div></div>`).join('');
+  const samples=(state.humanComments || []).map(item=>`<div class="rule">
+    <span class="tag">本人确认</span><div>${ruleSource(item.url)}<small>${when(item.at)}</small></div>
+    <div class="actions">${action('取消确认','human-comment-remove',item.id,'ghost')}</div></div>`).join('');
   return hero('审查画像','调整替身如何判断、措辞和跟进。',action('＋ 添加规则','rule','','primary')) +
     `<section class="panel"><div class="panel-heading"><h2>学习建议 ${state.proposals.length || ''}</h2>
     <div class="actions">${action('学习历史','learn-history')}${action('学习反馈','learn-feedback')}</div></div>
     ${proposals || '<p class="empty">目前没有待确认的学习建议。</p>'}</section>
+    <section class="panel"><div class="panel-heading"><div><h2>本人评论样本</h2>
+    <p class="description">历史学习只使用你确认过的本人评论。请粘贴 GitHub 评论或审查的链接。</p></div></div>
+    <form class="form" data-form="human-comment-confirm">
+      <label>GitHub 评论链接<input type="url" name="url" required></label>
+      <div class="actions"><button class="button primary" type="submit">这是我发的</button></div>
+    </form>
+    ${samples || '<p class="empty">还没有确认过的本人评论。</p>'}</section>
     <section class="panel"><div class="panel-heading"><h2>当前规则</h2></div>${entries || '<p class="empty">目前没有自定义规则。</p>'}</section>`;
 }
 function activity() {
@@ -1256,6 +1266,10 @@ document.addEventListener('click', async event => {
     }
     if (name==='delete-rule' && confirmUI('删除这条画像规则？')) await request('rule-delete',{id});
     if (name==='accept' || name==='reject') await request('proposal',{id,accept:name==='accept'});
+    if (name==='human-comment-remove') {
+      await request(name,{id});
+      toast('已取消评论确认');
+    }
     if (name.startsWith('learn-')) {
       toast('正在整理学习建议');
       await request('learn',{history:name==='learn-history'});
@@ -1523,6 +1537,10 @@ document.addEventListener('submit',async event => {
     if (kind==='settings') {
       await saveSettings(form,[...settingsNames]);
       return;
+    }
+    if (kind==='human-comment-confirm') {
+      await request(kind,{url:data.get('url')});
+      toast('已确认是你的评论');
     }
     if (kind==='rule') {
       await request('rule-save',{id,category:data.get('category'),text:data.get('text')});
