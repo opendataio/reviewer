@@ -486,15 +486,17 @@ const authorAttentionText={
   limit:'已达本轮自动修复上限',ci:'CI 需要你核对',ciScope:'无法确认哪些 CI 是必需的',
   candidate:'候选补丁待你发布',manual:'有待你处理的改动',protected:'专项验证需要你处理',
 };
-function authorIntervention(pr) {
+function authorIntervention(pr,showReason=true) {
   const item=pr.attention;
   if (!item) return '';
-  return `<span class="chip author">需要你介入</span><div class="description">${authorAttentionText[item.kind]}
+  const badge='<span class="chip author">需要你介入</span>';
+  if (!showReason) return badge;
+  return `${badge}<div class="description">${authorAttentionText[item.kind]}
     ${item.detail?`<div>${escape(item.detail)}</div>`:''}</div>`;
 }
-function authorPhase(pr) {
+function authorPhase(pr,showReason=true) {
   if (pr.retryingFetch) return '<span class="chip reviewing">Git 拉取待重试</span>';
-  if (pr.attention) return authorIntervention(pr);
+  if (pr.attention) return authorIntervention(pr,showReason);
   if (pr.phase==='needs' && state.config.authorMode==='auto') return '<span class="chip reviewing">等待自动处理</span>';
   return chip(pr.phase);
 }
@@ -576,7 +578,7 @@ function authorDetail(key) {
     ${candidate?.head?`<div><h3>候选提交 ${escape(candidate.head.slice(0,8))}</h3><p class="description">${escape(candidate.note)}</p>
       <p class="description">pre-commit 通过${candidate.validation.testStatus==='passed'?' · 本机 UT 通过':candidate.validation.testStatus==='unavailable'?' · 本机 UT 依赖未就绪':''}</p>
       ${list('候选文件',(candidate.changed||[]).map(escape))}${list('待发回复',(candidate.replies||[]).map(x=>escape(x.body)))}</div>`:''}
-    `,chip(pr.phase));
+    `,authorPhase(pr,false));
   drawer.dataset.own=key;
 }
 function identityPage() {

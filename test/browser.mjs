@@ -229,7 +229,7 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   const ownDate=new Date().toISOString();
   const own={repo,headRef:'feature',remoteUpdated:ownDate,phase:'needs',ciScopeKnown:true,canPush:true,conflict:true,feedback:[]};
   put('config','settings',{...config.defaults,authorEnabled:true,authorMode:'auto'});
-  put('own',repo+'#6',{...own,id:repo+'#6',number:6,title:'Still queued'});
+  put('own',repo+'#6',{...own,id:repo+'#6',number:6,title:'Still queued',conflict:false,behind:true,checks:[]});
   put('own',repo+'#7',{...own,id:repo+'#7',number:7,title:'Needs CI access',ciScopeKnown:false});
   put('own',repo+'#8',{...own,id:repo+'#8',number:8,title:'Git transfer interrupted',phase:'error',
     error:'Command failed: git -c core.hooksPath=/dev/null fetch --no-tags https://github.com/example/project.git refs/heads/dev'});
@@ -239,6 +239,11 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   assert.ok((await authorRows()).some(row=>row.includes('Still queued') && row.includes('Queued for maintenance')));
   assert.ok((await authorRows()).some(row=>row.includes('Needs CI access') && row.includes('Needs your attention')));
   assert.ok((await authorRows()).some(row=>row.includes('Git transfer interrupted') && row.includes('Waiting to retry Git fetch')));
+  for (const [number,status] of [[6,'Queued for maintenance'],[7,'Needs your attention'],[8,'Waiting to retry Git fetch']]) {
+    await evaluate(`document.querySelector('[data-action=own-detail][data-id="example/project#${number}"]').click()`);
+    assert.equal(await evaluate("document.querySelector('#detail .drawer-title .chip').textContent"),status);
+    await evaluate("document.querySelector('#detail').close()");
+  }
   await evaluate(`(() => {
     const field=document.querySelector('#own-filter');
     field.value='needs';
