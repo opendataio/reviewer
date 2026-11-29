@@ -309,13 +309,14 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
     const signal={id:'slack-'+number,kind:'slack',explicit:true,slackId:'T1234:U1234',
       slackSource:{direct,workspaceName:'Fixture workspace',channelName:direct?'':'community'},
       label:direct?'Slack 私聊':'Slack @你'};
-    put('pr',id,{...get('pr',id),intake:signal,triggers:[signal]});
+    put('pr',id,{...get('pr',id),changedLines:1000,intake:signal,triggers:[signal]});
   }
   await evaluate('fixtureRefresh()');
   await evaluate("document.querySelector('[data-action=show-quota-free]').click()");
   const slackRows=await boardRows();
-  assert.ok(slackRows.some(row=>/Slack DM request.*Slack direct message.*Fixture workspace.*Allowlist priority/s.test(row)));
-  assert.ok(slackRows.some(row=>/Slack channel request.*Slack @mention.*Fixture workspace.*#community.*Allowlist priority/s.test(row)));
+  assert.ok(slackRows.some(row=>/Slack DM request.*Slack direct message.*Fixture workspace.*VIP priority/s.test(row)));
+  assert.ok(slackRows.some(row=>/Slack channel request.*Slack @mention.*Fixture workspace.*#community.*VIP priority/s.test(row)));
+  assert.ok(slackRows.every(row=>!row.includes('Outside automatic review scope')));
   console.log('PASS: browser filters, PR evidence, review samples, retry queue, and Slack request sources');
 } finally {
   socket?.close();

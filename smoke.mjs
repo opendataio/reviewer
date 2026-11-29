@@ -180,7 +180,7 @@ assert.ok(!ids.actorAllowed({kind:'slack',slackId:'T0000:U1234'}));
 assert.ok(!ids.actorAllowed({kind:'mention',actor:'stranger'}));
 assert.ok(ids.actorAllowed({kind:'manual'}));
 assert.ok(ids.actorAllowed({kind:'mention',actor:'DRAGON'}));
-checks.push('identity and whitelist');
+checks.push('identity and VIP settings');
 const policy=await import('./review-policy.mjs');
 const {reviewDayPolicy}=await import('./local-config.mjs');
 assert.deepEqual(reviewDayPolicy,{days:21,lineLimit:75,refreshMs:90000});
@@ -211,13 +211,17 @@ assert.ok(!policy.quotaExempt({...followup,triggers:[...normal.triggers,{kind:'f
 assert.equal([exempt,normal,followup].sort(policy.compareReviewPriority)[0].id,followup.id);
 assert.ok(policy.claim(exempt));
 assert.equal(policy.quota().used,1);
-assert.ok(!policy.quotaExempt({...exempt,author:'someone-else'}));
+assert.ok(policy.quotaExempt({...exempt,author:'someone-else'}));
 assert.ok(!policy.quotaExempt({...exempt,triggers:[{kind:'rerequest',actor:'dragon'}]}));
 assert.ok(policy.quotaExempt({...exempt,triggers:[{kind:'slack',slackId:'T1234:U1234',explicit:true}]}));
 const slackRequest={kind:'slack',slackId:'T1234:U1234',explicit:true,slackSource:{direct:true}};
 const thirdParty={...blockedByQuota,author:'someone-else',triggers:[slackRequest]};
 assert.ok(policy.fitsQuota(thirdParty));
 assert.ok(policy.fitsQuota({...thirdParty,triggers:[{...slackRequest,slackSource:{direct:false}}]}));
+assert.ok(!policy.outsideReviewScope({...thirdParty,changedLines:501},500));
+assert.ok(!policy.outsideReviewScope({...exempt,changedLines:501},500));
+assert.ok(policy.outsideReviewScope({...normal,changedLines:501},500));
+assert.ok(!policy.vipRequest({kind:'mention',actor:'dragon',verified:false}));
 const looseActors={...store.settings(),restrictActors:false};
 store.put('config','settings',looseActors);
 assert.ok(ids.actorAllowed(slackRequest));
@@ -235,13 +239,35 @@ assert.equal(slackImports[0][1].text,dm.urls[0]);
 for (const invalid of [{...dm,channel:'C1234'},{...dm,recipient:'U8888'},{...dm,sender:'U9999'}])
   await assert.rejects(importSlackMentions('T1234',[invalid],()=>assert.fail('invalid Slack message admitted')));
 checks.push('mapped Slack requests from a non-author bypass quota and a DM must match the connected recipient');
+const {trigger,inRange}=await import('./review.mjs');
+const vipTarget={repo,number:995};
+const vipId=repo+'#995';
+const currentSettings=store.settings();
+store.put('config','settings',{...currentSettings,scan:true,restrictActors:false});
+const grouped={kind:'mention',verified:true,id:'vip-fixture-group',actor:'stranger',deferGroupedMention:true,at:new Date().toISOString()};
+assert.equal(trigger(vipTarget,grouped),undefined);
+assert.ok(store.get('groupMentionWait',vipId));
+store.put('retry',vipId,{after:Date.now()+60000});
+const vipEvent={...grouped,id:'vip-fixture-direct',actor:'dragon'};
+assert.equal(trigger(vipTarget,vipEvent),true);
+assert.equal(store.get('groupMentionWait',vipId),null);
+assert.equal(store.get('retry',vipId),null);
+assert.ok(inRange({...store.get('pr',vipId),remoteUpdated:'2020-01-01T00:00:00Z'}));
+store.put('pr',vipId,{...store.get('pr',vipId),paused:true});
+assert.equal(trigger(vipTarget,{...vipEvent,id:'vip-fixture-paused'}),undefined);
+for (const id of [grouped.id,vipEvent.id,'vip-fixture-paused']) {
+  store.del('event',id);
+  store.del('intake',id);
+}
+store.del('pr',vipId);
+store.put('config','settings',currentSettings);
 assert.deepEqual(policy.quotaPartition([blockedByQuota,exempt]).scheduled.map(x=>x.id),[exempt.id]);
 assert.deepEqual([
   {...normal,updated:'2026-11-26T03:00:00Z'},
   {...exempt,updated:'2026-11-26T01:00:00Z'},
   {...blockedByQuota,updated:'2026-11-26T04:00:00Z',triggers:[{kind:'manual'}]},
 ].sort(policy.compareReviewPriority).map(x=>x.id),[exempt.id,blockedByQuota.id,normal.id]);
-checks.push('allowlisted author explicit mention takes queue priority');
+checks.push('VIP can bypass quota, group deferral and size limits while paused PRs stay paused');
 const day=policy.quota().day;
 store.del('reviewDay',day);
 store.put('config','settings',{...store.settings(),dailyLimit:defaults.dailyLimit});

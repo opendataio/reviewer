@@ -7,7 +7,7 @@ const connectionStatus = document.querySelector('#connection-status');
 const navNames = {queue:'PR 队列',reviewDay:'Review Day',assigned:'分配给我',approvals:'批准总结',author:'我的 PR',failedCI:'Failed CI',identity:'人物与身份',projects:'项目',profile:'审查画像',activity:'活动记录',settings:'连接与设置'};
 const phases = {checking:'读取中',queued:'等我 Review',ready:'草稿待看',reviewer:'等我 Review',author:'等作者',quiet:'已审查，无评论',
   approved:'已批准',merged:'已合并',paused:'已暂停',ignored:'已忽略',closed:'已关闭',draftPR:'Draft PR',private:'私有仓库',own:'自己的 PR',
-  old:'超出时间范围',disabled:'项目已停用',filtered:'白名单未通过',needs:'等我处理',prepared:'候选已验证',running:'等 CI',watching:'跟进中',
+  old:'超出时间范围',disabled:'项目已停用',filtered:'人物规则未通过',needs:'等我处理',prepared:'候选已验证',running:'等 CI',watching:'跟进中',
   labels:'有标签建议',working:'处理中',reviewing:'正在审查',publishing:'正在发布',error:'需查看现场',protected:'专项验证',oversize:'超出自动审查范围'};
 const filters = {all:'全部',automatic:'自动审查队列',quotaFree:'免额度审查请求',reviewed:'已自动审查',running:'进行中',deferred:'等待额度',retrying:'等待重试',oversize:'超出自动审查范围',review:'等我 Review',author:'等作者',paused:'已暂停',complete:'其他'};
 let savedPrefs={};
@@ -393,7 +393,7 @@ function queue() {
     const draft = valid && valid.head===pr.head && valid.trigger===signal?.id ? valid : null;
     const hasDraft = draft && ['draft','sending','uncertain'].includes(draft.state) && !pr.paused;
     const priority=state.manualPriority.includes(pr.id)?'手动优先 · 免额度':state.followupPriority.includes(pr.id)?'作者回复优先 · 免额度':
-      signal?.kind==='reviewDaySlack'?'Slack 优先 · 免额度':'白名单优先 · 免额度';
+      signal?.kind==='reviewDaySlack'?'Slack 优先 · 免额度':'VIP 优先 · 免额度';
     const sourceKind=signal?.kind==='manual'?'manual':slackSignal || signal?.kind==='reviewDaySlack'?'slack':signal?'github':'';
     return `<tr ${searchAttributes(pr,{source:sourceKind,quotaFree:quotaFree.has(pr.id),running:Boolean(job),
       extra:[slackSignal?.slackSource?.workspaceName,slackSignal?.slackSource?.channelName].filter(Boolean),
@@ -482,13 +482,13 @@ function settingsPage() {
     <section class="panel"><div class="panel-heading"><h2>跟进规则</h2></div>
     <form class="form" data-form="settings">
     <label>仓库范围 <small>每行一个 owner/repo。填 * 可覆盖账号可见的仓库。</small><textarea name="repos">${escape(config.repos.join('\n'))}</textarea></label>
-    <label>审查并发度 <small>同时处理的 PR 数。白名单作者明确 @ 的 PR 优先进入空位。</small><input type="number" name="reviewConcurrency" min="1" max="20" required value="${config.reviewConcurrency}"></label>
-    <label>每日审查上限 <small><span>按配置的时区按日计数。同一个 PR 当天只计一次。白名单里的 PR 作者明确 @ 你时免额度。</span> · ${escape(state.quotaTimeZone)}</small><input type="number" name="dailyLimit" min="1" max="100" required value="${config.dailyLimit}"></label>
-    <label>自动审查改动行数上限 <small>新增行加删除行。超出上限的 PR 仍会跟进，可以手动发起审查。</small><input type="number" name="autoReviewMaxLines" min="1" max="100000" required value="${config.autoReviewMaxLines}"></label>
+    <label>审查并发度 <small>同时处理的 PR 数。VIP 请求优先进入空位。</small><input type="number" name="reviewConcurrency" min="1" max="20" required value="${config.reviewConcurrency}"></label>
+    <label>每日审查上限 <small><span>按配置的时区按日计数。同一个 PR 当天只计一次。VIP 请求免额度。</span> · ${escape(state.quotaTimeZone)}</small><input type="number" name="dailyLimit" min="1" max="100" required value="${config.dailyLimit}"></label>
+    <label>自动审查改动行数上限 <small>新增行加删除行。超出上限仍会跟进，VIP 请求和手动审查可以直接入队。</small><input type="number" name="autoReviewMaxLines" min="1" max="100000" required value="${config.autoReviewMaxLines}"></label>
     <label>最近活动范围 <small>最近多少天内有活动的 PR</small><input type="number" name="days" min="1" max="365" required value="${config.days}"></label>
     <label>忽略的 GitHub 用户 <small>每行一个 GitHub ID。忽略这些作者发起的 PR，以及他们触发的消息。</small><textarea name="ignore">${escape(config.ignore.join('\n'))}</textarea></label>
-    ${check('restrictActors','仅跟进白名单发起人的自动触发',config.restrictActors)}
-    <label>发起人白名单 <small>每行一个 GitHub ID，Slack 发起人通过身份映射识别。</small><textarea name="allowedActors">${escape(config.allowedActors.join('\n'))}</textarea></label>
+    ${check('restrictActors','仅接收 VIP 发起的自动审查请求',config.restrictActors)}
+    <label>VIP 成员 <small>每行一个 GitHub ID，Slack 发起人通过身份映射识别。</small><textarea name="allowedActors">${escape(config.allowedActors.join('\n'))}</textarea></label>
     <label>发布方式<select name="mode"><option value="draft" ${config.mode==='draft'?'selected':''}>生成草稿，由我发布</option><option value="auto" ${config.mode==='auto'?'selected':''}>自动评论或批准</option></select></label>
     <label>模型提供方<select name="provider"><option value="codex" ${config.provider==='codex'?'selected':''}>Codex</option><option value="doubao" ${config.provider==='doubao'?'selected':''} ${connections.doubao?'':'disabled'}>豆包 · 火山方舟</option></select></label>
     <label>Codex 模型 <small>以下模型和思考深度仅在使用 Codex 时生效。</small><select name="codexModel">
@@ -1031,7 +1031,7 @@ function connectionGuide(name) {
     GitHub:['在终端运行 gh auth login，按提示登录，然后回工作台点立即同步。','https://cli.github.com/manual/gh_auth_login'],
     Codex:['在终端运行 codex login，完成登录后在审查模型里选 Codex。',''],
     Slack:state.connections.slackBridgeConfigured
-      ? ['同步频道中明确 @ 你的 PR 链接，以及白名单发给你的私聊 PR 链接。同步任务在 ChatGPT 桌面端管理。','']
+      ? ['同步频道中明确 @ 你的 PR 链接，以及 VIP 私聊发来的 PR 链接。同步任务在 ChatGPT 桌面端管理。','']
       : ['创建 Slack App，打开 Socket Mode 并创建带 connections:write 的 App Token。安装到工作区，订阅对应频道的消息事件，再填写下方信息。','https://docs.slack.dev/apis/events-api/using-socket-mode/',
       form('slack',`<label>Slack App Token<input name="app" type="password" placeholder="xapp-…" autocomplete="off"></label>
         <label>我的 Slack ID <small>多个 ID 可用逗号分隔。</small><input name="members" value="${escape(state.connections.slackMembers)}"></label>

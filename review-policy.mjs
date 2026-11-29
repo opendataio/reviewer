@@ -1,4 +1,4 @@
-import { actorLogins, allowlistedActor } from './identity.mjs';
+import { isVipActor } from './identity.mjs';
 import { settings, get, put, time } from './store.mjs';
 import { repositoryPolicy, runtime } from './local-config.mjs';
 
@@ -7,11 +7,13 @@ export const reviewRequest = pr => newestTrigger(pr)?.kind==='manual'
   ? pr.triggers.findLast(event=>event.kind!=='manual') || mentionTrigger(pr) || newestTrigger(pr)
   : newestTrigger(pr);
 const verified=event=>event?.kind==='mention' && event.verified===true || event?.kind==='slack' && event.explicit===true;
+export const vipRequest = event => verified(event) && isVipActor(event);
 export const mentionTrigger = pr => verified(pr?.intake) ? pr.intake : pr?.triggers?.find(verified) || null;
 export const trackingTrigger = pr => mentionTrigger(pr) || (['manual','reviewDaySlack'].includes(pr?.intake?.kind) ? pr.intake : null);
 export const changedLines = pr => Number.isSafeInteger(pr?.additions) && Number.isSafeInteger(pr.deletions) ? pr.additions+pr.deletions : undefined;
+export const bypassReviewSize = pr => newestTrigger(pr)?.kind==='manual' || vipRequest(newestTrigger(pr));
 export const outsideReviewScope = (pr, limit = settings().autoReviewMaxLines) =>
-  newestTrigger(pr)?.kind!=='manual' && Number.isSafeInteger(pr?.changedLines) && pr.changedLines>limit;
+  Number.isSafeInteger(pr?.changedLines) && pr.changedLines>limit && !bypassReviewSize(pr);
 export function focusedChange(repo,files) {
   const pattern=repositoryPolicy(repo)?.focusedPathPattern;
   return Boolean(pattern && files.length && files.every(file=>pattern.test(file)));
@@ -50,10 +52,7 @@ export function reviewPriority(pr) {
   const event=reviewRequest(pr);
   if (author && event?.kind==='followup' && event.actor?.toLowerCase()===author && trackingTrigger(pr)) return 2;
   if (event?.kind==='reviewDaySlack') return 1.5;
-  if (event?.kind==='slack' && verified(event)) return Number(allowlistedActor(event));
-  return Number(Boolean(author && verified(event) &&
-    settings().allowedActors.some(name=>name.toLowerCase()===author) &&
-    actorLogins(event).some(login=>login.toLowerCase()===author)));
+  return vipRequest(event) ? 1.75 : 0;
 }
 export const quotaExempt = pr => reviewPriority(pr)>0;
 export function compareReviewPriority(left,right) {

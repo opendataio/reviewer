@@ -47,7 +47,7 @@ export function actorLogins(event) {
   const resolved=event?.slackId ? resolveSlack(event.slackId) : [];
   return resolved.length ? resolved : [event?.actor].filter(Boolean);
 }
-export function allowlistedActor(event, config=settings()) {
+export function isVipActor(event, config=settings()) {
   const names=actorLogins(event);
   return !names.some(name=>config.ignore.some(ignored=>lower(ignored)===lower(name))) &&
     names.some(name=>(config.allowedActors || []).some(allowed=>lower(allowed)===lower(name)));
@@ -55,7 +55,7 @@ export function allowlistedActor(event, config=settings()) {
 export function actorAllowed(event) {
   if (['manual','reviewDaySlack'].includes(event?.kind)) return true;
   const config=settings();
-  if (config.restrictActors || (event?.kind==='slack' && event.slackSource?.direct)) return allowlistedActor(event,config);
+  if (config.restrictActors || (event?.kind==='slack' && event.slackSource?.direct)) return isVipActor(event,config);
   return !actorLogins(event).some(name=>config.ignore.some(ignored=>lower(ignored)===lower(name)));
 }
 const inFlight = new Map();

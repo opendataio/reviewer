@@ -10,7 +10,7 @@ import { automatedReviewIds, publicReviewText, reviewOrigin } from './review-ori
 import { approveWaitingWorkflows } from './review-workflows.mjs';
 import { model } from './model.mjs';
 import { newestTrigger, reviewRequest, trackingTrigger, manualPriority, githubMentions, mentionsMe, hasRecentOtherReview,
-  compareReviewPriority, reviewPriority, claim, quota, quotaPartition, changedLines, outsideReviewScope, focusedChange } from './review-policy.mjs';
+  compareReviewPriority, reviewPriority, claim, quota, quotaPartition, changedLines, outsideReviewScope, bypassReviewSize, vipRequest, focusedChange } from './review-policy.mjs';
 import { localConfig, runtime } from './local-config.mjs';
 export { newestTrigger, trackingTrigger, quota };
 import { actorAllowed, identifySlack } from './identity.mjs';
@@ -33,8 +33,9 @@ const allItems = parts => parts.flat().sort((a,b) => String(a.submitted_at || a.
 export const activityFloor = repo => new Date(Date.now() - projectDays(repo) * 86400000).toISOString();
 const discoveryFloor = () => new Date(Date.now() - discoveryDays('review') * 86400000).toISOString();
 export function inRange(pr) {
+  const signal=newestTrigger(pr);
   return !pr?.remoteUpdated || pr.remoteUpdated >= activityFloor(pr.repo) ||
-    (newestTrigger(pr)?.kind === 'manual' && newestTrigger(pr).at >= activityFloor(pr.repo));
+    ((signal?.kind==='manual' || vipRequest(signal)) && signal.at >= activityFloor(pr.repo));
 }
 const runningReviews=new Map();
 
@@ -94,7 +95,8 @@ export function trigger(target, event) {
   const previousEvent=get('event',event.id);
   if (previousEvent && (previousEvent.held || event.kind!=='mention' || pr?.triggers.some(x=>x.id===event.id && x.verified))) return;
   const wait=get('groupMentionWait',key);
-  if (!trackingTrigger(pr) && ['mention','slack'].includes(event.kind)) {
+  const vip=vipRequest(event);
+  if (!vip && !trackingTrigger(pr) && ['mention','slack'].includes(event.kind)) {
     if (wait && (event.sourceId===wait.sourceId || Date.parse(event.at)<=Date.parse(wait.at))) return;
     if (!wait && event.deferGroupedMention) {
       put('groupMentionWait',key,{...target,sourceId:event.sourceId,at:event.at});
@@ -113,6 +115,7 @@ export function trigger(target, event) {
   put('pr', key, { ...current, intake, triggers:signals.slice(-30), updated:time() });
   put('event',event.id,{id:event.id});
   if (wait) del('groupMentionWait',key);
+  if (vip) del('retry',key);
   if (event.kind==='rerequest') {
     log('作者重新请求审查，已收到',key);
     notify(target.repo+'#'+target.number+' · 作者重新请求审查');
@@ -307,7 +310,7 @@ async function refresh(target, notices = [], discover = false, metadata) {
   const signal = newestTrigger(next);
   const newSignal = signal !== anchor || (['manual', 'mention', 'slack', 'followup','rerequest','reviewDaySlack'].includes(signal?.kind) && signal.at > lastAt);
   const liveDraft = ownDraft?.head === info.head && ownDraft.trigger === signal?.id;
-  const followupPending=(['manual','followup','rerequest','reviewDaySlack'].includes(signal?.kind) || signal?.releasedGroupedMention || manualPriority(next)) &&
+  const followupPending=(['manual','followup','rerequest','reviewDaySlack'].includes(signal?.kind) || signal?.releasedGroupedMention || manualPriority(next) || vipRequest(signal)) &&
     (!liveDraft || ['draft','sending','uncertain'].includes(ownDraft.state));
   const approved=versionReviews.findLast(item=>['APPROVED','CHANGES_REQUESTED'].includes(item.state))?.state==='APPROVED' || (data.decision==='APPROVED' &&
     parts[2].some(review=>review.state==='APPROVED' && review.commit_id===info.head));
@@ -521,7 +524,7 @@ async function generate(pr,epoch) {
   const current=statusFor(pr);
   if (head.head.sha!==pr.head || head.state!=='open' || head.draft || !processable(current)) return;
   const sized={...current,changedLines:changedLines(head) ?? current.changedLines};
-  if (newestTrigger(sized)?.kind!=='manual' && !Number.isSafeInteger(sized.changedLines)) throw Error('GitHub 未返回改动行数');
+  if (!bypassReviewSize(sized) && !Number.isSafeInteger(sized.changedLines)) throw Error('GitHub 未返回改动行数');
   put('pr',pr.id,sized);
   if (outsideReviewScope(sized) || settings().reviewEpoch!==epoch || !claim(sized)) return;
   const [files, parts, checks, failures] = await Promise.all([
@@ -685,7 +688,11 @@ async function runReviewJob(task,config) {
       status.modelError='';
     }
   } catch (error) {
-    if (task.stage==='review' && settings().reviewEpoch!==config.reviewEpoch) return;
+    if (task.stage==='review') {
+      const current=get('pr',task.id);
+      if (settings().reviewEpoch!==config.reviewEpoch || current?.head!==task.pr.head ||
+          newestTrigger(current)?.id!==newestTrigger(task.pr)?.id) return;
+    }
     status.modelError=error.message;
     const count=(get('retry',task.id)?.count || 0)+1;
     put('retry',task.id,{count,after:Date.now()+Math.min(3600000,30000*2**count)});

@@ -190,7 +190,7 @@ async function route(action, input) {
     change.days = Number(input.days ?? config.days);
     if (!Number.isInteger(change.days) || change.days < 1 || change.days > 365) throw Error('关注范围为 1 到 365 天');
     change.restrictActors = input.restrictActors ?? config.restrictActors;
-    if (typeof change.restrictActors !== 'boolean') throw Error('白名单开关无效');
+    if (typeof change.restrictActors !== 'boolean') throw Error('VIP 设置无效');
     change.allowedActors = cleanList(input.allowedActors ?? config.allowedActors,githubId);
     change.authorEnabled = input.authorEnabled ?? config.authorEnabled;
     if (typeof change.authorEnabled !== 'boolean') throw Error('自己的 PR 开关无效');
