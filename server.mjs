@@ -22,8 +22,10 @@ import { slack, slackStatus, slackConfigured, slackBridgeConfigured, importSlack
 import { codexModels } from './model-options.mjs';
 import { mobileServe, port, reviewDayPolicy, runtime } from './local-config.mjs';
 import { seriesNames } from './public/review-day-charts.js';
+import { deployedVersion } from './version.mjs';
 
 const host = '127.0.0.1:' + port;
+const version = await deployedVersion();
 const nonce = randomBytes(24).toString('hex');
 const background = (task, ...args) => void runBackground(task.name, () => task(...args), (name, error) => {
   const message=String(error?.message || error).split('\n')[0].slice(0,240)
@@ -83,7 +85,7 @@ function snapshot() {
   });
   const budget=quota();
   const {scheduled,deferred,retrying}=reviewQueue(budget);
-  return { nonce, config, codexModels, workspaceTitle:runtime.workspaceTitle, quotaTimeZone:runtime.quotaTimeZone, status,
+  return { nonce, config, codexModels, workspaceTitle:runtime.workspaceTitle, quotaTimeZone:runtime.quotaTimeZone, version, status,
     pullRequests, drafts, own, authorStatus, reviewDay:reviewDaySnapshot(), assigned:assignedPRSnapshot(),
     identities:list('identity'), slackSeen:recentSlackProfiles(),
     maintenance:list('maintenance').slice(0,20),intake:list('intake').slice(0,100),
@@ -369,7 +371,7 @@ async function handleRequest(req, res, remote) {
   const url=URL.parse(req.url,origin);
   if (url?.origin!==origin) return send(res,403,{error:'请求来源无效'});
   if (req.method === 'GET') {
-    if (url.pathname === '/health') return send(res,200,{ok:true,pid:process.pid});
+    if (url.pathname === '/health') return send(res,200,{ok:true,pid:process.pid,version});
     if (url.pathname === '/api/state') return send(res, 200, snapshot());
     if (url.pathname === '/api/slack-bridge' && !remote)
       return send(res,200,{nonce,slackSeen:recentSlackProfiles(),reviewDay:{slack:reviewDaySlackConfig()}});

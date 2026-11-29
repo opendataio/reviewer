@@ -157,6 +157,15 @@ function leaveLinkedSearch() {
 }
 function display() {
   document.querySelector('#workspace-title').textContent=state?.workspaceTitle?.[language] || '';
+  const versionLabel=document.querySelector('#app-version');
+  const version=state?.version;
+  versionLabel.hidden=!state;
+  versionLabel.title=version?.commit || '';
+  if (version) {
+    const time=new Intl.DateTimeFormat('en-CA',{timeZone:state.quotaTimeZone,year:'numeric',month:'2-digit',day:'2-digit',
+      hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23',timeZoneName:'shortOffset'});
+    versionLabel.textContent=(language==='en'?'Commit ':'提交 ')+version.commit.slice(0,12)+' · '+time.format(new Date(version.committedAt));
+  } else versionLabel.textContent=language==='en'?'Deployment version unverified':'部署版本未核验';
   document.documentElement.dataset.theme=theme;
   document.documentElement.lang=language==='en'?'en':'zh-CN';
   document.title=language==='en'?'Reviewer · Review workspace':'Reviewer · 审查工作台';

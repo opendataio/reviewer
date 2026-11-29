@@ -67,7 +67,7 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   children.push(spawn(process.execPath,['server.mjs'],{stdio:'ignore',env:{...process.env,
     PATH:temp+':'+process.env.PATH,REVIEWER_NO_BACKGROUND:'1'}}));
   const base='http://127.0.0.1:'+port;
-  await until(()=>fetch(base+'/health').then(response=>response.ok));
+  const health=await until(()=>fetch(base+'/health').then(response=>response.ok?response.json():null));
   children.push(spawn(browser,['--headless=new','--remote-debugging-port=0','--user-data-dir='+join(temp,'chrome'),'--no-first-run','about:blank'],
     {stdio:'ignore'}));
   const debugPort=(await until(()=>readFile(join(temp,'chrome','DevToolsActivePort'),'utf8'))).split('\n')[0];
@@ -107,6 +107,11 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   await send('Emulation.setTimezoneOverride',{timezoneId:'America/Los_Angeles'});
   await send('Page.navigate',{url:base});
   await until(()=>evaluate("document.querySelector('.assigned-table .pr-title')?.textContent"));
+  const versionText=await evaluate("document.querySelector('#app-version').textContent");
+  if (health.version) {
+    assert.match(versionText,new RegExp('^Commit '+health.version.commit.slice(0,12)+' .*GMT\\+8$'));
+    assert.equal(await evaluate("document.querySelector('#app-version').title"),health.version.commit);
+  } else assert.equal(versionText,'Deployment version unverified');
   const title=()=>evaluate("document.querySelector('.assigned-table .pr-title').textContent");
   assert.match(await evaluate("document.querySelector('.assigned-table tbody tr').cells[6].textContent"),/18:15/);
   await evaluate("document.querySelector('#queue-search').focus()");

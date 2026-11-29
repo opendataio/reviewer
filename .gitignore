@@ -1,4 +1,6 @@
 .reviewer/
+.reviewer-version.json
+.reviewer-version.json.tmp
 config.json
 connections.env
 .env
