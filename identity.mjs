@@ -11,6 +11,13 @@ export function normalizeSlack(value) {
   return '';
 }
 const lower = string => string.toLowerCase();
+const vipKey = value => value.trim().replace(/^@/,'').trim().normalize('NFC').toLowerCase();
+export function cleanVipNames(values, limit=40) {
+  if (!Array.isArray(values) || values.length>limit ||
+      values.some(value=>typeof value!=='string' || !vipKey(value) || value.length>120 || /[\u0000-\u001f\u007f]/.test(value)))
+    throw Error('VIP 名称格式无效');
+  return [...new Map(values.map(value=>[vipKey(value),value.trim()])).values()];
+}
 const connected = (connection, slackId) => connection.slack.includes(slackId) ||
   connection.slack.includes(slackId.split(':').at(-1));
 export function resolveSlack(slackId) {
@@ -23,17 +30,22 @@ export function saveIdentity(input) {
   const values = input.github;
   const members = input.slack;
   if (!Array.isArray(values) || !values.length || values.length > 20 || values.some(x => typeof x !== 'string' || !githubId.test(x))) throw Error('请输入有效的 GitHub ID');
-  if (!Array.isArray(members) || !members.length || members.length > 30 || members.some(x => !normalizeSlack(x))) throw Error('请输入有效的 Slack ID');
+  if (!Array.isArray(members) || members.length > 30 || members.some(x => !normalizeSlack(x))) throw Error('请输入有效的 Slack ID');
   const github = [...new Set(values.map(lower))];
   const slack = [...new Set(members.map(normalizeSlack))];
   const previous = input.id && get('identity', input.id);
   if (input.id && !previous) throw Error('身份映射不存在');
+  const aliases=cleanVipNames(input.aliases ?? previous?.aliases ?? [],20);
+  if (!slack.length && !aliases.length) throw Error('请输入 Slack ID 或至少一个 Slack 名称');
+  const names=new Set(aliases.map(vipKey));
+  if (list('identity').some(entry=>entry.id!==input.id && entry.source==='manual' && entry.aliases?.some(name=>names.has(vipKey(name)))))
+    throw Error('这个 Slack 名称已经映射到其他身份');
   const overlaps = list('identity').filter(entry => entry.id !== input.id && entry.source === 'manual' &&
     slack.some(member => entry.slack.some(existing => existing === member ||
       (!existing.includes(':') && member.endsWith(':' + existing)) ||
       (!member.includes(':') && existing.endsWith(':' + member)))));
   if (overlaps.length) throw Error('这个 Slack ID 已有手动映射，请编辑现有映射');
-  const row = { github, slack, source:'manual', at:time() };
+  const row = { github, slack, aliases, source:'manual', at:time() };
   for (const member of slack) del('identityDenied', member);
   return previous ? put('identity',previous.id,{...row,id:previous.id}) : record('identity',row);
 }
@@ -43,14 +55,42 @@ export function removeIdentity(id) {
   for (const member of row.slack) put('identityDenied', member, { at: time() });
   del('identity', id);
 }
+function observedSlackName(slackId) {
+  const profile=get('slackSeen',slackId);
+  if (!profile?.displayName || !(Date.now()-Date.parse(profile.profileAt)<48*3600000) ||
+      get('identityDenied',slackId) || get('identityDenied',slackId.split(':').at(-1))) return '';
+  const key=vipKey(profile.displayName);
+  return list('slackSeen').some(other=>other.slackId!==slackId && other.displayName && vipKey(other.displayName)===key)?'':key;
+}
+function namedIdentity(slackId, name) {
+  return name && list('identity').find(row=>row.source==='manual' && (!row.slack.length || connected(row,slackId)) &&
+    row.aliases?.some(alias=>vipKey(alias)===name));
+}
 export function actorLogins(event) {
-  const resolved=event?.slackId ? resolveSlack(event.slackId) : [];
+  const slackId=event?.slackId;
+  const resolved=slackId ? resolveSlack(slackId) : [];
+  if (!resolved.length && slackId) {
+    const identity=namedIdentity(slackId,observedSlackName(slackId));
+    if (identity) return identity.github;
+  }
   return resolved.length ? resolved : [event?.actor].filter(Boolean);
 }
 export function isVipActor(event, config=settings()) {
-  const names=actorLogins(event);
-  return !names.some(name=>config.ignore.some(ignored=>lower(ignored)===lower(name))) &&
-    names.some(name=>(config.allowedActors || []).some(allowed=>lower(allowed)===lower(name)));
+  const vip=new Set((config.allowedActors || []).map(vipKey));
+  const logins=actorLogins(event);
+  if (logins.some(name=>config.ignore.some(ignored=>lower(ignored)===lower(name)))) return false;
+  if (logins.some(login=>vip.has(vipKey(login)))) return true;
+  if (event?.slackId) {
+    const slackId=event.slackId;
+    if ([slackId,slackId.split(':').at(-1)].some(id=>vip.has(vipKey(id)))) return true;
+    const name=observedSlackName(slackId);
+    if (vip.has(name) && !list('identity').some(row=>row.source==='manual' && row.slack.length &&
+      !connected(row,slackId) && row.aliases?.some(alias=>vipKey(alias)===name))) return true;
+  }
+  return logins.length>0 && list('identity').some(row=>['manual','email'].includes(row.source) &&
+    row.github.some(login=>logins.some(actor=>lower(actor)===lower(login))) &&
+    (row.aliases?.some(alias=>vip.has(vipKey(alias))) ||
+      row.slack.some(id=>vip.has(vipKey(id)) || vip.has(vipKey(id.split(':').at(-1))))));
 }
 export function actorIgnored(event, config=settings()) {
   return actorLogins(event).some(name=>config.ignore.some(ignored=>lower(ignored)===lower(name)));
@@ -69,19 +109,20 @@ export function refreshSlackProfiles(workspace, profiles) {
   }
 }
 export function recentSlackProfiles() {
-  return list('slackSeen').slice(0,30).map(row=>({
+  return list('slackSeen').sort((a,b)=>String(b.at).localeCompare(String(a.at))).slice(0,30).map(row=>({
     ...row,workspaceName:row.workspaceName || knownWorkspace(row.slackId.split(':')[0])?.name || '',
   }));
 }
 export async function identifySlack(team, member) {
   const slackId = normalizeSlack(team + ':' + member);
   if (!slackId) return '';
-  if (resolveSlack(slackId).length || get('identityDenied',slackId) || get('identityDenied',member)) return slackId;
+  if (get('identityDenied',slackId) || get('identityDenied',member)) return slackId;
   if (inFlight.has(slackId)) return inFlight.get(slackId);
   const work = async () => {
     const previous = get('slackSeen', slackId);
     if (previous && Date.now() - Date.parse(previous.at) < 8 * 3600000) return slackId;
     put('slackSeen', slackId, { ...previous,slackId,at:time() });
+    if (resolveSlack(slackId).length) return slackId;
     const token = process.env.SLACK_BOT_TOKEN || process.env.SLACK_USER_TOKEN;
     if (!token) return slackId;
     try {
@@ -102,7 +143,7 @@ export async function identifySlack(team, member) {
         return match && githubId.test(match[1]) ? [lower(match[1])] : [];
       }))];
       const config = settings();
-      const candidates = [...new Set([...explicit, ...(config.allowedActors || []), ...config.ignore,
+      const candidates = [...new Set([...explicit, ...(config.allowedActors || []).map(vipKey).filter(value=>githubId.test(value) && !normalizeSlack(value)), ...config.ignore,
         ...list('pr').slice(0,80).flatMap(x=>[x.author,...x.triggers.map(t=>t.actor)]).filter(Boolean),
         ...list('identity').flatMap(x=>x.github)].map(lower))].slice(0,32);
       const profileEmail = profile.email?.trim().toLowerCase();

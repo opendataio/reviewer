@@ -548,10 +548,13 @@ function settingsPage() {
     <label>最近活动范围 <small>最近多少天内有活动的 PR</small><input type="number" name="days" min="1" max="365" required value="${config.days}"></label>
     <label>忽略的 GitHub 用户 <small>每行一个 GitHub ID。忽略这些作者发起的 PR，以及他们触发的消息。</small><textarea name="ignore">${escape(config.ignore.join('\n'))}</textarea></label>
     <p class="description">VIP 请求自动审查。其他人单独 @ 你或私聊发来 PR 链接时，只进入待人工审查。</p>
-    <label>VIP 成员 <small>每行一个 GitHub ID，Slack 发起人通过身份映射识别。</small><textarea name="allowedActors">${escape(config.allowedActors.join('\n'))}</textarea></label>
-    ${config.allowedActors.length?`<ul class="description">${config.allowedActors.map(login=>{
-      const linked=state.identities.some(identity=>['manual','email'].includes(identity.source) && identity.github.includes(login.toLowerCase()));
-      return `<li><code>@${escape(login)}</code> · ${linked?'已关联 Slack 身份':'尚未关联 Slack 身份'}</li>`;
+    <label>VIP 成员 <small>每行填一个 GitHub ID、Slack 名称或 Slack ID。名称可以包含空格。</small><textarea name="allowedActors">${escape(config.allowedActors.join('\n'))}</textarea></label>
+    ${config.allowedActors.length?`<ul class="description">${config.allowedActors.map(value=>{
+      const key=identityNameKey(value);
+      const linked=state.identities.some(identity=>['manual','email'].includes(identity.source) &&
+        [...identity.github,...(identity.aliases || [])].some(name=>identityNameKey(name)===key) && identity.slack.length);
+      const status=linked?'已关联 Slack 身份':/^(?:T[A-Z0-9]{3,}:)?[UW][A-Z0-9]{3,}$/i.test(key)?'按 Slack ID 匹配':'按账号或 Slack 名称匹配';
+      return `<li><code>${escape(value)}</code> · ${status}</li>`;
     }).join('')}</ul>`:''}
     <label>发布方式<select name="mode"><option value="draft" ${config.mode==='draft'?'selected':''}>生成草稿，由我发布</option><option value="auto" ${config.mode==='auto'?'selected':''}>自动评论或批准</option></select></label>
     <label>模型提供方<select name="provider"><option value="codex" ${config.provider==='codex'?'selected':''}>Codex</option><option value="doubao" ${config.provider==='doubao'?'selected':''} ${connections.doubao?'':'disabled'}>豆包 · 火山方舟</option></select></label>
@@ -681,16 +684,19 @@ function authorDetail(key) {
     `,authorPhase(pr,false));
   drawer.dataset.own=key;
 }
+const identityNameKey=value=>value.trim().replace(/^@/,'').trim().normalize('NFC').toLowerCase();
+const nameLines=value=>String(value || '').split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
 function identityPage() {
   const provenance={manual:'手动确认',email:'公开邮箱匹配',profile:'资料链接 · 待确认'};
   const entries=state.identities.map(item=>`<div class="rule"><span class="tag">${provenance[item.source]||'已关联'}</span>
-    <div><p>${item.github.map(name=>'@'+escape(name)).join('、')}</p>${item.slack.map(id=>`<small>${slackIdentityText(id)}</small>`).join('<br>')}</div>
+    <div><p>${item.github.map(name=>'@'+escape(name)).join('、')}</p>${item.slack.map(id=>`<small>${slackIdentityText(id)}</small>`).join('<br>')}
+    ${item.aliases?.length?`<div class="description">Slack 名称 · <span data-no-translate>${escape(item.aliases.join('、'))}</span></div>`:''}</div>
     <div class="actions">${action(item.source==='profile'?'确认 / 修改':'修改','identity-edit',item.id)}${action('删除','identity-delete',item.id,'ghost danger')}</div></div>`).join('');
   const unlinked=state.slackSeen.filter(seen=>!state.identities.some(x=>x.slack.includes(seen.slackId) || x.slack.includes(seen.slackId.split(':').at(-1))));
   const pending=unlinked.map(item=>`<div class="rule"><div><p><strong>${item.displayName?`<span data-no-translate>${escape(item.displayName)}</span>`:'Slack 名称待同步'}</strong></p>
     <small>${item.workspaceName?`<span data-no-translate>${escape(item.workspaceName)}</span>`:'工作区名称待同步'} · <code>${escape(item.slackId)}</code></small></div>
     <div class="actions">${action('建立映射','identity-new',item.slackId)}</div></div>`).join('');
-  return hero('人物与身份','同一个人可以关联多个 GitHub 和 Slack ID。',action('＋ 添加映射','identity-edit','','primary')) +
+  return hero('人物与身份','同一个人可以关联多个 GitHub ID、Slack ID 和 Slack 名称。',action('＋ 添加映射','identity-edit','','primary')) +
     `<section class="panel"><div class="panel-heading"><h2>GitHub / Slack 映射</h2></div>${entries || '<p class="empty">收到 Slack 事件后会尝试匹配，也可以手动添加。</p>'}</section>` + (pending?`<section class="panel"><div class="panel-heading"><h2>尚未关联 GitHub 的 Slack 联系人</h2></div>${pending}</section>`:'');
 }
 function slackIdentityText(id) {
@@ -708,7 +714,8 @@ function editIdentity(id, member='') {
   const slackMembers=item?.slack || (member?[member]:[]);
   openDrawer(item?'编辑身份映射':'添加身份映射','',`${slackMembers.length?`<p class="description">${slackMembers.map(slackIdentityText).join('<br>')}</p>`:''}<form class="form" data-form="identity" data-id="${escape(id)}">
     <label>GitHub ID <small>每行一个</small><textarea name="github" required>${escape(item?.github.join('\n'))}</textarea></label>
-    <label>Slack ID <small>每行一个，支持 workspace:member 或 member</small><textarea name="slack" required>${escape(item?.slack.join('\n') || member)}</textarea></label>
+    <label>Slack ID <small>每行一个，支持 workspace:member 或 member</small><textarea name="slack">${escape(item?.slack.join('\n') || member)}</textarea></label>
+    <label>Slack 名称 <small>每行一个。没有 Slack ID 时，使用名称匹配。</small><textarea name="aliases">${escape(item?.aliases?.join('\n'))}</textarea></label>
     <div><button class="button primary">保存映射</button></div></form>`);
 }
 
@@ -1453,7 +1460,7 @@ document.addEventListener('click', async event => {
 });
 const settingsNames=new Set(['repos','ignore','allowedActors','days','dailyLimit','autoReviewMaxLines','reviewConcurrency','mode','provider','scan','learn','notify',
   'private','authorEnabled','authorMode','maintenance','codexModel','reasoningEffort']);
-const listSettings=new Set(['repos','ignore','allowedActors']);
+const listSettings=new Set(['repos','ignore']);
 const booleanSettings=new Set(['scan','learn','notify','private','authorEnabled']);
 const numericSettings=new Set(['days','dailyLimit','autoReviewMaxLines','reviewConcurrency']);
 const pendingFields=new WeakMap();
@@ -1489,7 +1496,7 @@ function saveSettings(form,names) {
   const payload={};
   for (const name of names) {
     const value=values.get(name);
-    payload[name]=listSettings.has(name)?String(value||'').split(/[\s,]+/).filter(Boolean):
+    payload[name]=name==='allowedActors'?nameLines(value):listSettings.has(name)?String(value||'').split(/[\s,]+/).filter(Boolean):
       booleanSettings.has(name)?values.has(name):numericSettings.has(name)?Number(value):value;
   }
   if (payload.mode==='auto') payload.confirmAuto=true;
@@ -1713,7 +1720,7 @@ document.addEventListener('submit',async event => {
     }
     if (kind==='identity') {
       const words=name=>String(data.get(name)||'').split(/[\s,]+/).filter(Boolean);
-      await request('identity-save',{id,github:words('github'),slack:words('slack')});
+      await request('identity-save',{id,github:words('github'),slack:words('slack'),aliases:nameLines(data.get('aliases'))});
       drawer.close(); toast('已保存身份映射');
     }
     if (kind==='settings') {

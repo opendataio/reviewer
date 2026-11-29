@@ -34,7 +34,8 @@ if (process.argv[2]==='--review-day-config') {
 if (process.argv[2]==='--missing-profiles') {
   const workspace=process.argv[3];
   if (!(localConfig.slackAccounts || []).some(account=>account.workspace===workspace)) throw Error('Slack 工作区未配置');
-  const members=slackSeen.filter(row=>row.slackId.startsWith(workspace+':') && !row.displayName)
+  const members=slackSeen.filter(row=>row.slackId.startsWith(workspace+':') &&
+    (!row.displayName || !(Date.now()-Date.parse(row.profileAt)<24*3600000)))
     .map(row=>row.slackId.split(':')[1]);
   console.log(JSON.stringify(members));
   process.exit(0);

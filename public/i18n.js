@@ -1,4 +1,10 @@
 const phrases = {
+  '每行填一个 GitHub ID、Slack 名称或 Slack ID。名称可以包含空格。':'Enter one GitHub ID, Slack name, or Slack ID per line. Names can contain spaces.',
+  '按 Slack ID 匹配':'Match by Slack ID','按账号或 Slack 名称匹配':'Match by account or Slack name',
+  '同一个人可以关联多个 GitHub ID、Slack ID 和 Slack 名称。':'Link multiple GitHub IDs, Slack IDs, and Slack names for one person.',
+  '每行一个。没有 Slack ID 时，使用名称匹配。':'One per line. Use the Slack name when the ID is unavailable.',
+  'VIP 名称格式无效':'Invalid VIP name','请输入 Slack ID 或至少一个 Slack 名称':'Enter a Slack ID or at least one Slack name.',
+  '这个 Slack 名称已经映射到其他身份':'This Slack name is already linked to another identity.',
   '待人工审查':'Needs manual review','GitHub 分配':'GitHub assignment',
   '已关联 Slack 身份':'Slack identity linked','尚未关联 Slack 身份':'Slack identity not linked',
   'VIP 请求自动审查。其他人单独 @ 你或私聊发来 PR 链接时，只进入待人工审查。':'VIP requests are reviewed automatically. Direct mentions and PR links sent by others in DMs go to manual review.',

@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { randomBytes, createHash } from 'node:crypto';
 import { get, list, put, record, del, log, settings, time } from './store.mjs';
 import { status, poll, nextReview, nextReviewMaintenance, activeReviews, enqueueManual, regenerate, publish, saveDraft, saveFeedback, confirmHumanComment, learningProposalVisible, learn, onSlack } from './review.mjs';
-import { actorIgnored, githubId, saveIdentity, removeIdentity, recentSlackProfiles, refreshSlackProfiles } from './identity.mjs';
+import { actorIgnored, cleanVipNames, saveIdentity, removeIdentity, recentSlackProfiles, refreshSlackProfiles } from './identity.mjs';
 import { checkedProject, projectAllowed } from './projects.mjs';
 import { authorStatus, authorAttention, authorFetchRetry, pollAuthor, nextAuthor, pauseOwn, applyLabels, runAuthor } from './author.mjs';
 import { activityFloor, newestTrigger, trackingTrigger, quota, inRange, reviewQueue, setReviewMode } from './review.mjs';
@@ -199,7 +199,7 @@ async function route(action, input) {
     if (!Number.isInteger(change.days) || change.days < 1 || change.days > 365) throw Error('关注范围为 1 到 365 天');
     change.restrictActors = input.restrictActors ?? config.restrictActors;
     if (typeof change.restrictActors !== 'boolean') throw Error('VIP 设置无效');
-    change.allowedActors = cleanList(input.allowedActors ?? config.allowedActors,githubId);
+    change.allowedActors = cleanVipNames(input.allowedActors ?? config.allowedActors);
     change.authorEnabled = input.authorEnabled ?? config.authorEnabled;
     if (typeof change.authorEnabled !== 'boolean') throw Error('自己的 PR 开关无效');
     change.authorMode = ['observe','labels','auto'].includes(input.authorMode) ? input.authorMode : config.authorMode;
