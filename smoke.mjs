@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createServer } from 'node:net';
@@ -497,6 +497,11 @@ const comments=[
   [15,'another','Could you add a test?'],
   [16,'viewer','An unconfirmed comment.'],
 ].map(([id,login,body])=>({id,user:{login},body,html_url:sampleUrl(id)}));
+const reviewMarker='<!-- local-reviewer:11111111-1111-1111-1111-111111111111:review -->';
+const reviewFixture={id:31,user:{login:'viewer'},body:'Review summary.\n\n'+reviewMarker,
+  html_url:`https://github.com/${repo}/pull/1#pullrequestreview-31`};
+const inlineFixture={id:32,user:{login:'viewer'},body:'Inline observation.',path:'src/example.py',line:5,
+  pull_request_review_id:31,html_url:`https://github.com/${repo}/pull/1#discussion_r32`};
 store.put('reviewDayCI','receipt',{url:sampleUrl(14)});
 store.put('proposal','legacy',{id:'legacy',source:sampleUrl(16),text:'Unverified history'});
 const maintenanceHead='f'.repeat(40);
@@ -510,19 +515,41 @@ const thread={id:'thread-1',path:'src/change.py',isResolved:false,viewerCanResol
     {author:{login:'author'},body:'Added a guard.'},{author:{login:'viewer'},body:'Thanks for the update.'}]}};
 const maintenanceEndpoint=`repos/${repo}/actions/runs?event=pull_request&status=action_required&head_sha=${maintenanceHead}&per_page=100`;
 await writeFile(join(temporary,'gh'),`#!${process.execPath}
-import {appendFileSync,existsSync,readFileSync} from 'node:fs';
+import {appendFileSync,existsSync,readFileSync,writeFileSync} from 'node:fs';
 const endpoint=process.argv[5];
 if (endpoint==='rate-fixture') {
   console.error('gh: You have exceeded a secondary rate limit. (HTTP 403)');
   process.exit(1);
 }
 const workflowEdit=existsSync(process.env.FIXTURE_MAINTENANCE_WRITES+'-workflow-edit');
+const saved=comment=>{
+  const file=${JSON.stringify(temporary)}+'/edited-'+comment.id;
+  return existsSync(file)?{...comment,body:readFileSync(file,'utf8')}:comment;
+};
+const issueComments=${JSON.stringify(comments)};
+const inline=${JSON.stringify(inlineFixture)};
+const review=${JSON.stringify(reviewFixture)};
+const editTargets={
+  'repos/${repo}/issues/comments/12':[issueComments.find(comment=>comment.id===12),'PATCH'],
+  'repos/${repo}/pulls/comments/32':[inline,'PATCH'],
+  'repos/${repo}/pulls/1/reviews/31':[review,'PUT'],
+};
+if (editTargets[endpoint]) {
+  const [comment,method]=editTargets[endpoint];
+  if (process.argv.includes('--input')) {
+    if (!process.argv.includes(method)) process.exit(1);
+    const {body}=JSON.parse(readFileSync(0,'utf8'));
+    writeFileSync(${JSON.stringify(temporary)}+'/edited-'+comment.id,body);
+  }
+  console.log(JSON.stringify(saved(comment)));
+  process.exit(0);
+}
 const data={
   graphql:{data:{viewer:{login:'viewer'}}},
   'repos/${repo}/pulls/1':{base:{repo:{private:false}}},
-  'repos/${repo}/issues/1/comments?per_page=100':[${JSON.stringify(comments)}],
-  'repos/${repo}/pulls/1/comments?per_page=100':[[]],
-  'repos/${repo}/pulls/1/reviews?per_page=100':[[]],
+  'repos/${repo}/issues/1/comments?per_page=100':[issueComments.map(saved)],
+  'repos/${repo}/pulls/1/comments?per_page=100':[[saved(inline)]],
+  'repos/${repo}/pulls/1/reviews?per_page=100':[[saved(review)]],
   'repos/${repo}/pulls/77':${JSON.stringify(maintenancePR)},
   'repos/${repo}/pulls/77/files?per_page=100':[[{filename:workflowEdit?'renamed.yml':'src/change.py',
     previous_filename:workflowEdit?'.github/workflows/old.yml':undefined,patch:'@@ -1 +1 @@\\n+if not value: return'}]],
@@ -664,7 +691,7 @@ try {
   assert.equal((await post('proposal',{id:confirmed.proposals[0].id,accept:true})).status,400);
   assert.deepEqual((await fetch(base+'/api/state').then(x=>x.json())).proposals,[]);
   const found=await (await post('reviewer-comments',{query:'1'})).json();
-  assert.deepEqual(found.comments.map(item=>item.url).sort(),[12,13,14].map(sampleUrl));
+  assert.deepEqual(found.comments.map(item=>item.url).sort(),[...[12,13,14].map(sampleUrl),reviewFixture.html_url,inlineFixture.html_url].sort());
   const original=found.comments.find(item=>item.url===sampleUrl(12));
   assert.equal(original.body,'Required CI failed.');
   assert.deepEqual((await (await post('reviewer-comments',{query:sampleUrl(11)})).json()).comments,[]);
@@ -675,6 +702,21 @@ try {
   assert.equal(correction.note,'Use tentative wording');
   assert.equal(correction.before.summary,'Required CI failed.');
   assert.equal(correction.after.summary,'This required check may need another look.');
+  assert.equal((await post('reviewer-comment-edit',{url:sampleUrl(11),hash:original.hash,replacement:'Do not edit human posts.'})).status,400);
+  assert.equal((await post('reviewer-comment-edit',{url:original.url,hash:'stale',replacement:'Skip a stale edit.'})).status,400);
+  for (const [id,url,marker] of [[12,original.url,'<!-- local-reviewer-ci:'+'a'.repeat(24)+' -->'],
+    [32,inlineFixture.html_url,''],[31,reviewFixture.html_url,reviewMarker]]) {
+    const prior=found.comments.find(item=>item.url===url);
+    const replacement='Revised wording '+id;
+    const response=await post('reviewer-comment-edit',{url,hash:prior.hash,replacement,note:'Keep the advice specific.'});
+    assert.equal(response.status,200);
+    const edit=await response.json();
+    assert.ok(edit.updated);
+    assert.equal(edit.comment.body,replacement);
+    assert.notEqual(edit.comment.hash,prior.hash);
+    assert.equal(await readFile(join(temporary,'edited-'+id),'utf8'),[replacement,marker].filter(Boolean).join('\n\n'));
+    assert.equal((await (await post('reviewer-comments',{query:url})).json()).comments[0].body,replacement);
+  }
   checks.push('confirmed Reviewer comments can be located and corrected after the original draft is gone');
   checks.push('comment provenance, explicit human samples, and history learning exclusion');
   const bridge=await fetch(base+'/api/slack-bridge').then(x=>x.json());

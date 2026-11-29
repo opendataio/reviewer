@@ -19,13 +19,13 @@ export async function checkRate() {
   }).catch(()=>{}).finally(()=>{rateProbe=null;});
   return rateProbe;
 }
-export async function gh(endpoint, payload, pages = false, { allowEmpty = false } = {}) {
+export async function gh(endpoint, payload, pages = false, { allowEmpty = false, method = 'POST' } = {}) {
   const core=endpoint!=='graphql' && endpoint!=='rate_limit' && !endpoint.startsWith('search/');
   if (Date.now()<secondaryRetryAt) throw Error(secondaryError);
   if (core && Date.now()<restRetryAt) throw Error('GitHub REST 配额已用尽，将自动重试');
 
   const args = ['api', '--hostname', 'github.com', endpoint];
-  if (payload !== undefined) args.push('--method', 'POST', '--input', '-');
+  if (payload !== undefined) args.push('--method', method, '--input', '-');
   if (pages) args.push('--paginate', '--slurp');
   return new Promise((resolve, reject) => {
     const child = execFile('gh', args, { env, maxBuffer: 24 * 1024 * 1024, timeout: 45000 }, (error, stdout, stderr) => {

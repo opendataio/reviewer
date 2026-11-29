@@ -341,6 +341,32 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   await evaluate("document.querySelector('[data-action=table-sort-reset][data-id=reviewed]').click()");
   assert.equal(await sortDirection(),undefined);
   await until(()=>readQueue().then(state=>state.config.preferences.filter==='reviewed' && !state.config.preferences.tableSorts?.reviewed));
+  await evaluate(`(() => {
+    const nativeFetch=window.fetch;
+    const url='https://github.com/example/project/pull/21#issuecomment-42';
+    window.fetch=async (endpoint,options)=>{
+      if (endpoint==='/api/reviewer-comments') return Response.json({comments:[{url,body:'Original published feedback.',hash:'first'}]});
+      if (endpoint==='/api/reviewer-comment-edit') {
+        window.editedComment=JSON.parse(options.body);
+        return Response.json({comment:{url,body:window.editedComment.replacement,hash:'second'},updated:true});
+      }
+      return nativeFetch(endpoint,options);
+    };
+    document.querySelector('[data-review-id] .pr-title').click();
+  })()`);
+  await until(()=>evaluate("document.querySelector('[data-pr-reviewer-comments] blockquote')?.textContent"));
+  assert.equal(await evaluate("document.querySelector('[data-pr-reviewer-comments] blockquote').textContent"),'Original published feedback.');
+  await evaluate(`(() => {
+    const form=document.querySelector('[data-pr-reviewer-comments] form');
+    form.closest('details').open=true;
+    form.elements.replacement.value='Corrected published feedback.';
+    form.elements.note.value='Give the exact case.';
+    form.requestSubmit(form.querySelector('[value=github]'));
+  })()`);
+  await until(()=>evaluate("document.querySelector('[data-pr-reviewer-comments] blockquote').textContent==='Corrected published feedback.'"));
+  assert.deepEqual(await evaluate('window.editedComment'),{url:'https://github.com/example/project/pull/21#issuecomment-42',
+    hash:'first',note:'Give the exact case.',replacement:'Corrected published feedback.'});
+  await evaluate("document.querySelector('#detail').close()");
   await evaluate("document.querySelector('[data-action=reviewer-comments][data-id=\"\"]').click()");
   assert.equal(await evaluate("document.querySelector('[data-form=reviewer-comments] label').textContent"),'PR number or GitHub comment link');
   const manualId=queuePR(26,'Ordinary Slack DM',-10000);

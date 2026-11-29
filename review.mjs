@@ -6,7 +6,7 @@ import { noteReview } from './review-history.mjs';
 import { checksFor, requiredFailures, nextApproval } from './approval.mjs';
 import { reviewRequiredFailures } from './author.mjs';
 import { ciPlan, fullLabelFor } from './author-policy.mjs';
-import { automatedReviewIds, publicReviewText, reviewOrigin } from './review-origin.mjs';
+import { automatedReviewIds, publicReviewText, reviewMarkers, reviewOrigin } from './review-origin.mjs';
 import { approveWaitingWorkflows } from './review-workflows.mjs';
 import { model } from './model.mjs';
 import { autoReviewRequested, newestTrigger, reviewRequest, trackingTrigger, manualPriority, githubMentions, mentionsMe, hasRecentOtherReview,
@@ -47,11 +47,12 @@ const systemCommentUrls = () => new Set([
 const sampleHash = body => createHash('sha256').update(body).digest('hex');
 function commentLink(value) {
   const match = String(value || '').trim().match(
-    /^(https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d{0,8})\/?(?:\?[^#\s]*)?(#(?:issuecomment-|discussion_r|pullrequestreview-)[1-9]\d*)$/i);
-  return match && { ...parsePR(match[1]), url: (match[1]+match[2]).toLowerCase() };
+    /^(https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d{0,8})\/?(?:\?[^#\s]*)?#(issuecomment-|discussion_r|pullrequestreview-)([1-9]\d*)$/i);
+  return match && { ...parsePR(match[1]), url: (match[1]+'#'+match[2]+match[3]).toLowerCase(),
+    kind:match[2].toLowerCase(), id:match[3] };
 }
 
-export async function reviewerComments({query,repo}) {
+async function loadReviewerComments({query,repo}) {
   const text=String(query || '').trim();
   const exact=commentLink(text);
   const projects=projectRepos('review');
@@ -64,31 +65,65 @@ export async function reviewerComments({query,repo}) {
   if (isPrivate && !settings().private) throw Error('未启用私有仓库学习');
   const parts=await conversation(target.repo,target.number);
   const ids=automatedReviewIds(parts[2],user.login);
+  const pending=new Set(parts[2].filter(item=>item.state==='PENDING').map(item=>String(item.id)));
   const urls=systemCommentUrls();
   const comments=allItems(parts).reverse().flatMap(item=>{
     const link=commentLink(item.html_url);
     const body=publicReviewText(item.body);
     if (!link || keyFor(link)!==keyFor(target) || (exact && exact.url!==link.url) || !body ||
+        item.state==='PENDING' || pending.has(String(item.pull_request_review_id)) ||
         reviewOrigin(item,user.login,ids,urls)!=='reviewer') return [];
-    return [{url:item.html_url,body,hash:sampleHash(body),path:item.path,line:item.line ?? item.original_line,
+    return [{url:item.html_url,body,rawBody:item.body,hash:sampleHash(item.body),path:item.path,line:item.line ?? item.original_line,
       at:item.submitted_at || item.created_at}];
   });
   return {id:keyFor(target),title:pr.title,private:isPrivate,comments};
 }
 
-export async function correctReviewerComment(input) {
+export async function reviewerComments(input) {
+  const result=await loadReviewerComments(input);
+  return {...result,comments:result.comments.map(({rawBody,...comment})=>comment)};
+}
+
+const editingComments=new Set();
+export async function correctReviewerComment(input, updateGitHub=false) {
   const {url,hash}=input;
+  const target=commentLink(url);
   const note=String(input.note || '').trim();
   const replacement=String(input.replacement || '').trim();
-  if (!commentLink(url) || !note || note.length>1500 || replacement.length>600)
+  if (!target || (!note && (!updateGitHub || !replacement)) || note.length>1500 || replacement.length>6000)
     throw Error('请填写要改进的问题或建议');
-  const result=await reviewerComments({query:url});
-  const comment=result.comments[0];
-  if (!comment || comment.hash!==hash) throw Error('评论已变化或无法确认由 Reviewer 发布，请重新查找');
-  const example=body=>comment.path?{summary:'',comments:[{path:comment.path,line:comment.line,body}]}:{summary:body,comments:[]};
-  record('feedback',{pr:result.id,private:result.private,verdict:'edit',note,commentUrl:comment.url,
-    before:example(comment.body),after:replacement?example(replacement):null});
-  log('已记录你的反馈',result.id);
+  if (updateGitHub && (!replacement || reviewMarkers(replacement).length)) throw Error('请输入新的 GitHub 评论正文');
+  if (editingComments.has(target.url)) throw Error('这条评论正在保存');
+  editingComments.add(target.url);
+  try {
+    const result=await loadReviewerComments({query:url});
+    const comment=result.comments[0];
+    if (!comment || comment.hash!==hash) throw Error('评论已变化或无法确认由 Reviewer 发布，请重新查找');
+    let savedComment=comment;
+    const changed=updateGitHub && replacement!==comment.body;
+    if (changed) {
+      const base='repos/'+target.repo+'/';
+      const endpoint=base+({'issuecomment-':'issues/comments/','discussion_r':'pulls/comments/',
+        'pullrequestreview-':'pulls/'+target.number+'/reviews/'})[target.kind]+target.id;
+      const body=[replacement,...reviewMarkers(comment.rawBody)].join('\n\n');
+      const matches=item=>commentLink(item?.html_url)?.url===target.url && item.body===body;
+      let receipt;
+      try {
+        receipt=await gh(endpoint,{body},false,{method:target.kind==='pullrequestreview-'?'PUT':'PATCH'});
+      } catch (error) {
+        receipt=await gh(endpoint).catch(()=>null);
+        if (!matches(receipt)) throw error;
+      }
+      if (!matches(receipt)) throw Error('GitHub 评论更新结果待核对，请重新打开评论');
+      savedComment={...comment,body:publicReviewText(receipt.body),hash:sampleHash(receipt.body)};
+    }
+    const example=body=>comment.path?{summary:'',comments:[{path:comment.path,line:comment.line,body}]}:{summary:body,comments:[]};
+    record('feedback',{pr:result.id,private:result.private,verdict:'edit',note,commentUrl:comment.url,
+      before:example(comment.body.slice(0,1500)),after:replacement?example(replacement.slice(0,1500)):null});
+    log(changed?'已更新 GitHub 评论并记录反馈':'已记录你的反馈',result.id);
+    const {rawBody,...visible}=savedComment;
+    return {comment:visible,updated:changed};
+  } finally { editingComments.delete(target.url); }
 }
 
 export async function confirmHumanComment(value) {

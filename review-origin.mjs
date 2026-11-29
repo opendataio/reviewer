@@ -4,6 +4,7 @@ const sameAccount=(item,login)=>Boolean(login && authorOf(item)?.toLowerCase()==
 const marked=body=>typeof body==='string' && body.replace(markerPattern,'')!==body;
 
 export const publicReviewText=body=>String(body || '').replace(markerPattern,'').trim();
+export const reviewMarkers=body=>[...String(body || '').matchAll(markerPattern)].map(match=>match[0].trim());
 
 export function automatedReviewIds(reviews,login) {
   return new Set(reviews.filter(review=>sameAccount(review,login) && marked(review.body)).map(review=>String(review.id)));

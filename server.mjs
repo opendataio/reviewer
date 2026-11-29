@@ -118,10 +118,10 @@ async function requestReviewDayReport(manual=false) {
 }
 async function route(action, input) {
   if (action==='reviewer-comments') return reviewerComments(input);
-  if (action==='reviewer-comment-feedback') {
-    await correctReviewerComment(input);
+  if (action==='reviewer-comment-feedback' || action==='reviewer-comment-edit') {
+    const result=await correctReviewerComment(input,action==='reviewer-comment-edit');
     background(learn);
-    return;
+    return result;
   }
   if (action==='ci-jira-settings') { saveCIJira(input); return; }
   if (action==='ci-jira-receipt') { updateCIJira(input); return; }

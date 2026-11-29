@@ -1195,6 +1195,12 @@ function openDrawer(title, subline, body, titleMarkup) {
 }
 function detail(key) {
   const pr=state.pullRequests.find(item=>item.id===key);
+  const reviewed=state.reviewHistory.some(item=>item.id===key);
+  if (!pr && reviewed) {
+    reviewerCommentsDrawer(key);
+    drawer.querySelector('form').requestSubmit();
+    return;
+  }
   if (!pr) throw Error('PR 不存在');
   const draft=state.drafts[key];
   const draftText=draft?.saved || draft;
@@ -1230,28 +1236,46 @@ function detail(key) {
     <p class="description">${escape(pr.triggers.slice(-4).map(x=>x.label).join(' · '))}${pr.head?' · '+escape(pr.head.slice(0,8)):''}</p>
     ${slackRequestSource(pr.triggers.findLast(signal=>signal.kind==='slack') || pr.intake)}
     ${Number.isSafeInteger(pr.changedLines)?`<p class="description">改动行数 ${pr.changedLines} · 自动审查上限 ${state.config.autoReviewMaxLines}</p>`:''}
+    ${reviewed?`<section><h3>Reviewer 已发布的评论</h3><div data-pr-reviewer-comments><p class="description">正在读取 GitHub 评论…</p></div></section>`:''}
     ${form}${summaryMarkup(state.approvals.find(x=>x.id===key))}`,chip(pr.phase));
+  const published=drawer.querySelector('[data-pr-reviewer-comments]');
+  if (published) void request('reviewer-comments',{query:key}).then(result=>{
+    if (!drawer.open || !drawer.contains(published)) return;
+    published.innerHTML=reviewerCommentCards(result.comments);
+    displayLanguage(published);
+  }).catch(error=>{
+    if (drawer.contains(published)) {
+      published.replaceChildren();
+      const message=document.createElement('p');
+      message.className='notice';
+      message.textContent=translate(error.message);
+      published.append(message);
+    }
+  });
 }
 function reviewerCommentsDrawer(query='',result) {
-  const comments=result?.comments || [];
   openDrawer('查找 Reviewer 评论','',`<form class="form" data-form="reviewer-comments">
     <label>PR 编号或 GitHub 评论链接<input name="query" type="text" value="${escape(query)}" placeholder="owner/repo#123" maxlength="500" required></label>
     <div><button class="button primary">查找</button></div>
     </form>
-    ${result?`<h3 data-no-translate>${escape(result.title || result.id)}</h3>`:''}
-    ${comments.map(comment=>`<article class="reviewer-comment">
-      <div class="description">${comment.path?`<code>${escape(comment.path)}${comment.line?':'+escape(comment.line):''}</code> · `:''}
-        ${when(comment.at)} · <a href="${github(comment.url)}" target="_blank" rel="noreferrer">在 GitHub 查看 ↗</a></div>
-      <blockquote data-no-translate>${escape(comment.body)}</blockquote>
-      <details><summary>纠正这条评论</summary>
-        <form class="form" data-form="reviewer-comment-feedback" data-url="${escape(comment.url)}" data-hash="${escape(comment.hash)}">
-          <label>哪里有问题，以后怎么改<textarea name="note" maxlength="1500" required></textarea></label>
-          <label>建议改写（可选）<textarea name="replacement" maxlength="600"></textarea></label>
-          <div><button class="button primary">保存纠正</button></div>
-        </form>
-      </details>
-    </article>`).join('')}
-    ${result && !comments.length?'<p class="empty">没有找到可确认由 Reviewer 发布的评论。</p>':''}`);
+    ${result?`<h3 data-no-translate>${escape(result.title || result.id)}</h3>${reviewerCommentCards(result.comments)}`:''}`);
+}
+function reviewerCommentCards(comments) {
+  if (!comments.length) return '<p class="empty">没有找到可确认由 Reviewer 发布的评论。</p>';
+  return comments.map(comment=>`<article class="reviewer-comment">
+    <div class="description">${comment.path?`<code>${escape(comment.path)}${comment.line?':'+escape(comment.line):''}</code> · `:''}
+      ${when(comment.at)} · <a href="${github(comment.url)}" target="_blank" rel="noreferrer">在 GitHub 查看 ↗</a></div>
+    <blockquote data-no-translate>${escape(comment.body)}</blockquote>
+    <details><summary>纠正这条评论</summary>
+      <form class="form" data-form="reviewer-comment-feedback" data-url="${escape(comment.url)}" data-hash="${escape(comment.hash)}">
+        <label>修改后的评论<textarea name="replacement" maxlength="6000" required>${escape(comment.body)}</textarea></label>
+        <label>哪里有问题，以后怎么改<textarea name="note" maxlength="1500"></textarea></label>
+        <div class="actions"><button class="button primary" value="github">更新 GitHub 评论</button>
+          <button class="button" value="feedback" formnovalidate>仅保存改进说明</button></div>
+        <p class="description" role="status" data-comment-result hidden></p>
+      </form>
+    </details>
+  </article>`).join('');
 }
 function editRule(id) {
   const rule = state.profile.find(item=>item.id===id);
@@ -1687,9 +1711,27 @@ document.addEventListener('submit',async event => {
       return;
     }
     if (kind==='reviewer-comment-feedback') {
-      await request(kind,{url:form.dataset.url,hash:form.dataset.hash,note:data.get('note'),replacement:data.get('replacement')});
-      form.closest('details').open=false;
-      toast('已记录反馈');
+      if (form.dataset.saving) return;
+      form.dataset.saving='1';
+      const buttons=[...form.querySelectorAll('button')];
+      for (const control of buttons) control.disabled=true;
+      try {
+        const article=form.closest('.reviewer-comment');
+        const replacement=data.get('replacement');
+        const update=button.value==='github';
+        const {comment,updated}=await request(update?'reviewer-comment-edit':kind,{url:form.dataset.url,hash:form.dataset.hash,
+          note:data.get('note'),replacement:update || replacement!==article.querySelector('blockquote').textContent?replacement:''});
+        form.dataset.hash=comment.hash;
+        article.querySelector('blockquote').textContent=comment.body;
+        if (update) form.elements.replacement.value=comment.body;
+        form.elements.note.value='';
+        const result=form.querySelector('[data-comment-result]');
+        result.hidden=false;
+        result.textContent=translate(updated?'已更新 GitHub 评论并记录反馈':'已记录反馈');
+      } finally {
+        delete form.dataset.saving;
+        for (const control of buttons) control.disabled=false;
+      }
       return;
     }
     if (kind==='review-day-window') {
