@@ -489,6 +489,7 @@ const port=network.address().port;
 await new Promise(resolve=>network.close(resolve));
 const base='http://127.0.0.1:'+port;
 const sampleUrl=id=>`https://github.com/${repo}/pull/1#issuecomment-${id}`;
+const authorMarker='<!-- local-reviewer-author:'+'c'.repeat(40)+':review:31 -->';
 const comments=[
   [11,'viewer','Could this still return a stale value?'],
   [12,'viewer','Required CI failed.\n\n<!-- local-reviewer-ci:'+'a'.repeat(24)+' -->'],
@@ -496,6 +497,7 @@ const comments=[
   [14,'viewer','The marker was removed.'],
   [15,'another','Could you add a test?'],
   [16,'viewer','An unconfirmed comment.'],
+  [17,'viewer','Updated the guard.\n\n'+authorMarker],
 ].map(([id,login,body])=>({id,user:{login},body,html_url:sampleUrl(id)}));
 const reviewMarker='<!-- local-reviewer:11111111-1111-1111-1111-111111111111:review -->';
 const reviewFixture={id:31,user:{login:'viewer'},body:'Review summary.\n\n'+reviewMarker,
@@ -530,6 +532,7 @@ const issueComments=${JSON.stringify(comments)};
 const inline=${JSON.stringify(inlineFixture)};
 const review=${JSON.stringify(reviewFixture)};
 const editTargets={
+  'repos/${repo}/issues/comments/17':[issueComments.find(comment=>comment.id===17),'PATCH'],
   'repos/${repo}/issues/comments/12':[issueComments.find(comment=>comment.id===12),'PATCH'],
   'repos/${repo}/pulls/comments/32':[inline,'PATCH'],
   'repos/${repo}/pulls/1/reviews/31':[review,'PUT'],
@@ -546,7 +549,7 @@ if (editTargets[endpoint]) {
 }
 const data={
   graphql:{data:{viewer:{login:'viewer'}}},
-  'repos/${repo}/pulls/1':{base:{repo:{private:false}}},
+  'repos/${repo}/pulls/1':{user:{login:'viewer'},base:{repo:{private:false}}},
   'repos/${repo}/issues/1/comments?per_page=100':[issueComments.map(saved)],
   'repos/${repo}/pulls/1/comments?per_page=100':[[saved(inline)]],
   'repos/${repo}/pulls/1/reviews?per_page=100':[[saved(review)]],
@@ -691,7 +694,7 @@ try {
   assert.equal((await post('proposal',{id:confirmed.proposals[0].id,accept:true})).status,400);
   assert.deepEqual((await fetch(base+'/api/state').then(x=>x.json())).proposals,[]);
   const found=await (await post('reviewer-comments',{query:'1'})).json();
-  assert.deepEqual(found.comments.map(item=>item.url).sort(),[...[12,13,14].map(sampleUrl),reviewFixture.html_url,inlineFixture.html_url].sort());
+  assert.deepEqual(found.comments.map(item=>item.url).sort(),[...[12,13,14,17].map(sampleUrl),reviewFixture.html_url,inlineFixture.html_url].sort());
   const original=found.comments.find(item=>item.url===sampleUrl(12));
   assert.equal(original.body,'Required CI failed.');
   assert.deepEqual((await (await post('reviewer-comments',{query:sampleUrl(11)})).json()).comments,[]);
@@ -717,6 +720,20 @@ try {
     assert.equal(await readFile(join(temporary,'edited-'+id),'utf8'),[replacement,marker].filter(Boolean).join('\n\n'));
     assert.equal((await (await post('reviewer-comments',{query:url})).json()).comments[0].body,replacement);
   }
+  const ownReplies=await (await post('reviewer-comments',{query:repo+'#1',scope:'author'})).json();
+  assert.deepEqual(ownReplies.comments.map(item=>[item.url,item.body]),[[sampleUrl(17),'Updated the guard.']]);
+  assert.equal((await post('reviewer-comment-edit',{url:original.url,hash:original.hash,scope:'author',replacement:'Out of scope.'})).status,400);
+  const authorReply=ownReplies.comments[0];
+  const revisedReply='I added a guard for empty values.';
+  const ownEdit=await post('reviewer-comment-edit',{url:authorReply.url,hash:authorReply.hash,
+    scope:'author',replacement:revisedReply,note:'Say what the guard handles.'});
+  assert.equal(ownEdit.status,200);
+  assert.equal((await ownEdit.json()).comment.body,revisedReply);
+  assert.equal(await readFile(join(temporary,'edited-17'),'utf8'),revisedReply+'\n\n'+authorMarker);
+  const authorGuidance=store.list('feedback').find(item=>item.commentUrl===authorReply.url);
+  assert.equal(authorGuidance.scope,'author');
+  assert.equal(authorGuidance.note,'Say what the guard handles.');
+  assert.equal(authorGuidance.after.summary,revisedReply);
   checks.push('confirmed Reviewer comments can be located and corrected after the original draft is gone');
   checks.push('comment provenance, explicit human samples, and history learning exclusion');
   const bridge=await fetch(base+'/api/slack-bridge').then(x=>x.json());

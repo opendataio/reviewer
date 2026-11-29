@@ -638,6 +638,7 @@ function authorPage() {
 function authorDetail(key) {
   const pr=state.own.find(item=>item.id===key);
   if (!pr) throw Error('找不到这个 PR');
+  const published=drawer.open && drawer.dataset.own===key ? drawer.querySelector('[data-pr-reviewer-comments]') : null;
   const plan=pr.labelPlan || {add:[],remove:[]};
   const candidate=pr.candidate;
   const active=!['paused','old','closed','private','protected','disabled'].includes(pr.phase);
@@ -676,6 +677,7 @@ function authorDetail(key) {
     ${list('失败检查',(pr.checks||[]).map(checkItem))}
     ${pr.ciDiagnosis?.note?`<p class="description">${escape(pr.ciDiagnosis.note)}</p>`:''}
     ${list('冲突文件',(pr.conflictFiles||[]).map(escape))}
+    ${publishedCommentsSection('Reviewer 已发布的回复')}
     ${list('待处理反馈',(pr.feedback||[]).map(x=>external(x.url,x.author+' · '+x.body.slice(0,160))))}
     ${summaryMarkup(state.approvals.find(x=>x.id===key))}
     ${candidate?.head?`<div><h3>候选提交 ${escape(candidate.head.slice(0,8))}</h3><p class="description">${escape(candidate.note)}</p>
@@ -683,6 +685,8 @@ function authorDetail(key) {
       ${list('候选文件',(candidate.changed||[]).map(escape))}${list('待发回复',(candidate.replies||[]).map(x=>escape(x.body)))}</div>`:''}
     `,authorPhase(pr,false));
   drawer.dataset.own=key;
+  if (published) drawer.querySelector('[data-pr-reviewer-comments]').replaceWith(published);
+  else loadPublishedComments(key,'author');
 }
 const identityNameKey=value=>value.trim().replace(/^@/,'').trim().normalize('NFC').toLowerCase();
 const nameLines=value=>String(value || '').split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
@@ -1236,12 +1240,18 @@ function detail(key) {
     <p class="description">${escape(pr.triggers.slice(-4).map(x=>x.label).join(' · '))}${pr.head?' · '+escape(pr.head.slice(0,8)):''}</p>
     ${slackRequestSource(pr.triggers.findLast(signal=>signal.kind==='slack') || pr.intake)}
     ${Number.isSafeInteger(pr.changedLines)?`<p class="description">改动行数 ${pr.changedLines} · 自动审查上限 ${state.config.autoReviewMaxLines}</p>`:''}
-    ${reviewed?`<section><h3>Reviewer 已发布的评论</h3><div data-pr-reviewer-comments><p class="description">正在读取 GitHub 评论…</p></div></section>`:''}
+    ${reviewed?publishedCommentsSection('Reviewer 已发布的评论'):''}
     ${form}${summaryMarkup(state.approvals.find(x=>x.id===key))}`,chip(pr.phase));
+  if (reviewed) loadPublishedComments(key);
+}
+function publishedCommentsSection(title) {
+  return `<section><h3>${title}</h3><div data-pr-reviewer-comments><p class="description">正在读取 GitHub 评论…</p></div></section>`;
+}
+function loadPublishedComments(key,scope) {
   const published=drawer.querySelector('[data-pr-reviewer-comments]');
-  if (published) void request('reviewer-comments',{query:key}).then(result=>{
+  void request('reviewer-comments',{query:key,scope}).then(result=>{
     if (!drawer.open || !drawer.contains(published)) return;
-    published.innerHTML=reviewerCommentCards(result.comments);
+    published.innerHTML=reviewerCommentCards(result.comments,scope);
     displayLanguage(published);
   }).catch(error=>{
     if (drawer.contains(published)) {
@@ -1260,14 +1270,14 @@ function reviewerCommentsDrawer(query='',result) {
     </form>
     ${result?`<h3 data-no-translate>${escape(result.title || result.id)}</h3>${reviewerCommentCards(result.comments)}`:''}`);
 }
-function reviewerCommentCards(comments) {
-  if (!comments.length) return '<p class="empty">没有找到可确认由 Reviewer 发布的评论。</p>';
+function reviewerCommentCards(comments,scope) {
+  if (!comments.length) return `<p class="empty">${scope==='author'?'Reviewer 还没有代你回复。':'没有找到可确认由 Reviewer 发布的评论。'}</p>`;
   return comments.map(comment=>`<article class="reviewer-comment">
     <div class="description">${comment.path?`<code>${escape(comment.path)}${comment.line?':'+escape(comment.line):''}</code> · `:''}
       ${when(comment.at)} · <a href="${github(comment.url)}" target="_blank" rel="noreferrer">在 GitHub 查看 ↗</a></div>
     <blockquote data-no-translate>${escape(comment.body)}</blockquote>
     <details><summary>纠正这条评论</summary>
-      <form class="form" data-form="reviewer-comment-feedback" data-url="${escape(comment.url)}" data-hash="${escape(comment.hash)}">
+      <form class="form" data-form="reviewer-comment-feedback" data-url="${escape(comment.url)}" data-hash="${escape(comment.hash)}" ${scope?'data-scope="author"':''}>
         <label>修改后的评论<textarea name="replacement" maxlength="6000" required>${escape(comment.body)}</textarea></label>
         <label>哪里有问题，以后怎么改<textarea name="note" maxlength="1500"></textarea></label>
         <div class="actions"><button class="button primary" value="github">更新 GitHub 评论</button>
@@ -1720,7 +1730,7 @@ document.addEventListener('submit',async event => {
         const replacement=data.get('replacement');
         const update=button.value==='github';
         const {comment,updated}=await request(update?'reviewer-comment-edit':kind,{url:form.dataset.url,hash:form.dataset.hash,
-          note:data.get('note'),replacement:update || replacement!==article.querySelector('blockquote').textContent?replacement:''});
+          scope:form.dataset.scope,note:data.get('note'),replacement:update || replacement!==article.querySelector('blockquote').textContent?replacement:''});
         form.dataset.hash=comment.hash;
         article.querySelector('blockquote').textContent=comment.body;
         if (update) form.elements.replacement.value=comment.body;

@@ -124,6 +124,8 @@ Run `mcp.mjs` with Node.js as a custom MCP connector and give it `REVIEWER_CONFI
 
 ## My PRs
 
+Open a PR in **My PRs** to see the replies Reviewer posted on your behalf. Expand a reply to edit it in place on GitHub or save private guidance for future author replies.
+
 **My PRs** tracks PRs you authored and shows reviewer feedback, failed CI, conflicts, how far a branch is behind, and suggested labels. Author maintenance starts in observe mode. You can pause maintenance for each PR. In automatic mode, conflicts take priority. The **Needs your attention** status explains work that needs a decision, including unresolved conflicts, ambiguous feedback, and CI that cannot be attributed confidently.
 
 Candidate patches are prepared in an isolated local checkout. Publishing verifies the diff and each commit's DCO, targets a separate fork branch owned by the signed-in user, uses the original head SHA as a push lease, and sends a short English reply after the push is confirmed. Automatic maintenance allows up to four automatic pushes in a repair chain. It requires a passing `pre-commit run --all-files` and the repository's pytest environment for affected Python tests.

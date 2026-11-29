@@ -369,6 +369,32 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   await evaluate("document.querySelector('#detail').close()");
   await evaluate("document.querySelector('[data-action=reviewer-comments][data-id=\"\"]').click()");
   assert.equal(await evaluate("document.querySelector('[data-form=reviewer-comments] label').textContent"),'PR number or GitHub comment link');
+  await evaluate(`(() => {
+    document.querySelector('#detail').close();
+    document.querySelector('[data-tab=author]').click();
+    const nativeFetch=window.fetch;
+    const url='https://github.com/example/project/pull/7#discussion_r42';
+    window.fetch=async (endpoint,options)=>{
+      if (endpoint==='/api/reviewer-comments') {
+        window.ownCommentQuery=JSON.parse(options.body);
+        return Response.json({comments:[{url,body:'Original author reply.',hash:'own-first'}]});
+      }
+      return nativeFetch(endpoint,options);
+    };
+    document.querySelector('[data-action="own-detail"][data-id$="#7"].pr-title').click();
+  })()`);
+  await until(()=>evaluate("document.querySelector('[data-pr-reviewer-comments] blockquote')?.textContent==='Original author reply.'"));
+  assert.deepEqual(await evaluate('window.ownCommentQuery'),{query:repo+'#7',scope:'author'});
+  await evaluate(`(() => {
+    const form=document.querySelector('[data-pr-reviewer-comments] form');
+    form.closest('details').open=true;
+    form.elements.replacement.value='Corrected author reply.';
+    form.elements.note.value='Name the changed behavior.';
+    form.requestSubmit(form.querySelector('[value=github]'));
+  })()`);
+  await until(()=>evaluate("document.querySelector('[data-pr-reviewer-comments] blockquote').textContent==='Corrected author reply.'"));
+  assert.equal(await evaluate('window.editedComment.scope'),'author');
+  assert.equal(await evaluate('window.editedComment.note'),'Name the changed behavior.');
   const manualId=queuePR(26,'Ordinary Slack DM',-10000);
   const ordinary={kind:'slack',id:'ordinary',label:'Slack 私聊',explicit:true,slackId:'T1234:U7777',
     slackSource:{direct:true,workspaceName:'Fixture workspace'}};

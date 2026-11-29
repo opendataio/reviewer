@@ -52,15 +52,18 @@ function commentLink(value) {
     kind:match[2].toLowerCase(), id:match[3] };
 }
 
-async function loadReviewerComments({query,repo}) {
+async function loadReviewerComments({query,repo,scope}) {
+  const authorScope=scope==='author';
+  const workflow=authorScope?'author':'review';
   const text=String(query || '').trim();
   const exact=commentLink(text);
-  const projects=projectRepos('review');
+  const projects=projectRepos(workflow);
   const selected=repo || (projects.length===1 ? projects[0] : '');
   const target=exact || parsePR(selected && /^#?[1-9]\d{0,8}$/.test(text) ? selected+'#'+text.replace(/^#/,'') : text);
   if (!target) throw Error('请输入 PR 编号、仓库和编号，或 GitHub 评论链接');
-  if (!allowed(target.repo)) throw Error('这个仓库未启用审查');
+  if (!projectAllowed(target.repo,workflow)) throw Error('这个仓库未启用审查');
   const [user,pr]=await Promise.all([viewer(),pull(target.repo,target.number)]);
+  if (authorScope && !same(pr.user?.login,user.login)) throw Error('找不到这个 PR');
   const isPrivate=pr.base.repo.private!==false;
   if (isPrivate && !settings().private) throw Error('未启用私有仓库学习');
   const parts=await conversation(target.repo,target.number);
@@ -70,10 +73,11 @@ async function loadReviewerComments({query,repo}) {
   const comments=allItems(parts).reverse().flatMap(item=>{
     const link=commentLink(item.html_url);
     const body=publicReviewText(item.body);
-    if (!link || keyFor(link)!==keyFor(target) || (exact && exact.url!==link.url) || !body ||
+    const authorReply=reviewMarkers(item.body).some(marker=>marker.toLowerCase().startsWith('<!-- local-reviewer-author:'));
+    if ((authorScope && !authorReply) || !link || keyFor(link)!==keyFor(target) || (exact && exact.url!==link.url) || !body ||
         item.state==='PENDING' || pending.has(String(item.pull_request_review_id)) ||
         reviewOrigin(item,user.login,ids,urls)!=='reviewer') return [];
-    return [{url:item.html_url,body,rawBody:item.body,hash:sampleHash(item.body),path:item.path,line:item.line ?? item.original_line,
+    return [{url:item.html_url,body,rawBody:item.body,authorReply,hash:sampleHash(item.body),path:item.path,line:item.line ?? item.original_line,
       at:item.submitted_at || item.created_at}];
   });
   return {id:keyFor(target),title:pr.title,private:isPrivate,comments};
@@ -81,7 +85,7 @@ async function loadReviewerComments({query,repo}) {
 
 export async function reviewerComments(input) {
   const result=await loadReviewerComments(input);
-  return {...result,comments:result.comments.map(({rawBody,...comment})=>comment)};
+  return {...result,comments:result.comments.map(({rawBody,authorReply,...comment})=>comment)};
 }
 
 const editingComments=new Set();
@@ -96,7 +100,7 @@ export async function correctReviewerComment(input, updateGitHub=false) {
   if (editingComments.has(target.url)) throw Error('这条评论正在保存');
   editingComments.add(target.url);
   try {
-    const result=await loadReviewerComments({query:url});
+    const result=await loadReviewerComments({query:url,scope:input.scope});
     const comment=result.comments[0];
     if (!comment || comment.hash!==hash) throw Error('评论已变化或无法确认由 Reviewer 发布，请重新查找');
     let savedComment=comment;
@@ -119,9 +123,10 @@ export async function correctReviewerComment(input, updateGitHub=false) {
     }
     const example=body=>comment.path?{summary:'',comments:[{path:comment.path,line:comment.line,body}]}:{summary:body,comments:[]};
     record('feedback',{pr:result.id,private:result.private,verdict:'edit',note,commentUrl:comment.url,
+      ...(comment.authorReply?{scope:'author'}:{}),
       before:example(comment.body.slice(0,1500)),after:replacement?example(replacement.slice(0,1500)):null});
     log(changed?'已更新 GitHub 评论并记录反馈':'已记录你的反馈',result.id);
-    const {rawBody,...visible}=savedComment;
+    const {rawBody,authorReply,...visible}=savedComment;
     return {comment:visible,updated:changed};
   } finally { editingComments.delete(target.url); }
 }
@@ -1049,7 +1054,7 @@ export function saveFeedback(key, input) {
 export async function learn(force = false, history = false) {
   if (status.learning) { if (force) throw Error('已有学习任务在运行'); return; }
   if (!force && !settings().learn) return;
-  const feedback = list('feedback').filter(item => !get('learned', item.id) &&
+  const feedback = list('feedback').filter(item => item.scope!=='author' && !get('learned', item.id) &&
     (settings().private || item.private===false || get('pr', item.pr)?.private === false)).slice(0, 12);
   const timeline = get('config','learning') || {};
   const tryHistory = history || (!force && Date.now() - (timeline.history || 0) > 7 * 86400000);

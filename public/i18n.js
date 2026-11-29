@@ -13,6 +13,7 @@ const phrases = {
   'PR 编号或 GitHub 评论链接':'PR number or GitHub comment link','查找':'Find',
   '纠正这条评论':'Correct this comment','哪里有问题，以后怎么改':'What should change next time?',
   '建议改写（可选）':'Suggested wording (optional)','保存纠正':'Save correction',
+  'Reviewer 已发布的回复':'Replies posted by Reviewer','Reviewer 还没有代你回复。':'Reviewer has not posted any replies for you yet.',
   'Reviewer 已发布的评论':'Comments posted by Reviewer','正在读取 GitHub 评论…':'Loading GitHub comments…',
   '修改后的评论':'Revised comment','更新 GitHub 评论':'Update GitHub comment','仅保存改进说明':'Save guidance only',
   '请输入新的 GitHub 评论正文':'Enter the revised GitHub comment.',
