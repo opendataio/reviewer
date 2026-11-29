@@ -50,7 +50,8 @@ const board=process.argv[2]==='--review-day';
 const receipt=process.argv[2]==='--review-day-receipt';
 const report=process.argv[2]==='--review-day-report-receipt';
 const jira=process.argv[2]==='--ci-jira-receipt';
-const result=await fetch(base+(jira?'ci-jira-receipt':report?'review-day-report-receipt':profiles?'slack-profiles':board?'review-day-slack':receipt?'review-day-slack-receipt':'slack-mentions'),{
+const replay=process.argv[2]==='--replay';
+const result=await fetch(base+(jira?'ci-jira-receipt':report?'review-day-report-receipt':profiles?'slack-profiles':board?'review-day-slack':receipt?'review-day-slack-receipt':replay?'slack-replay':'slack-mentions'),{
   method:'POST', headers:{'content-type':'application/json','x-reviewer-token':nonce},
   body, signal:AbortSignal.timeout(30000),
 });

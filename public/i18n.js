@@ -203,6 +203,7 @@ const phrases = {
   '自己的 PR 请在「我的 PR」里处理':'Use My PRs to manage your own pull requests.',
   '请先核对上次发布结果':'Check the previous publication result first.',
   '仅接收 @ 提及':'Explicit @mentions only','Slack @你':'Slack @mention','Slack 私聊':'Slack direct message',
+  'Slack 群聊 @你':'Slack group DM mention',
   '同步频道中明确 @ 你的 PR 链接，以及 VIP 私聊发来的 PR 链接。同步任务在 ChatGPT 桌面端管理。':'Sync PR links from explicit channel mentions and direct messages from VIPs. The sync runs in the ChatGPT desktop app.',
   '连接指南':'Connection guide','打开官方配置说明 ↗':'Open official setup guide ↗',
   '凭证只保存在本机。空白字段保留原值。':'Credentials stay on this Mac. Blank fields keep saved values.',

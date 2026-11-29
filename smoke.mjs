@@ -264,8 +264,15 @@ const dm={channel:'D1234',sender:'U1234',ts:slackTs,recipient:'U9999',direct:tru
 const mention={channel:'C1234',channelName:'community',sender:'U1234',ts:slackTs,mention:'U9999',urls:dm.urls};
 const slackImports=[];
 await importSlackMentions('T1234',[dm,mention],(...args)=>slackImports.push(args));
-assert.deepEqual(slackImports.map(parts=>parts[2]),[{direct:true,channelName:'',solo:true},{direct:false,channelName:'community',solo:true}]);
+assert.deepEqual(slackImports.map(parts=>parts[2]),[{direct:true,group:false,channelName:'',solo:true},{direct:false,group:false,channelName:'community',solo:true}]);
 assert.equal(slackImports[0][1].text,dm.urls[0]);
+const groupMessage={...mention,group:true,channelName:'',ts:(Date.now()/1000-3600).toFixed(6)};
+await importSlackMentions('T1234',[groupMessage],()=>assert.fail('routine sync picked up an old message'));
+await importSlackMentions('T1234',[groupMessage],(...args)=>slackImports.push(args),{replay:true});
+assert.deepEqual(slackImports.at(-1)[2],{direct:false,group:true,channelName:'',solo:true});
+assert.equal(slackImports.at(-1)[1].ts,groupMessage.ts);
+await assert.rejects(importSlackMentions('T1234',[groupMessage,mention],()=>{}, {replay:true}),/one verified Slack message/);
+await assert.rejects(importSlackMentions('T1234',[{...dm,group:true}],()=>assert.fail('DM treated as group')));
 for (const invalid of [{...dm,channel:'C1234'},{...dm,recipient:'U8888'},{...dm,sender:'U9999'}])
   await assert.rejects(importSlackMentions('T1234',[invalid],()=>assert.fail('invalid Slack message admitted')));
 checks.push('mapped Slack requests from a non-author bypass quota and a DM must match the connected recipient');

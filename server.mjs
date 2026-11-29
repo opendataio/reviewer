@@ -157,10 +157,10 @@ async function route(action, input) {
     return;
   }
   if (action==='slack-profiles') { refreshSlackProfiles(input.workspace,input.profiles); return; }
-  if (action==='slack-mentions') {
+  if (action==='slack-mentions' || action==='slack-replay') {
     if (!settings().scan) return;
-    await importSlackMentions(input.workspace,input.messages,onSlack);
-    put('slackBridgeRun',input.workspace,{workspace:input.workspace,at:time()});
+    await importSlackMentions(input.workspace,input.messages,onSlack,{replay:action==='slack-replay'});
+    if (action==='slack-mentions') put('slackBridgeRun',input.workspace,{workspace:input.workspace,at:time()});
     return;
   }
   if (action === 'sync') { if (!settings().scan) throw Error('请先恢复后台跟进'); background(poll,true); return; }
@@ -411,7 +411,7 @@ async function handleRequest(req, res, remote) {
       req.headers['x-reviewer-token'] !== nonce ||
       ((remote || req.headers.origin) && req.headers.origin!==origin)) return send(res, 403, { error: '请求无权操作' });
   try {
-    if (remote && ['/api/review-day-report-receipt','/api/ci-jira-receipt'].includes(url.pathname)) return send(res,403,{error:'仅允许本机入口'});
+    if (remote && ['/api/review-day-report-receipt','/api/ci-jira-receipt','/api/slack-replay'].includes(url.pathname)) return send(res,403,{error:'仅允许本机入口'});
     const output=await route(url.pathname.slice(5), await body(req));
     return send(res, 200, output ?? { ok: true });
   } catch (error) { return send(res, 400, { error: error.message }); }

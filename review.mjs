@@ -213,7 +213,7 @@ export async function enqueueManual(value,urgent = false,selectedRepo,channelEve
   return channelEvent?event.id:key;
 }
 
-export async function onSlack(payload, message, {direct=false,channelName='',solo=true}={}) {
+export async function onSlack(payload, message, {direct=false,group=false,channelName='',solo=true}={}) {
   const targets = (message.text.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d{0,8}/gi) || [])
     .map(parsePR).filter(Boolean);
   if (!settings().scan) return;
@@ -221,8 +221,8 @@ export async function onSlack(payload, message, {direct=false,channelName='',sol
   const actor = (process.env.SLACK_GITHUB_MAP || '').split(',')
     .map(pair => pair.split('=')).find(([user]) => user === message.user)?.[1];
   const workspaceName=localConfig.slackAccounts?.find(account=>account.workspace===payload.team_id)?.name;
-  const slackSource={direct,channel:message.channel,channelName,workspaceName};
-  const event = { kind:'slack', explicit:true, solo:direct || solo, label:direct?'Slack 私聊':'Slack @你', slackId:slackId || null, slackSource, actor,
+  const slackSource={direct,group,channel:message.channel,channelName,workspaceName};
+  const event = { kind:'slack', explicit:true, solo:direct || solo, label:direct?'Slack 私聊':group?'Slack 群聊 @你':'Slack @你', slackId:slackId || null, slackSource, actor,
     at: new Date(Number(message.ts) * 1000).toISOString() };
   const messageId=message.channel ? [payload.team_id,message.channel,message.ts].join(':') : payload.event_id;
   if (!targets.length && !vipRequest(event)) return;
