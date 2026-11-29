@@ -141,6 +141,8 @@ const phrases = {
   '审查依据':'Review rationale','建议批准':'Approval recommended','看批准 ↗':'View approval ↗','在 GitHub 批准':'Approve on GitHub','已在 GitHub 批准':'Approved on GitHub',
   '已解决审查讨论':'Review threads resolved','建议标记为已解决':'Suggested thread resolutions',
   '在 GitHub 标记为已解决':'Resolve on GitHub','已标记审查讨论为已解决':'Marked review thread as resolved','已核对 GitHub 审查讨论':'Checked GitHub review threads',
+  '已批准 GitHub 工作流运行':'Approved GitHub workflow run','工作流或本地 Action 有改动，需在 GitHub 确认运行':'Workflow or local action changed. Approve it in GitHub.',
+  '讨论解决等待重试':'Waiting to retry thread resolution','工作流批准等待重试':'Waiting to retry workflow approval',
   '看 Reviewer 评论 ↗':'View Reviewer comment ↗','看已有批准 ↗':'View existing approval ↗','已核对账号已有的批准':'Verified existing account approval',
   '批准后已添加 full 标签':'Added the full label after approval',
   '这个筛选下没有审查记录。':'No reviews match this filter.',

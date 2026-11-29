@@ -19,7 +19,7 @@ export async function checkRate() {
   }).catch(()=>{}).finally(()=>{rateProbe=null;});
   return rateProbe;
 }
-export async function gh(endpoint, payload, pages = false) {
+export async function gh(endpoint, payload, pages = false, { allowEmpty = false } = {}) {
   const core=endpoint!=='graphql' && endpoint!=='rate_limit' && !endpoint.startsWith('search/');
   if (Date.now()<secondaryRetryAt) throw Error(secondaryError);
   if (core && Date.now()<restRetryAt) throw Error('GitHub REST 配额已用尽，将自动重试');
@@ -49,6 +49,7 @@ export async function gh(endpoint, payload, pages = false) {
         reject(Error('GitHub ' + (stderr.match(/HTTP (\d+)/)?.[1] || (error.killed ? '超时' : '请求失败'))));
         return;
       }
+      if (allowEmpty && !stdout.trim()) return resolve(null);
       try { resolve(JSON.parse(stdout)); } catch { reject(Error('GitHub 返回了无效的 JSON')); }
     });
     if (payload !== undefined) {
@@ -63,6 +64,9 @@ export async function search(qualifiers, limit = 40) {
   return data.items.map(x => parsePR(x.html_url)).filter(Boolean);
 }
 export const pull = (repo, number) => gh(`repos/${repo}/pulls/${number}`);
+export const pullFiles = (repo, number) => gh(`repos/${repo}/pulls/${number}/files?per_page=100`,undefined,true).then(pages=>pages.flat());
+export const approveWorkflowRun = (repo,id) =>
+  gh(`repos/${repo}/actions/runs/${id}/approve`,{},false,{allowEmpty:true});
 export const conversation = (repo, number) => Promise.all([
   gh(`repos/${repo}/issues/${number}/comments?per_page=100`, undefined, true).then(x => x.flat()),
   gh(`repos/${repo}/pulls/${number}/comments?per_page=100`, undefined, true).then(x => x.flat()),

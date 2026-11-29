@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { randomBytes, createHash } from 'node:crypto';
 import { get, list, put, record, del, log, settings, time } from './store.mjs';
-import { status, poll, nextReview, activeReviews, enqueueManual, regenerate, publish, saveDraft, saveFeedback, confirmHumanComment, learningProposalVisible, learn, onSlack } from './review.mjs';
+import { status, poll, nextReview, nextReviewMaintenance, activeReviews, enqueueManual, regenerate, publish, saveDraft, saveFeedback, confirmHumanComment, learningProposalVisible, learn, onSlack } from './review.mjs';
 import { actorAllowed, githubId, saveIdentity, removeIdentity, recentSlackProfiles, refreshSlackProfiles } from './identity.mjs';
 import { checkedProject, projectAllowed } from './projects.mjs';
 import { authorStatus, authorAttention, authorFetchRetry, pollAuthor, nextAuthor, pauseOwn, applyLabels, runAuthor } from './author.mjs';
@@ -416,6 +416,7 @@ createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', (
     [syncAssignedPRs,Math.max(300000,reviewDayPolicy.refreshMs),true],
     [nextAuthor,runtime.intervals.author],
     [nextReview,runtime.intervals.review],
+    [nextReviewMaintenance,runtime.intervals.review],
     [learn,runtime.intervals.learning],
     [nextApproval,runtime.intervals.approval],
     [nextApprovalReviews,runtime.intervals.approval,true],

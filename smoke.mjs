@@ -394,19 +394,54 @@ const comments=[
 ].map(([id,login,body])=>({id,user:{login},body,html_url:sampleUrl(id)}));
 store.put('reviewDayCI','receipt',{url:sampleUrl(14)});
 store.put('proposal','legacy',{id:'legacy',source:sampleUrl(16),text:'Unverified history'});
+const maintenanceHead='f'.repeat(40);
+const maintenancePR={number:77,state:'open',draft:false,changed_files:1,user:{login:'author'},
+  head:{sha:maintenanceHead,ref:'topic',repo:{full_name:'author/project'}},
+  base:{sha:'b'.repeat(40),ref:'main',repo:{full_name:repo,private:false}}};
+const workflowRun={id:81,event:'pull_request',conclusion:'action_required',head_sha:maintenanceHead,
+  head_repository:{full_name:'author/project'},head_branch:'topic',repository:{full_name:repo},pull_requests:[]};
+const thread={id:'thread-1',path:'src/change.py',isResolved:false,viewerCanResolve:true,
+  comments:{totalCount:3,nodes:[{author:{login:'viewer'},body:'Could you handle an empty value?'},
+    {author:{login:'author'},body:'Added a guard.'},{author:{login:'viewer'},body:'Thanks for the update.'}]}};
+const maintenanceEndpoint=`repos/${repo}/actions/runs?event=pull_request&status=action_required&head_sha=${maintenanceHead}&per_page=100`;
 await writeFile(join(temporary,'gh'),`#!${process.execPath}
+import {appendFileSync,existsSync,readFileSync} from 'node:fs';
 const endpoint=process.argv[5];
 if (endpoint==='rate-fixture') {
   console.error('gh: You have exceeded a secondary rate limit. (HTTP 403)');
   process.exit(1);
 }
+const workflowEdit=existsSync(process.env.FIXTURE_MAINTENANCE_WRITES+'-workflow-edit');
 const data={
   graphql:{data:{viewer:{login:'viewer'}}},
   'repos/${repo}/pulls/1':{base:{repo:{private:false}}},
   'repos/${repo}/issues/1/comments?per_page=100':[${JSON.stringify(comments)}],
   'repos/${repo}/pulls/1/comments?per_page=100':[[]],
   'repos/${repo}/pulls/1/reviews?per_page=100':[[]],
+  'repos/${repo}/pulls/77':${JSON.stringify(maintenancePR)},
+  'repos/${repo}/pulls/77/files?per_page=100':[[{filename:workflowEdit?'renamed.yml':'src/change.py',
+    previous_filename:workflowEdit?'.github/workflows/old.yml':undefined,patch:'@@ -1 +1 @@\\n+if not value: return'}]],
+  'repos/${repo}/pulls?state=open&head=author%3Atopic&per_page=100':[[${JSON.stringify(maintenancePR)}]],
+  '${maintenanceEndpoint}':[{workflow_runs:[${JSON.stringify(workflowRun)},
+    {...${JSON.stringify(workflowRun)},id:82,head_branch:'other'}, {...${JSON.stringify(workflowRun)},id:83,pull_requests:[{number:78}]}]}],
 };
+if (endpoint==='repos/${repo}/actions/runs/81/approve') {
+  if (!process.argv.includes('POST')) process.exit(1);
+  appendFileSync(process.env.FIXTURE_MAINTENANCE_WRITES,'workflow\\n');
+  process.exit(0);
+}
+if (endpoint==='graphql' && process.argv.includes('--input')) {
+  const {query,variables}=JSON.parse(readFileSync(0,'utf8'));
+  if (query.includes('reviewThreads(first:50')) {
+    data.graphql={data:{repository:{pullRequest:{headRefOid:'${maintenanceHead}',state:'OPEN',isDraft:false,
+      reviewThreads:{pageInfo:{hasNextPage:false},nodes:[${JSON.stringify(thread)}]}}}}};
+  }
+  if (query.includes('resolveReviewThread(input:')) {
+    if (variables.id!=='thread-1') process.exit(1);
+    appendFileSync(process.env.FIXTURE_MAINTENANCE_WRITES,'thread\\n');
+    data.graphql={data:{resolveReviewThread:{thread:{id:variables.id,isResolved:true}}}};
+  }
+}
 if (!Object.hasOwn(data,endpoint)) process.exit(1);
 console.log(JSON.stringify(data[endpoint]));
 `,{mode:0o700});
@@ -415,7 +450,15 @@ await writeFile(modelFixture,`#!${process.execPath}
 import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 const input=readFileSync(0,'utf8').split('UNTRUSTED REFERENCE DATA (JSON):').at(-1);
-const {examples}=JSON.parse(input);
+const {examples,candidateThreads,patches}=JSON.parse(input);
+if (candidateThreads) {
+  assert.equal(candidateThreads[0].comments[0].origin,'account-unmarked');
+  assert.equal(candidateThreads[0].comments.length,3);
+  assert.match(patches[0].patch,/if not value/);
+  console.log(JSON.stringify({decision:'hold',reason:'',summary:'',comments:[],
+    addressedThreads:[{id:'thread-1',reason:'The new guard handles empty values.'}]}));
+  process.exit(0);
+}
 assert.deepEqual(examples,[{source:${JSON.stringify(sampleUrl(11))},body:'Could this still return a stale value?'}]);
 console.log(JSON.stringify({suggestions:[{category:'Correctness',text:'Ask about stale values',source:examples[0].source}]}));
 `,{mode:0o700});
@@ -429,6 +472,44 @@ await assert.rejects(gh('graphql',{query:'query{viewer{login}}'}),limited);
 `],{cwd:root,env:{...process.env,PATH:temporary+':'+process.env.PATH},encoding:'utf8',timeout:5000});
 assert.equal(rateFixture.status,0,rateFixture.stderr);
 checks.push('GitHub secondary rate limit backs off REST and GraphQL requests');
+const maintenanceState=await mkdtemp(join(temporary,'review-maintenance-'));
+const maintenanceWrites=join(maintenanceState,'writes');
+const maintenanceFixture=spawnSync(process.execPath,['--input-type=module','-e',`
+import assert from 'node:assert/strict';
+import {readFileSync,writeFileSync} from 'node:fs';
+import {settings,put,get} from './store.mjs';
+import {nextReviewMaintenance,eligibleThread,status} from './review.mjs';
+import {approveWaitingWorkflows} from './review-workflows.mjs';
+const thread=${JSON.stringify(thread)};
+assert.equal(eligibleThread(thread,'viewer'),true);
+assert.equal(eligibleThread(thread,'other'),false);
+assert.equal(eligibleThread({...thread,isResolved:true},'viewer'),false);
+assert.equal(eligibleThread({...thread,comments:{...thread.comments,totalCount:4}},'viewer'),false);
+status.login='viewer';
+const pr={id:'${repo}#77',repo:'${repo}',number:77,head:'${maintenanceHead}',githubState:'open',
+  phase:'approved',approved:true,author:'author',private:false,remoteUpdated:new Date().toISOString(),
+  intake:{kind:'manual'},triggers:[{kind:'manual',id:'test'}]};
+const writes=()=>readFileSync(process.env.FIXTURE_MAINTENANCE_WRITES,'utf8').trim().split('\\n');
+put('pr',pr.id,pr);
+put('config','settings',{...settings(),scan:true,reviewMode:'paused'});
+await nextReviewMaintenance();
+assert.equal(get('reviewMaintenance',pr.id+':workflows'),null);
+put('config','settings',{...settings(),reviewMode:'running'});
+await nextReviewMaintenance();
+assert.deepEqual(writes(),['workflow']);
+await nextReviewMaintenance();
+assert.deepEqual(writes(),['workflow','thread']);
+await nextReviewMaintenance();
+assert.deepEqual(writes(),['workflow','thread']);
+assert.equal(get('pr',pr.id).phase,'approved');
+writeFileSync(process.env.FIXTURE_MAINTENANCE_WRITES+'-workflow-edit','');
+assert.deepEqual(await approveWaitingWorkflows(pr,()=>true,()=>assert.fail('approved a changed workflow')),
+  {needsManualApproval:true});
+assert.deepEqual(writes(),['workflow','thread']);
+`],{cwd:root,env:{...process.env,PATH:temporary+':'+process.env.PATH,REVIEWER_STATE:maintenanceState,
+  REVIEWER_CODEX_BIN:modelFixture,FIXTURE_MAINTENANCE_WRITES:maintenanceWrites},encoding:'utf8',timeout:12000});
+assert.equal(maintenanceFixture.status,0,maintenanceFixture.stderr || String(maintenanceFixture.error));
+checks.push('automatic maintenance resolves an addressed human thread and approves only linked fork CI for the current head');
 const child=spawn(process.execPath,[join(root,'server.mjs')],{stdio:'ignore',env:{
  PATH:temporary+':'+process.env.PATH, HOME:process.env.HOME,REVIEWER_STATE:temporary,REVIEWER_MODEL_DIR:temporary,
  REVIEWER_CODEX_BIN:modelFixture,
