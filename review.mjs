@@ -11,7 +11,7 @@ import { approveWaitingWorkflows } from './review-workflows.mjs';
 import { model } from './model.mjs';
 import { newestTrigger, reviewRequest, trackingTrigger, manualPriority, githubMentions, mentionsMe, hasRecentOtherReview,
   compareReviewPriority, reviewPriority, claim, quota, quotaPartition, changedLines, outsideReviewScope, focusedChange } from './review-policy.mjs';
-import { runtime } from './local-config.mjs';
+import { localConfig, runtime } from './local-config.mjs';
 export { newestTrigger, trackingTrigger, quota };
 import { actorAllowed, identifySlack } from './identity.mjs';
 import { projectAllowed, projectRepos, projectDays, discoveryDays } from './projects.mjs';
@@ -124,6 +124,7 @@ export function trigger(target, event) {
     log('已跟进 PR 的作者再次 @ 你',key);
     notify(target.repo+'#'+target.number+' · 作者再次 @ 你');
   }
+  return true;
 }
 export async function enqueueManual(value,urgent = false,selectedRepo,channelEvent,{assigned=false,canQueue=()=>true} = {}) {
   const input=String(value ?? '').trim();
@@ -168,14 +169,16 @@ export async function enqueueManual(value,urgent = false,selectedRepo,channelEve
   return channelEvent?event.id:key;
 }
 
-export async function onSlack(payload, message) {
+export async function onSlack(payload, message, {direct=false,channelName=''}={}) {
   const targets = (message.text.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d{0,8}/gi) || [])
     .map(parsePR).filter(Boolean);
   if (!settings().scan) return;
   const slackId = await identifySlack(payload.team_id, message.user);
   const actor = (process.env.SLACK_GITHUB_MAP || '').split(',')
     .map(pair => pair.split('=')).find(([user]) => user === message.user)?.[1];
-  const event = { kind:'slack', explicit:true, label:'Slack @你', slackId:slackId || null, actor,
+  const workspaceName=localConfig.slackAccounts?.find(account=>account.workspace===payload.team_id)?.name;
+  const slackSource={direct,channel:message.channel,channelName,workspaceName};
+  const event = { kind:'slack', explicit:true, label:direct?'Slack 私聊':'Slack @你', slackId:slackId || null, slackSource, actor,
     at: new Date(Number(message.ts) * 1000).toISOString() };
   const messageId=message.channel ? [payload.team_id,message.channel,message.ts].join(':') : payload.event_id;
   if (!targets.length && !actorAllowed(event)) return;
@@ -187,10 +190,11 @@ export async function onSlack(payload, message) {
       notify('Slack 有人找你，消息里没有 PR 链接');
     }
   }
+  let accepted=false;
   for (const target of targets) {
-    trigger(target, { ...event, id: 'slack:' + messageId + ':' + keyFor(target) });
+    if (trigger(target, { ...event, id: 'slack:' + messageId + ':' + keyFor(target) })) accepted=true;
   }
-  if (targets.length) void poll(true);
+  if (accepted) void poll(true);
 }
 
 async function refresh(target, notices = [], discover = false, metadata) {

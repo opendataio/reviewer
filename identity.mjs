@@ -47,12 +47,16 @@ export function actorLogins(event) {
   const resolved=event?.slackId ? resolveSlack(event.slackId) : [];
   return resolved.length ? resolved : [event?.actor].filter(Boolean);
 }
+export function allowlistedActor(event, config=settings()) {
+  const names=actorLogins(event);
+  return !names.some(name=>config.ignore.some(ignored=>lower(ignored)===lower(name))) &&
+    names.some(name=>(config.allowedActors || []).some(allowed=>lower(allowed)===lower(name)));
+}
 export function actorAllowed(event) {
   if (['manual','reviewDaySlack'].includes(event?.kind)) return true;
   const config=settings();
-  const names=actorLogins(event);
-  if (names.some(name => config.ignore.some(blocked => lower(blocked) === lower(name)))) return false;
-  return !config.restrictActors || names.some(name => (config.allowedActors || []).some(allowed => lower(allowed) === lower(name)));
+  if (config.restrictActors || (event?.kind==='slack' && event.slackSource?.direct)) return allowlistedActor(event,config);
+  return !actorLogins(event).some(name=>config.ignore.some(ignored=>lower(ignored)===lower(name)));
 }
 const inFlight = new Map();
 const knownWorkspace = team => (localConfig.slackAccounts || []).find(account=>account.workspace===team);

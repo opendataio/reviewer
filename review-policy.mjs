@@ -1,4 +1,4 @@
-import { actorLogins } from './identity.mjs';
+import { actorLogins, allowlistedActor } from './identity.mjs';
 import { settings, get, put, time } from './store.mjs';
 import { repositoryPolicy, runtime } from './local-config.mjs';
 
@@ -50,6 +50,7 @@ export function reviewPriority(pr) {
   const event=reviewRequest(pr);
   if (author && event?.kind==='followup' && event.actor?.toLowerCase()===author && trackingTrigger(pr)) return 2;
   if (event?.kind==='reviewDaySlack') return 1.5;
+  if (event?.kind==='slack' && verified(event)) return Number(allowlistedActor(event));
   return Number(Boolean(author && verified(event) &&
     settings().allowedActors.some(name=>name.toLowerCase()===author) &&
     actorLogins(event).some(login=>login.toLowerCase()===author)));

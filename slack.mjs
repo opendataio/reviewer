@@ -10,19 +10,23 @@ export const slackStatus = { connected: false, error: '' };
 export async function importSlackMentions(workspace, messages, onEvent) {
   const recipient=connectedMembers.get(workspace);
   if (!recipient || !Array.isArray(messages) || messages.length>40) throw Error('Slack 同步参数无效');
-  const events=messages.map(({channel,sender,ts,mention,urls})=>{
+  const events=messages.map(({channel,sender,ts,mention,recipient:directRecipient,direct=false,channelName,urls})=>{
     const at=Number(ts)*1000;
     if (!/^[CGD][A-Z0-9]{3,}$/.test(channel) || !/^[UW][A-Z0-9]{3,}$/.test(sender) || sender===recipient ||
-        typeof ts!=='string' || !/^\d{10}\.\d{6}$/.test(ts) || mention!==recipient || !Array.isArray(urls) || urls.length>8 ||
+        typeof ts!=='string' || !/^\d{10}\.\d{6}$/.test(ts) ||
+        (direct===true ? !channel.startsWith('D') || directRecipient!==recipient : direct!==false || mention!==recipient) ||
+        !Array.isArray(urls) || urls.length>8 ||
         !urls.length || urls.some(url=>typeof url!=='string' || !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d{0,8}$/.test(url)))
       throw Error('Slack 提及记录无效');
-    return {channel,sender,ts,urls,at};
+    const name=!direct && typeof channelName==='string' && /^[\p{L}\p{N}_.-]{1,80}$/u.test(channelName) ? channelName : '';
+    return {channel,sender,ts,urls,at,direct,channelName:name};
   });
   const now=Date.now();
   for (const event of events.sort((a,b)=>a.at-b.at)) {
     if (event.at<now-30*60000 || event.at>now+60000) continue;
     await onEvent({team_id:workspace,event_id:[workspace,event.channel,event.ts].join(':')},
-      {user:event.sender,channel:event.channel,ts:event.ts,text:event.urls.join(' ')});
+      {user:event.sender,channel:event.channel,ts:event.ts,text:event.urls.join(' ')},
+      {direct:event.direct,channelName:event.channelName});
   }
 }
 

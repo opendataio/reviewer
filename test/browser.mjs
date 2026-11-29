@@ -34,7 +34,8 @@ try {
   config.defaults.repos=[repo];
   config.defaults.preferences={...config.defaults.preferences,view:'assigned',language:'en'};
   await writeFile(process.env.REVIEWER_CONFIG,JSON.stringify(config));
-  const {put,settings}=await import('../store.mjs');
+  const {get,put,settings}=await import('../store.mjs');
+  const {saveIdentity}=await import('../identity.mjs');
   const at='2026-11-27T10:15:00Z';
   const seed=title=>put('assignedPRs','current',{at,login:'viewer',rows:[
     {id:repo+'#1',repo,number:1,title,url:'https://github.com/'+repo+'/pull/1',updated:at,state:'OPEN',draft:false,
@@ -301,7 +302,21 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   assert.deepEqual(afterRetry.automaticQueue,[priorityId,retryId]);
   assert.deepEqual(afterRetry.deferredQueue,[readyId,deferredId]);
   assert.deepEqual(afterRetry.retryingQueue,[]);
-  console.log('PASS: browser filters, refresh recovery, PR evidence, author attention, review samples, and quota-aware retry queue');
+  saveIdentity({github:['trusted-sender'],slack:['T1234:U1234']});
+  put('config','settings',{...settings(),allowedActors:['trusted-sender']});
+  for (const [number,title,direct] of [[24,'Slack DM request',true],[25,'Slack channel request',false]]) {
+    const id=queuePR(number,title,-8000);
+    const signal={id:'slack-'+number,kind:'slack',explicit:true,slackId:'T1234:U1234',
+      slackSource:{direct,workspaceName:'Fixture workspace',channelName:direct?'':'community'},
+      label:direct?'Slack 私聊':'Slack @你'};
+    put('pr',id,{...get('pr',id),intake:signal,triggers:[signal]});
+  }
+  await evaluate('fixtureRefresh()');
+  await evaluate("document.querySelector('[data-action=show-quota-free]').click()");
+  const slackRows=await boardRows();
+  assert.ok(slackRows.some(row=>/Slack DM request.*Slack direct message.*Fixture workspace.*Allowlist priority/s.test(row)));
+  assert.ok(slackRows.some(row=>/Slack channel request.*Slack @mention.*Fixture workspace.*#community.*Allowlist priority/s.test(row)));
+  console.log('PASS: browser filters, PR evidence, review samples, retry queue, and Slack request sources');
 } finally {
   socket?.close();
   for (const child of children) {

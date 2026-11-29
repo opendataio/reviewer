@@ -92,6 +92,8 @@ Slack channel intake uses the same explicit window as GitHub. Slack-only entries
 
 ## Slack connections
 
+The regular review queue accepts GitHub PR links sent in one-to-one Slack direct messages by an allowlisted person. In a channel, the message must explicitly mention your connected Slack account. A request from a mapped allowlisted sender gets priority and does not use daily quota, even when the sender is not the PR author. The queue shows whether the request came from a direct message or a channel and shows the workspace. This works independently of Review Day. To authorize a sender, link their Slack member ID to an allowlisted GitHub login under **People & identities**. The connected bridge must search direct messages for the configured account. Ordinary project scope and pause settings apply.
+
 Reviewer can receive events through [Slack Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode/). Install a Slack app in the workspace and use an app-level token with `connections:write`. Subscribe to the message events and grant the history scopes for channels you want to receive. Bot direct-message events cover messages sent to the bot. Personal DMs require a user-authorized subscription.
 
 Set these in the local `connections.env` as needed.

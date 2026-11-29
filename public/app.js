@@ -316,6 +316,12 @@ function reviewRunDetails({head,reviewModel}) {
   const name=state.codexModels.find(item=>item.id===reviewModel?.id)?.name || reviewModel?.id;
   return `<div class="pr-meta">${[head?.slice(0,8),name,reviewModel?.effort].filter(Boolean).map(escape).join(' · ')}</div>`;
 }
+function slackRequestSource(signal) {
+  if (signal?.kind!=='slack' || !signal.slackSource) return '';
+  const {workspaceName,channelName,channel,direct}=signal.slackSource;
+  const details=[workspaceName,direct?'':channelName?'#'+channelName:channel].filter(Boolean).join(' · ');
+  return details?`<div class="pr-meta">${escape(details)}</div>`:'';
+}
 function trackForm() {
   return trackOpen ? `<section class="panel"><form class="form" data-form="track">
     <label>PR 链接或编号<input type="text" name="pr" required maxlength="500" placeholder="owner/repo#123"></label>
@@ -380,6 +386,7 @@ function queue() {
     <span>${key==='all'?'跟进 PR':filters[key]}</span><strong>${count}</strong></button>`).join('');
   const rows = visible.map(pr => {
     const signal=pr.triggers.at(-1);
+    const slackSignal=signal?.kind==='slack'?signal:pr.intake?.kind==='slack'?pr.intake:null;
     const job=running.get(pr.id);
     const retryAt=retrying.get(pr.id);
     const valid=state.drafts[pr.id];
@@ -387,12 +394,13 @@ function queue() {
     const hasDraft = draft && ['draft','sending','uncertain'].includes(draft.state) && !pr.paused;
     const priority=state.manualPriority.includes(pr.id)?'手动优先 · 免额度':state.followupPriority.includes(pr.id)?'作者回复优先 · 免额度':
       signal?.kind==='reviewDaySlack'?'Slack 优先 · 免额度':'白名单优先 · 免额度';
-    const sourceKind=signal?.kind==='manual'?'manual':['slack','reviewDaySlack'].includes(signal?.kind)?'slack':signal?'github':'';
+    const sourceKind=signal?.kind==='manual'?'manual':slackSignal || signal?.kind==='reviewDaySlack'?'slack':signal?'github':'';
     return `<tr ${searchAttributes(pr,{source:sourceKind,quotaFree:quotaFree.has(pr.id),running:Boolean(job),
+      extra:[slackSignal?.slackSource?.workspaceName,slackSignal?.slackSource?.channelName].filter(Boolean),
       ...(pr.phase==='draftPR'?{draft:true}:{})})}><td><button class="link-button pr-title" data-action="detail" data-id="${escape(pr.id)}">${escape(pr.title || label(pr))}</button>
       <div class="pr-meta">${escape(label(pr))}${pr.author ? ' · @'+escape(pr.author):''}</div></td>
       <td>${retryAt || deferred.has(pr.id) || positions.has(pr.id)?`<span class="chip queued">${retryAt?filters.retrying:deferred.has(pr.id)?filters.deferred:'等待自动审查'}</span>`:chip(job?job.stage==='publish'?'publishing':'reviewing':pr.phase)}
-      ${job?`<div class="pr-meta">开始于 ${when(job.startedAt)}</div>`:retryAt?`<div class="description">最早重试时间 · ${when(retryAt)}</div>`:pr.phase==='oversize'?`<div class="pr-meta">${pr.changedLines} / ${state.config.autoReviewMaxLines} 行</div>`:''}</td><td>${escape(signal?.label || '—')}${quotaFree.has(pr.id)?`<div class="description">${priority}</div>`:''}</td><td>${when(pr.updated)}</td>
+      ${job?`<div class="pr-meta">开始于 ${when(job.startedAt)}</div>`:retryAt?`<div class="description">最早重试时间 · ${when(retryAt)}</div>`:pr.phase==='oversize'?`<div class="pr-meta">${pr.changedLines} / ${state.config.autoReviewMaxLines} 行</div>`:''}</td><td>${escape(signal?.label || '—')}${slackSignal && slackSignal!==signal?`<div class="description">${escape(slackSignal.label)}</div>`:''}${slackRequestSource(slackSignal)}${quotaFree.has(pr.id)?`<div class="description">${priority}</div>`:''}</td><td>${when(pr.updated)}</td>
       <td><div class="row-actions">${action(hasDraft ? '查看草稿':'详情','detail',pr.id,'ghost')}${!job && ['queued','oversize'].includes(pr.phase) && !state.manualPriority.includes(pr.id)?action('立即审查','generate-urgent',pr.id,'ghost'):''}${!['closed','merged','ignored','own','filtered','old'].includes(pr.phase) ? action(pr.paused?'恢复':'暂停','pause',pr.id) : ''}</div></td></tr>`;
   }).join('');
   const {status, config} = state;
@@ -1023,7 +1031,7 @@ function connectionGuide(name) {
     GitHub:['在终端运行 gh auth login，按提示登录，然后回工作台点立即同步。','https://cli.github.com/manual/gh_auth_login'],
     Codex:['在终端运行 codex login，完成登录后在审查模型里选 Codex。',''],
     Slack:state.connections.slackBridgeConfigured
-      ? ['通过现有 ChatGPT Slack 连接同步明确 @ 你且带 PR 链接的消息。同步任务在 ChatGPT 桌面端管理。','']
+      ? ['同步频道中明确 @ 你的 PR 链接，以及白名单发给你的私聊 PR 链接。同步任务在 ChatGPT 桌面端管理。','']
       : ['创建 Slack App，打开 Socket Mode 并创建带 connections:write 的 App Token。安装到工作区，订阅对应频道的消息事件，再填写下方信息。','https://docs.slack.dev/apis/events-api/using-socket-mode/',
       form('slack',`<label>Slack App Token<input name="app" type="password" placeholder="xapp-…" autocomplete="off"></label>
         <label>我的 Slack ID <small>多个 ID 可用逗号分隔。</small><input name="members" value="${escape(state.connections.slackMembers)}"></label>
@@ -1132,6 +1140,7 @@ function detail(key) {
     ${pr.githubState==='open' && !pr.paused && pr.phase!=='draftPR'?action('检查必需 CI','ci-incident-scan',key,'ghost'):''}
     ${action(pr.paused?'恢复跟进':'暂停跟进','pause',key)}</div>
     <p class="description">${escape(pr.triggers.slice(-4).map(x=>x.label).join(' · '))}${pr.head?' · '+escape(pr.head.slice(0,8)):''}</p>
+    ${slackRequestSource(pr.triggers.findLast(signal=>signal.kind==='slack') || pr.intake)}
     ${Number.isSafeInteger(pr.changedLines)?`<p class="description">改动行数 ${pr.changedLines} · 自动审查上限 ${state.config.autoReviewMaxLines}</p>`:''}
     ${form}${summaryMarkup(state.approvals.find(x=>x.id===key))}`,chip(pr.phase));
 }

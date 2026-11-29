@@ -20,7 +20,7 @@ await writeFile(process.env.REVIEWER_CONFIG,JSON.stringify({
   runtime:{port:1,quotaTimeZone:'Etc/GMT-8',workspaceTitle:{en:'Fixture workspace'},
     reviewDay:{days:21,lineLimit:75,refreshMs:90000},
     intervals:{authorSync:60000,author:60000,reviewSync:60000,review:60000,learning:60000,approval:60000}},
-  defaults,profile:[],models:[],slackAccounts:[{workspace:'T1234',name:'Example workspace'}],
+  defaults,profile:[],models:[],slackAccounts:[{workspace:'T1234',name:'Example workspace',recipient:'U9999'}],
   repositoryPolicies:{[repo]:{
     documentationPattern:'^docs/',packagingPattern:'^build/',labels:[['docs','^docs/','Docs change']],
     focusedPathPattern:'^docs/',
@@ -214,6 +214,27 @@ assert.equal(policy.quota().used,1);
 assert.ok(!policy.quotaExempt({...exempt,author:'someone-else'}));
 assert.ok(!policy.quotaExempt({...exempt,triggers:[{kind:'rerequest',actor:'dragon'}]}));
 assert.ok(policy.quotaExempt({...exempt,triggers:[{kind:'slack',slackId:'T1234:U1234',explicit:true}]}));
+const slackRequest={kind:'slack',slackId:'T1234:U1234',explicit:true,slackSource:{direct:true}};
+const thirdParty={...blockedByQuota,author:'someone-else',triggers:[slackRequest]};
+assert.ok(policy.fitsQuota(thirdParty));
+assert.ok(policy.fitsQuota({...thirdParty,triggers:[{...slackRequest,slackSource:{direct:false}}]}));
+const looseActors={...store.settings(),restrictActors:false};
+store.put('config','settings',looseActors);
+assert.ok(ids.actorAllowed(slackRequest));
+assert.ok(!ids.actorAllowed({...slackRequest,slackId:'T1234:U8888'}));
+assert.ok(ids.actorAllowed({...slackRequest,slackId:'T1234:U8888',slackSource:{direct:false}}));
+store.put('config','settings',{...looseActors,restrictActors:true});
+const {importSlackMentions}=await import('./slack.mjs');
+const slackTs=(Date.now()/1000).toFixed(6);
+const dm={channel:'D1234',sender:'U1234',ts:slackTs,recipient:'U9999',direct:true,urls:['https://github.com/'+repo+'/pull/9']};
+const mention={channel:'C1234',channelName:'community',sender:'U1234',ts:slackTs,mention:'U9999',urls:dm.urls};
+const slackImports=[];
+await importSlackMentions('T1234',[dm,mention],(...args)=>slackImports.push(args));
+assert.deepEqual(slackImports.map(parts=>parts[2]),[{direct:true,channelName:''},{direct:false,channelName:'community'}]);
+assert.equal(slackImports[0][1].text,dm.urls[0]);
+for (const invalid of [{...dm,channel:'C1234'},{...dm,recipient:'U8888'},{...dm,sender:'U9999'}])
+  await assert.rejects(importSlackMentions('T1234',[invalid],()=>assert.fail('invalid Slack message admitted')));
+checks.push('mapped Slack requests from a non-author bypass quota and a DM must match the connected recipient');
 assert.deepEqual(policy.quotaPartition([blockedByQuota,exempt]).scheduled.map(x=>x.id),[exempt.id]);
 assert.deepEqual([
   {...normal,updated:'2026-11-26T03:00:00Z'},
