@@ -9,11 +9,11 @@ import { ciPlan, fullLabelFor } from './author-policy.mjs';
 import { automatedReviewIds, publicReviewText, reviewOrigin } from './review-origin.mjs';
 import { approveWaitingWorkflows } from './review-workflows.mjs';
 import { model } from './model.mjs';
-import { newestTrigger, reviewRequest, trackingTrigger, manualPriority, githubMentions, mentionsMe, hasRecentOtherReview,
+import { autoReviewRequested, newestTrigger, reviewRequest, trackingTrigger, manualPriority, githubMentions, mentionsMe, hasRecentOtherReview,
   compareReviewPriority, reviewPriority, claim, quota, quotaPartition, changedLines, outsideReviewScope, bypassReviewSize, vipRequest, focusedChange } from './review-policy.mjs';
 import { localConfig, runtime } from './local-config.mjs';
 export { newestTrigger, trackingTrigger, quota };
-import { actorAllowed, identifySlack } from './identity.mjs';
+import { actorIgnored, identifySlack } from './identity.mjs';
 import { projectAllowed, projectRepos, projectDays, discoveryDays } from './projects.mjs';
 import { get, list, put, del, record, log, settings, time } from './store.mjs';
 
@@ -35,7 +35,7 @@ const discoveryFloor = () => new Date(Date.now() - discoveryDays('review') * 864
 export function inRange(pr) {
   const signal=newestTrigger(pr);
   return !pr?.remoteUpdated || pr.remoteUpdated >= activityFloor(pr.repo) ||
-    ((signal?.kind==='manual' || vipRequest(signal)) && signal.at >= activityFloor(pr.repo));
+    (['manual','mention','slack'].includes(signal?.kind) && signal.at >= activityFloor(pr.repo));
 }
 const runningReviews=new Map();
 
@@ -124,7 +124,7 @@ export function trigger(target, event) {
       (event.kind==='slack' && !event.explicit) || (event.kind==='mention' && !event.verified) ||
       (['followup','rerequest'].includes(event.kind) && !trackingTrigger(pr))) return;
   if (!allowed(target.repo) || (event.actor && same(event.actor, status.login))) return;
-  const rejected=pr?.paused?'PR 已暂停':blocked(pr?.author)?'作者被忽略':(['followup','rerequest'].includes(event.kind)?blocked(event.actor):!actorAllowed(event))?'人物规则未通过':'';
+  const rejected=pr?.paused?'PR 已暂停':blocked(pr?.author)?'作者被忽略':actorIgnored(event)?'人物规则未通过':'';
   if (rejected) {
     if (['mention','slack','assigned','requested'].includes(event.kind) && !get('intake',event.id)) {
       put('intake',event.id,{id:event.id,...target,actor:event.actor,slackId:event.slackId,label:event.label,reason:rejected,at:event.at || time()});
@@ -147,6 +147,7 @@ export function trigger(target, event) {
       return;
     }
   }
+  if (!vip && event.solo===false && ['mention','slack'].includes(event.kind)) return;
   const current = pr || { id: key, ...target, phase: 'checking', triggers: [] };
   const intake=trackingTrigger(current) || { ...event, at:event.at || time() };
   const signals = current.triggers.filter(x => x.id !== event.id);
@@ -212,7 +213,7 @@ export async function enqueueManual(value,urgent = false,selectedRepo,channelEve
   return channelEvent?event.id:key;
 }
 
-export async function onSlack(payload, message, {direct=false,channelName=''}={}) {
+export async function onSlack(payload, message, {direct=false,channelName='',solo=true}={}) {
   const targets = (message.text.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d{0,8}/gi) || [])
     .map(parsePR).filter(Boolean);
   if (!settings().scan) return;
@@ -221,10 +222,10 @@ export async function onSlack(payload, message, {direct=false,channelName=''}={}
     .map(pair => pair.split('=')).find(([user]) => user === message.user)?.[1];
   const workspaceName=localConfig.slackAccounts?.find(account=>account.workspace===payload.team_id)?.name;
   const slackSource={direct,channel:message.channel,channelName,workspaceName};
-  const event = { kind:'slack', explicit:true, label:direct?'Slack 私聊':'Slack @你', slackId:slackId || null, slackSource, actor,
+  const event = { kind:'slack', explicit:true, solo:direct || solo, label:direct?'Slack 私聊':'Slack @你', slackId:slackId || null, slackSource, actor,
     at: new Date(Number(message.ts) * 1000).toISOString() };
   const messageId=message.channel ? [payload.team_id,message.channel,message.ts].join(':') : payload.event_id;
-  if (!targets.length && !actorAllowed(event)) return;
+  if (!targets.length && !vipRequest(event)) return;
   if (!targets.length) {
     const id = 'slack:' + messageId;
     if (!get('event', id) && !blocked(actor)) {
@@ -270,7 +271,7 @@ async function refresh(target, notices = [], discover = false, metadata) {
   const externalMention = discover || notices.length > 0 || get('groupMentionWait',key);
   if (!trackingTrigger(source) && !externalMention) return;
   const seen=get('mentionScan',key);
-  const requested=trackingTrigger(source) &&
+  const requested=autoReviewRequested(source) &&
     ((data.requested_reviewers || []).some(reviewer=>same(reviewer.login,status.login)) ||
       notices.some(notice=>notice.reason==='review_requested'));
   const request=requested ? await latestReviewRequest(target.repo,target.number,status.login) : null;
@@ -289,7 +290,7 @@ async function refresh(target, notices = [], discover = false, metadata) {
   const priorReview=mine.filter(item=>item.submitted_at && !['PENDING','DISMISSED'].includes(item.state)).at(-1);
   const leftReview=priorReview || reviewerFeedback.some(item=>item.path) || ['sent','approved'].includes(ownDraft?.state);
   const previousSignal=source?.triggers.find(event=>event.id===ownDraft?.trigger);
-  const followups=trackingTrigger(source) ? allItems([parts[0],parts[1]]).filter(item=>{
+  const followups=autoReviewRequested(source) ? allItems([parts[0],parts[1]]).filter(item=>{
     if (!same(item.user?.login,author) || !item.created_at || item.created_at<floor ||
         item.created_at<=(previousSignal?.at || '') || get('event',key+':followup:'+item.id)) return false;
     if (item.in_reply_to_id) {
@@ -309,14 +310,14 @@ async function refresh(target, notices = [], discover = false, metadata) {
     if (!at || at<floor || !item.user?.login || same(item.user.login,status.login) ||
         replyIds.has(item.id) || get('event',key+':followup:'+item.id) || !mentions.has(status.login.toLowerCase())) return [];
     return [{ id:key+':mention:'+item.id+':'+at, label:'GitHub @你', kind:'mention',verified:true,
-      actor:item.user.login, text:item.body.slice(0,1500), at,
+      actor:item.user.login, text:item.body.slice(0,1500), at,solo:mentions.size===1,
       sourceId:'comment:'+item.id, deferGroupedMention:mentions.size>1 && recentOtherReview,
       replyTo:item.path ? (item.in_reply_to_id || item.id) : null }];
   });
   const bodyMentions=githubMentions(data.body);
   if (data.updated_at>=floor && bodyMentions.has(status.login.toLowerCase())) {
     candidates.push({id:key+':body-mention',label:'GitHub PR 描述 @你',kind:'mention',verified:true,actor:author,
-      at:data.created_at || data.updated_at,sourceId:'description',deferGroupedMention:bodyMentions.size>1 && recentOtherReview});
+      at:data.created_at || data.updated_at,sourceId:'description',solo:bodyMentions.size===1,deferGroupedMention:bodyMentions.size>1 && recentOtherReview});
   }
   for (const item of followups) {
     candidates.push({id:key+':followup:'+item.id,label:'作者回复',kind:'followup',actor:author,
@@ -362,7 +363,7 @@ async function refresh(target, notices = [], discover = false, metadata) {
   else if (liveDraft && ownDraft.state === 'discarded') phase = 'reviewer';
   else phase = 'queued';
   put('pr', key, { ...next, ...info, phase, checked: time(), remoteUpdated: data.updated_at, approved, actorConfig:JSON.stringify(settings().allowedActors), lastSignal: signal?.id });
-  if (phase==='queued' && followupPending) void nextReview();
+  if (phase==='queued' && followupPending && autoReviewRequested(next)) void nextReview();
 }
 
 export async function poll(requested = false) {
@@ -467,7 +468,7 @@ export const eligibleThread=(thread,login)=>Boolean(login && thread && !thread.i
   thread.comments.nodes.every(item=>publicReviewText(item.body).length<=1500));
 const maintainable = pr => trackingTrigger(pr) && !pr.paused && !blocked(pr.author) && allowed(pr.repo) && inRange(pr) &&
   (!pr.private || settings().private) && !['closed','merged','own','draftPR','ignored','private','old'].includes(pr.phase) &&
-  actorAllowed(['followup','rerequest'].includes(newestTrigger(pr)?.kind) ? trackingTrigger(pr) : newestTrigger(pr)) && !same(pr.author, status.login);
+  autoReviewRequested(pr) && !same(pr.author, status.login);
 const processable = pr => maintainable(pr) && pr.phase!=='approved';
 
 const threadContext=(thread,origin)=>({id:thread.id,path:thread.path,

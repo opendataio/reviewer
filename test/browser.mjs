@@ -332,6 +332,7 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   await evaluate("document.querySelector('[data-tab=approvals]').click()");
   await sortByTitle();
   assert.equal(await sortDirection(),'ascending');
+  await until(()=>readQueue().then(state=>state.config.preferences.tableSorts?.approvals?.key==='pr'));
   put('reviewHistory',readyId,{id:readyId,repo,number:21,title:'Ready review',reviewedAt:at,result:'sent',sentAt:at});
   await evaluate("fixtureRefresh()");
   await evaluate("document.querySelector('nav [data-action=show-reviewed]').click()");
@@ -339,8 +340,23 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   assert.equal(await sortDirection(),'ascending');
   await evaluate("document.querySelector('[data-action=table-sort-reset][data-id=reviewed]').click()");
   assert.equal(await sortDirection(),undefined);
+  await until(()=>readQueue().then(state=>state.config.preferences.filter==='reviewed' && !state.config.preferences.tableSorts?.reviewed));
   await evaluate("document.querySelector('[data-action=reviewer-comments][data-id=\"\"]').click()");
   assert.equal(await evaluate("document.querySelector('[data-form=reviewer-comments] label').textContent"),'PR number or GitHub comment link');
+  const manualId=queuePR(26,'Ordinary Slack DM',-10000);
+  const ordinary={kind:'slack',id:'ordinary',label:'Slack 私聊',explicit:true,slackId:'T1234:U7777',
+    slackSource:{direct:true,workspaceName:'Fixture workspace'}};
+  put('pr',manualId,{...get('pr',manualId),intake:ordinary,triggers:[ordinary]});
+  put('approval',manualId,{id:manualId,repo,number:26,title:'Ordinary Slack DM',checked:at});
+  const manualQueue=await readQueue();
+  assert.equal(manualQueue.pullRequests.find(pr=>pr.id===manualId).phase,'manualReview');
+  assert.ok(!manualQueue.automaticQueue.includes(manualId) && !manualQueue.quotaExempt.includes(manualId));
+  await evaluate("document.querySelector('#detail').close(); fixtureRefresh()");
+  await evaluate("document.querySelector('[data-tab=queue]').click(); document.querySelector('[data-filter=manualReview]').click()");
+  assert.ok((await boardRows()).some(row=>/Ordinary Slack DM.*Needs manual review.*Slack direct message.*Fixture workspace/s.test(row)));
+  await evaluate("document.querySelector('[data-tab=approvals]').click()");
+  const approvalRows=await evaluate("Array.from(document.querySelectorAll('tbody tr'), row=>row.textContent)");
+  assert.ok(approvalRows.some(row=>/Ordinary Slack DM.*Slack direct message.*Fixture workspace/s.test(row)),JSON.stringify(approvalRows));
   console.log('PASS: browser filters, PR evidence, review samples, retry queue, and Slack request sources');
 } finally {
   socket?.close();

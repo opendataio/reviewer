@@ -1,4 +1,8 @@
 const phrases = {
+  '待人工审查':'Needs manual review','GitHub 分配':'GitHub assignment',
+  '已关联 Slack 身份':'Slack identity linked','尚未关联 Slack 身份':'Slack identity not linked',
+  'VIP 请求自动审查。其他人单独 @ 你或私聊发来 PR 链接时，只进入待人工审查。':'VIP requests are reviewed automatically. Direct mentions and PR links sent by others in DMs go to manual review.',
+  '同步频道 @ 提及和一对一私聊里的 PR 链接。Slack 的 VIP 身份通过 GitHub 账号映射识别。':'Sync PR links from channel mentions and one-to-one DMs. Slack VIP status uses the GitHub identity mapping.',
   '查找 Reviewer 评论':'Find Reviewer comments','查看 Reviewer 评论':'View Reviewer comments',
   'PR 编号或 GitHub 评论链接':'PR number or GitHub comment link','查找':'Find',
   '纠正这条评论':'Correct this comment','哪里有问题，以后怎么改':'What should change next time?',

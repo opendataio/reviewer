@@ -43,7 +43,7 @@ export function summarizeReviewParticipants({viewer,author,reviews,threads}) {
 
 export function approvalReviews(item) {
   const evidence=get(bucket,item.id);
-  return evidence?.head===item.head && (!evidence.private || settings().private)?evidence:null;
+  return evidence && evidence.head===item.head && (!evidence.private || settings().private)?evidence:null;
 }
 
 export function approvalReviewNotes(item) {

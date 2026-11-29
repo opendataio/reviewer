@@ -5,11 +5,11 @@ const content = document.querySelector('#content');
 const drawer = document.querySelector('#detail');
 const connectionStatus = document.querySelector('#connection-status');
 const navNames = {queue:'PR 队列',reviewDay:'Review Day',assigned:'分配给我',approvals:'批准总结',author:'我的 PR',failedCI:'Failed CI',identity:'人物与身份',projects:'项目',profile:'审查画像',activity:'活动记录',settings:'连接与设置'};
-const phases = {checking:'读取中',queued:'等我 Review',ready:'草稿待看',reviewer:'等我 Review',author:'等作者',quiet:'已审查，无评论',
+const phases = {checking:'读取中',queued:'等我 Review',ready:'草稿待看',reviewer:'等我 Review',manualReview:'待人工审查',author:'等作者',quiet:'已审查，无评论',
   approved:'已批准',merged:'已合并',paused:'已暂停',ignored:'已忽略',closed:'已关闭',draftPR:'Draft PR',private:'私有仓库',own:'自己的 PR',
   old:'超出时间范围',disabled:'项目已停用',filtered:'人物规则未通过',needs:'等我处理',prepared:'候选已验证',running:'等 CI',watching:'跟进中',
   labels:'有标签建议',working:'处理中',reviewing:'正在审查',publishing:'正在发布',error:'需查看现场',protected:'专项验证',oversize:'超出自动审查范围'};
-const filters = {all:'全部',automatic:'自动审查队列',quotaFree:'免额度审查请求',reviewed:'已自动审查',running:'进行中',deferred:'等待额度',retrying:'等待重试',oversize:'超出自动审查范围',review:'等我 Review',author:'等作者',paused:'已暂停',complete:'其他'};
+const filters = {all:'全部',automatic:'自动审查队列',quotaFree:'免额度审查请求',reviewed:'已自动审查',running:'进行中',deferred:'等待额度',retrying:'等待重试',oversize:'超出自动审查范围',manualReview:'待人工审查',review:'等我 Review',author:'等作者',paused:'已暂停',complete:'其他'};
 let savedPrefs={};
 try { savedPrefs=JSON.parse(localStorage.getItem('reviewer-preferences') || '{}') || {}; } catch {}
 let active=Object.hasOwn(navNames,savedPrefs.view)?savedPrefs.view:'queue';
@@ -49,6 +49,7 @@ const filterMenu=document.querySelector('#pr-filter-options');
 let filterSuggestions;
 let activeSuggestion=-1;
 let searchEvidence=new Map();
+let trackedPRs=new Map();
 let selectedProject=savedPrefs.project || '';
 const searchView=(view,queueFilter)=>['author','reviewDay','assigned'].includes(view)?view:queueFilter==='reviewed'?'reviewed':'queue';
 const savedQueries=prefs=>prefs.queries || (typeof prefs.query==='string'?{[searchView(prefs.view,prefs.filter)]:prefs.query}:{});
@@ -82,7 +83,7 @@ function ciPlanMarkup(plan) {
 }
 const action = (label,name,id='',variant='') =>
   `<button type="button" class="button ${variant}" data-action="${name}" data-id="${escape(id)}">${escape(label)}</button>`;
-const bucket = pr => ['queued','ready','reviewer','checking'].includes(pr.phase) ? 'review' :
+const bucket = pr => ['queued','ready','reviewer','checking','manualReview'].includes(pr.phase) ? 'review' :
   ['author','paused','oversize'].includes(pr.phase) ? pr.phase : 'complete';
 const ruleSource = source => github(source) ? `<a href="${github(source)}" target="_blank" rel="noreferrer">查看历史评论 ↗</a>` :
   escape(state.feedback.some(item => item.id === source) ? '来自你的反馈' : (/^[a-f\d-]{36}$/i.test(source) ? '来自你的反馈' : source));
@@ -310,8 +311,11 @@ function applyRowSearch() {
 function searchAttributes(pr,options) {
   const evidence=searchEvidence.get(pr.id);
   const current=evidence && !evidence.stale && pr.head && evidence.head===pr.head?evidence:null;
+  const signals=requestSources(pr.id);
+  const sources=[...new Set([options?.source || [],...signals.map(event=>event.kind==='slack' || event.kind==='reviewDaySlack'?'slack':event.kind==='manual'?'manual':'github')].flat())];
+  const fields={...options,source:sources};
   const index=indexPR(current?{...current,...pr}:pr,
-    current?{conflict:current.merge==='conflicting',...options}:options);
+    current?{conflict:current.merge==='conflicting',...fields}:fields);
   searchRows.set(pr.id,index);
   return `data-pr-search="${escape(pr.id)}" data-search="${escape(index.text)}"`;
 }
@@ -332,6 +336,28 @@ function reviewRunDetails({head,reviewModel}) {
   if (!head && !reviewModel?.id) return '';
   const name=state.codexModels.find(item=>item.id===reviewModel?.id)?.name || reviewModel?.id;
   return `<div class="pr-meta">${[head?.slice(0,8),name,reviewModel?.effort].filter(Boolean).map(escape).join(' · ')}</div>`;
+}
+function requestSources(id) {
+  const pr=trackedPRs.get(id);
+  const events=[...(pr?.triggers || [])].reverse();
+  if (pr?.intake) events.push(pr.intake);
+  const unique=new Map();
+  for (const event of events) {
+    if (!['manual','mention','slack','reviewDaySlack'].includes(event.kind)) continue;
+    const key=[event.kind,event.label,event.slackSource?.workspaceName,event.slackSource?.channel].join('|');
+    if (!unique.has(key)) unique.set(key,event);
+  }
+  return [...unique.values()];
+}
+function requestSourceMarkup(id,fallback='') {
+  const events=requestSources(id);
+  const sources=events.slice(0,4).map(event=>{
+    const slack=event.slackSource;
+    const channel=slack && !slack.direct && (slack.channelName?'#'+slack.channelName:slack.channel);
+    const details=[slack?.workspaceName,channel].filter(Boolean).join(' · ');
+    return `<span>${escape(event.label)}</span>${details?` · <span data-no-translate>${escape(details)}</span>`:''}`;
+  });
+  return sources.length || fallback?`<div class="description">${sources.join(' / ') || escape(fallback)}</div>`:'';
 }
 function slackRequestSource(signal) {
   if (signal?.kind!=='slack' || !signal.slackSource) return '';
@@ -360,7 +386,7 @@ function reviewHistory() {
     const current=state.pullRequests.find(pr=>pr.id===item.id);
     return `<tr data-review-id="${escape(item.id)}" ${searchAttributes({...current,...item})} class="review-history-row">
       <td><button class="link-button pr-title" data-action="detail" data-id="${escape(item.id)}">${escape(item.title || label(item))}</button>
-      <div class="pr-meta">${escape(label(item))}</div></td>
+      <div class="pr-meta">${escape(label(item))}</div>${requestSourceMarkup(item.id,'GitHub')}</td>
       <td>${chip(item.phase)}</td>
       <td><div class="review-outcome"><span class="chip ${item.result==='draft'?'reviewer':item.result}">${results[item.result] || '已审查'}</span>
         ${item.approvalUrl && github(item.approvalUrl)?`<a href="${github(item.approvalUrl)}" target="_blank" rel="noreferrer">${item.approvalOrigin==='account-unmarked'?'看已有批准 ↗':'看批准 ↗'}</a>`:''}
@@ -387,6 +413,7 @@ function queue() {
   const tracked = prs.filter(pr => !['closed','merged','ignored','own','filtered','old'].includes(pr.phase)).length;
   const counts = {all:tracked,review:prs.filter(pr => bucket(pr) === 'review').length,
     author:prs.filter(pr => bucket(pr) === 'author').length,paused:prs.filter(pr => pr.paused).length};
+  counts.manualReview=prs.filter(pr=>pr.phase==='manualReview').length;
   if (prs.some(pr=>pr.phase==='oversize')) counts.oversize=prs.filter(pr=>pr.phase==='oversize').length;
   const positions=new Map(state.automaticQueue.map((key,index)=>[key,index]));
   const running=new Map(state.activeReviews.map(job=>[job.id,job]));
@@ -395,7 +422,7 @@ function queue() {
   const quotaFree=new Set(state.quotaExempt);
   const terminal=new Set(['closed','merged','ignored','own','filtered','old']);
   const quotaPosition=id=>running.has(id)?0:positions.has(id)?positions.get(id)+1:Infinity;
-  const visible = prs.filter(pr => filter === 'automatic' ? positions.has(pr.id) :
+  const visible = prs.filter(pr => filter==='manualReview' ? pr.phase==='manualReview' : filter === 'automatic' ? positions.has(pr.id) :
     filter==='running' ? running.has(pr.id) : filter==='deferred' ? deferred.has(pr.id) :
     filter==='retrying' ? retrying.has(pr.id) :
     filter==='quotaFree' ? quotaFree.has(pr.id) && !terminal.has(pr.phase) :
@@ -432,7 +459,7 @@ function queue() {
       <div class="pr-meta">${escape(label(pr))}${pr.author ? ' · @'+escape(pr.author):''}</div></td>
       <td>${retryAt || deferred.has(pr.id) || positions.has(pr.id)?`<span class="chip queued">${retryAt?filters.retrying:deferred.has(pr.id)?filters.deferred:'等待自动审查'}</span>`:chip(job?job.stage==='publish'?'publishing':'reviewing':pr.phase)}
       ${job?`<div class="pr-meta">开始于 ${when(job.startedAt)}</div>`:retryAt?`<div class="description">最早重试时间 · ${when(retryAt)}</div>`:pr.phase==='oversize'?`<div class="pr-meta">${pr.changedLines} / ${state.config.autoReviewMaxLines} 行</div>`:''}</td><td>${escape(signal?.label || '—')}${slackSignal && slackSignal!==signal?`<div class="description">${escape(slackSignal.label)}</div>`:''}${slackRequestSource(slackSignal)}${quotaFree.has(pr.id)?`<div class="description">${priority}</div>`:''}</td><td>${when(pr.updated)}</td>
-      <td><div class="row-actions">${action(hasDraft ? '查看草稿':'详情','detail',pr.id,'ghost')}${!job && ['queued','oversize'].includes(pr.phase) && !state.manualPriority.includes(pr.id)?action('立即审查','generate-urgent',pr.id,'ghost'):''}${!['closed','merged','ignored','own','filtered','old'].includes(pr.phase) ? action(pr.paused?'恢复':'暂停','pause',pr.id) : ''}</div></td></tr>`;
+      <td><div class="row-actions">${action(hasDraft ? '查看草稿':'详情','detail',pr.id,'ghost')}${!job && ['queued','oversize','manualReview'].includes(pr.phase) && !state.manualPriority.includes(pr.id)?action('立即审查','generate-urgent',pr.id,'ghost'):''}${!['closed','merged','ignored','own','filtered','old'].includes(pr.phase) ? action(pr.paused?'恢复':'暂停','pause',pr.id) : ''}</div></td></tr>`;
   }).join('');
   const {status, config} = state;
   const reviewMode=!config.scan?'后台跟进已暂停':config.reviewMode==='paused'?'审查已暂停，继续接收入队':'自动审查已开启';
@@ -520,8 +547,12 @@ function settingsPage() {
     <label>自动审查改动行数上限 <small>新增行加删除行。超出上限仍会跟进，VIP 请求和手动审查可以直接入队。</small><input type="number" name="autoReviewMaxLines" min="1" max="100000" required value="${config.autoReviewMaxLines}"></label>
     <label>最近活动范围 <small>最近多少天内有活动的 PR</small><input type="number" name="days" min="1" max="365" required value="${config.days}"></label>
     <label>忽略的 GitHub 用户 <small>每行一个 GitHub ID。忽略这些作者发起的 PR，以及他们触发的消息。</small><textarea name="ignore">${escape(config.ignore.join('\n'))}</textarea></label>
-    ${check('restrictActors','仅接收 VIP 发起的自动审查请求',config.restrictActors)}
+    <p class="description">VIP 请求自动审查。其他人单独 @ 你或私聊发来 PR 链接时，只进入待人工审查。</p>
     <label>VIP 成员 <small>每行一个 GitHub ID，Slack 发起人通过身份映射识别。</small><textarea name="allowedActors">${escape(config.allowedActors.join('\n'))}</textarea></label>
+    ${config.allowedActors.length?`<ul class="description">${config.allowedActors.map(login=>{
+      const linked=state.identities.some(identity=>['manual','email'].includes(identity.source) && identity.github.includes(login.toLowerCase()));
+      return `<li><code>@${escape(login)}</code> · ${linked?'已关联 Slack 身份':'尚未关联 Slack 身份'}</li>`;
+    }).join('')}</ul>`:''}
     <label>发布方式<select name="mode"><option value="draft" ${config.mode==='draft'?'selected':''}>生成草稿，由我发布</option><option value="auto" ${config.mode==='auto'?'selected':''}>自动评论或批准</option></select></label>
     <label>模型提供方<select name="provider"><option value="codex" ${config.provider==='codex'?'selected':''}>Codex</option><option value="doubao" ${config.provider==='doubao'?'selected':''} ${connections.doubao?'':'disabled'}>豆包 · 火山方舟</option></select></label>
     <label>Codex 模型 <small>以下模型和思考深度仅在使用 Codex 时生效。</small><select name="codexModel">
@@ -587,7 +618,7 @@ function authorPage() {
     merge:authorConflict(pr)?'conflicting':pr.mergeable==='MERGEABLE'?'clear':undefined,
     ci:pr.checks?.length?'failed':pr.checksPending?'pending':undefined})}>
     <td><button class="link-button pr-title" data-action="own-detail" data-id="${escape(pr.id)}">${escape(pr.title)}</button>
-    <div class="pr-meta">${escape(label(pr))} · ${escape(pr.headRef || '')}</div></td>
+    <div class="pr-meta">${escape(label(pr))} · ${escape(pr.headRef || '')}</div>${requestSourceMarkup(pr.id,'GitHub')}</td>
     <td>${authorPhase(pr)}</td><td>${pr.checks?.length?`<div class="description">${pr.checks.length} · 失败检查</div>`:''}
     ${escape(pr.full?fullStatus[pr.full.state]:pr.checksPending?'等 CI':pr.checks?.length?'':'—')}</td>
     <td>${authorConflict(pr)?'<span class="chip error">有冲突</span>':pr.behind?'落后基线':'—'}</td>
@@ -877,7 +908,7 @@ function reviewDayPage() {
         <div class="pr-meta">${escape(label(row))}${row.author?' · @'+escape(row.author):''} · ${escape(row.baseRef)}</div>
         ${action(row.removed?'恢复显示':'移除','review-day-remove',row.id,'ghost review-day-row-remove')}</td>
       <td>${source?`${slackURL?`<a href="${slackURL}" target="_blank" rel="noreferrer" data-no-translate>${sourceLabel} ↗</a>`:sourceLabel}
-        ${row.githubSource?' · GitHub':''}${source.name?`<div class="pr-meta">${escape(source.name)}</div>`:''}`:'GitHub'}</td>
+        ${row.githubSource?' · GitHub':''}${source.name?`<div class="pr-meta">${escape(source.name)}</div>`:''}`:'GitHub'}${requestSourceMarkup(row.id)}</td>
       <td>${row.changedLines ?? '—'}</td>
       <td>${boardReviewStatus(row)}</td>
       <td>${boardMergeStatus(row)}</td>
@@ -926,7 +957,7 @@ function approvalsPage() {
   const items=state.approvals.filter(matchesProject);
   sortTable(items,'approvals',{pr:item=>item.title || label(item),updated:item=>item.checked});
   const rows=items.map(item=>`<tr><td><button class="link-button pr-title" data-action="approval-detail" data-id="${escape(item.id)}">${escape(item.title || label(item))}</button>
-    <div class="pr-meta">${escape(label(item))}</div></td><td>${when(item.checked)}</td><td>${action('查看双语总结','approval-detail',item.id)}</td></tr>`).join('');
+    <div class="pr-meta">${escape(label(item))}</div>${requestSourceMarkup(item.id,'GitHub')}</td><td>${when(item.checked)}</td><td>${action('查看双语总结','approval-detail',item.id)}</td></tr>`).join('');
   return hero('批准总结','批准后自动整理背景、修改方式和验证证据。')+
     `<section class="panel"><div class="panel-heading"><h2>已生成的总结</h2></div>
     ${rows?`<div class="table-wrap"><table><thead><tr>${tableHeader('approvals','pr','Pull request')}${tableHeader('approvals','updated','总结更新时间')}<th scope="col">操作</th></tr></thead>
@@ -958,6 +989,7 @@ function ciIncidentsPage() {
         return `<li>${external('https://github.com/'+row.repo+'/pull/'+row.number,escape(label(row)))}
           · <code>${escape(row.head.slice(0,8))}</code> · ${row.active?'仍记录为失败':'非当前失败'}
           · ${diagnosis} ${external(failure.url,'查看失败日志')}
+          ${requestSourceMarkup(row.pr)}
           ${failure.step?`<div data-no-translate>${escape(failure.step)}</div>`:''}
           ${failure.test?`<div><code>${escape(failure.test)}</code></div>`:''}
           ${failure.conclusion.changedFile?`<div><code>${escape(failure.conclusion.changedFile)}</code></div>`:''}
@@ -1035,7 +1067,7 @@ function assignedPage() {
       row.draft?'':action('立即审查 · 免额度','assigned-queue',row.id,'ghost');
     return `<tr ${searchAttributes(row,{...boardSearch(row,['assigned','github'],[board.login]),quotaFree:exempt.has(row.id),running:Boolean(job)})}>
       <td><a class="pr-title" href="${link}" target="_blank" rel="noreferrer" data-no-translate>${escape(row.title)} ↗</a>
-        <div class="pr-meta">${escape(label(row))}${row.author?' · @'+escape(row.author):''} · ${escape(row.baseRef)}</div></td>
+        <div class="pr-meta">${escape(label(row))}${row.author?' · @'+escape(row.author):''} · ${escape(row.baseRef)}</div>${requestSourceMarkup(row.id,'GitHub 分配')}</td>
       <td><span class="chip ${tone}">${title}</span><div class="description">${detail}</div></td>
       <td>${row.changedLines ?? '—'}</td><td>${boardReviewStatus(row)}</td><td>${boardMergeStatus(row)}</td><td>${boardCIStatus(row)}</td>
       <td>${when(row.updated)}</td><td><div class="row-actions">${review}
@@ -1068,7 +1100,8 @@ function approvalDetail(id) {
   const item=state.approvals.find(x=>x.id===id);
   if (!item) return;
   const link=github(item.url);
-  openDrawer(item.title,link?`<a href="${link}" target="_blank" rel="noreferrer">${escape(label(item))} ↗</a>`:'',summaryMarkup(item),chip('approved'));
+  openDrawer(item.title,(link?`<a href="${link}" target="_blank" rel="noreferrer">${escape(label(item))} ↗</a>`:'')+
+    requestSourceMarkup(id,'GitHub'),summaryMarkup(item),chip('approved'));
   if (Object.hasOwn(item,'reviewEvidence')) void updateApprovalReviewDrawer(id).catch(error=>toast(error.message));
 }
 function connectionGuide(name) {
@@ -1078,7 +1111,7 @@ function connectionGuide(name) {
     GitHub:['在终端运行 gh auth login，按提示登录，然后回工作台点立即同步。','https://cli.github.com/manual/gh_auth_login'],
     Codex:['在终端运行 codex login，完成登录后在审查模型里选 Codex。',''],
     Slack:state.connections.slackBridgeConfigured
-      ? ['同步频道中明确 @ 你的 PR 链接，以及 VIP 私聊发来的 PR 链接。同步任务在 ChatGPT 桌面端管理。','']
+      ? ['同步频道 @ 提及和一对一私聊里的 PR 链接。Slack 的 VIP 身份通过 GitHub 账号映射识别。','']
       : ['创建 Slack App，打开 Socket Mode 并创建带 connections:write 的 App Token。安装到工作区，订阅对应频道的消息事件，再填写下方信息。','https://docs.slack.dev/apis/events-api/using-socket-mode/',
       form('slack',`<label>Slack App Token<input name="app" type="password" placeholder="xapp-…" autocomplete="off"></label>
         <label>我的 Slack ID <small>多个 ID 可用逗号分隔。</small><input name="members" value="${escape(state.connections.slackMembers)}"></label>
@@ -1139,6 +1172,7 @@ function render() {
     if (selected) node.setAttribute('aria-current','page'); else node.removeAttribute('aria-current');
   });
   searchRows.clear();
+  trackedPRs=new Map(state.pullRequests.map(pr=>[pr.id,pr]));
   searchEvidence=new Map([...state.assigned.rows,...state.reviewDay.rows].map(row=>[row.id,row]));
   content.innerHTML = ({queue,reviewDay:reviewDayPage,assigned:assignedPage,approvals:approvalsPage,author:authorPage,failedCI:ciIncidentsPage,identity:identityPage,projects:projectPage,profile,activity,settings:settingsPage})[active]();
   applyRowSearch();
@@ -1158,7 +1192,7 @@ function detail(key) {
   const draft=state.drafts[key];
   const draftText=draft?.saved || draft;
   const stale = draft && (draft.head !== pr.head || draft.trigger !== pr.triggers.at(-1)?.id);
-  const writable = draft && draft.state === 'draft' && !stale && !['paused','closed','merged','approved','old','filtered','own','ignored','private','draftPR'].includes(pr.phase);
+  const writable = draft && draft.state === 'draft' && !stale && !['paused','closed','merged','approved','old','filtered','own','ignored','private','draftPR','manualReview'].includes(pr.phase);
   const uncertain = draft && ['sending','uncertain'].includes(draft.state) && !stale;
   const resolveOnly=draft?.resolutions?.length && !draft.approve && !draft.comments.length && !draft.summary;
   const threadRows=items=>items.map(item=>`<li>${github(item.url)?`<a href="${github(item.url)}" target="_blank" rel="noreferrer">${escape(item.path)} ↗</a>`:escape(item.path)} <span data-no-translate>${escape(item.reason)}</span></li>`).join('');
@@ -1418,9 +1452,9 @@ document.addEventListener('click', async event => {
   finally { button.disabled=false; }
 });
 const settingsNames=new Set(['repos','ignore','allowedActors','days','dailyLimit','autoReviewMaxLines','reviewConcurrency','mode','provider','scan','learn','notify',
-  'private','restrictActors','authorEnabled','authorMode','maintenance','codexModel','reasoningEffort']);
+  'private','authorEnabled','authorMode','maintenance','codexModel','reasoningEffort']);
 const listSettings=new Set(['repos','ignore','allowedActors']);
-const booleanSettings=new Set(['scan','learn','notify','private','restrictActors','authorEnabled']);
+const booleanSettings=new Set(['scan','learn','notify','private','authorEnabled']);
 const numericSettings=new Set(['days','dailyLimit','autoReviewMaxLines','reviewConcurrency']);
 const pendingFields=new WeakMap();
 const fieldTimers=new WeakMap();

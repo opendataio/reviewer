@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { randomBytes, createHash } from 'node:crypto';
 import { get, list, put, record, del, log, settings, time } from './store.mjs';
 import { status, poll, nextReview, nextReviewMaintenance, activeReviews, enqueueManual, regenerate, publish, saveDraft, saveFeedback, confirmHumanComment, learningProposalVisible, learn, onSlack } from './review.mjs';
-import { actorAllowed, githubId, saveIdentity, removeIdentity, recentSlackProfiles, refreshSlackProfiles } from './identity.mjs';
+import { actorIgnored, githubId, saveIdentity, removeIdentity, recentSlackProfiles, refreshSlackProfiles } from './identity.mjs';
 import { checkedProject, projectAllowed } from './projects.mjs';
 import { authorStatus, authorAttention, authorFetchRetry, pollAuthor, nextAuthor, pauseOwn, applyLabels, runAuthor } from './author.mjs';
 import { activityFloor, newestTrigger, trackingTrigger, quota, inRange, reviewQueue, setReviewMode } from './review.mjs';
@@ -17,7 +17,7 @@ import { analyzeReviewDayCI, askReviewDayRebase, assignedPRSnapshot, importRevie
 import { pendingReviewDayReport, queueReviewDayReport, reviewDayReportActive, reviewDayWindow, saveReviewDayWindow, updateReviewDayReport } from './review-day-window.mjs';
 import { runBackground } from './background.mjs';
 import { actOnCIIncident, ciIncidentSnapshot, jiraConfigFor, nextRequiredCIScan, pendingCIJira, saveCIJira, scanRequiredCI, updateCIJira } from './ci-incidents.mjs';
-import { manualPriority, quotaExempt, reviewPriority, outsideReviewScope } from './review-policy.mjs';
+import { autoReviewRequested, manualPriority, quotaExempt, reviewPriority, outsideReviewScope } from './review-policy.mjs';
 import { slack, slackStatus, slackConfigured, slackBridgeConfigured, importSlackMentions } from './slack.mjs';
 import { codexModels } from './model-options.mjs';
 import { mobileServe, port, reviewDayPolicy, runtime } from './local-config.mjs';
@@ -71,7 +71,8 @@ function snapshot() {
         !config.repos.some(repo => repo === '*' || repo.toLowerCase() === pr.repo.toLowerCase())) return { ...pr, phase: 'ignored' };
     if (['merged','closed'].includes(pr.phase)) return pr;
     if (!inRange(pr)) return {...pr,phase:'old'};
-    if (newestTrigger(pr) && !actorAllowed(['followup','rerequest'].includes(newestTrigger(pr).kind)?trackingTrigger(pr):newestTrigger(pr))) return {...pr,phase:'filtered'};
+    if (actorIgnored(newestTrigger(pr))) return {...pr,phase:'filtered'};
+    if (['checking','queued','ready','reviewer'].includes(pr.phase) && !autoReviewRequested(pr)) return {...pr,phase:'manualReview'};
     if (['queued','ready'].includes(pr.phase) && outsideReviewScope(pr,config.autoReviewMaxLines)) return {...pr,phase:'oversize'};
     return pr;
   });
@@ -95,7 +96,7 @@ function snapshot() {
     automaticQueue:scheduled.map(x=>x.id),
     deferredQueue:deferred.map(x=>x.id),
     retryingQueue:retrying,
-    quotaExempt:pullRequests.filter(quotaExempt).map(x=>x.id),
+    quotaExempt:pullRequests.filter(pr=>autoReviewRequested(pr) && quotaExempt(pr)).map(x=>x.id),
     followupPriority:pullRequests.filter(pr=>reviewPriority(pr)===2).map(x=>x.id),
     manualPriority:pullRequests.filter(manualPriority).map(x=>x.id),
     reviewHistory:reviewedRows(pullRequests),
@@ -235,7 +236,7 @@ async function route(action, input) {
     const update={...config.preferences};
     for (const [key,values] of Object.entries({language:['zh','en'],theme:['light','dark'],
       view:['queue','reviewDay','assigned','approvals','author','failedCI','profile','identity','projects','activity','settings'],
-      filter:['all','automatic','quotaFree','deferred','retrying','oversize','reviewed','running','review','author','paused','complete'],
+      filter:['all','automatic','quotaFree','deferred','retrying','manualReview','oversize','reviewed','running','review','author','paused','complete'],
       ownFilter:['all','needs','failedCI','conflict','prepared','paused','history'],reviewedFilter:['all','sent','quiet','removed'],
       reviewDayGroup:['all','small','approved','autoMerge','removed'],reviewDayMerge:['all','ready','clear','conflicting','unknown','ended'],
       reviewDaySort:['merge','source','size','pr','review','ci','updated'],

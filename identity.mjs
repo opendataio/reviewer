@@ -52,11 +52,8 @@ export function isVipActor(event, config=settings()) {
   return !names.some(name=>config.ignore.some(ignored=>lower(ignored)===lower(name))) &&
     names.some(name=>(config.allowedActors || []).some(allowed=>lower(allowed)===lower(name)));
 }
-export function actorAllowed(event) {
-  if (['manual','reviewDaySlack'].includes(event?.kind)) return true;
-  const config=settings();
-  if (config.restrictActors || (event?.kind==='slack' && event.slackSource?.direct)) return isVipActor(event,config);
-  return !actorLogins(event).some(name=>config.ignore.some(ignored=>lower(ignored)===lower(name)));
+export function actorIgnored(event, config=settings()) {
+  return actorLogins(event).some(name=>config.ignore.some(ignored=>lower(ignored)===lower(name)));
 }
 const inFlight = new Map();
 const knownWorkspace = team => (localConfig.slackAccounts || []).find(account=>account.workspace===team);

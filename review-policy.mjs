@@ -10,6 +10,10 @@ const verified=event=>event?.kind==='mention' && event.verified===true || event?
 export const vipRequest = event => verified(event) && isVipActor(event);
 export const mentionTrigger = pr => verified(pr?.intake) ? pr.intake : pr?.triggers?.find(verified) || null;
 export const trackingTrigger = pr => mentionTrigger(pr) || (['manual','reviewDaySlack'].includes(pr?.intake?.kind) ? pr.intake : null);
+export function autoReviewRequested(pr) {
+  const request=pr?.triggers?.findLast(event=>!['followup','rerequest'].includes(event.kind)) || trackingTrigger(pr);
+  return ['manual','reviewDaySlack'].includes(request?.kind) || vipRequest(request);
+}
 export const changedLines = pr => Number.isSafeInteger(pr?.additions) && Number.isSafeInteger(pr.deletions) ? pr.additions+pr.deletions : undefined;
 export const bypassReviewSize = pr => newestTrigger(pr)?.kind==='manual' || vipRequest(newestTrigger(pr));
 export const outsideReviewScope = (pr, limit = settings().autoReviewMaxLines) =>
