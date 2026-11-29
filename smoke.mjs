@@ -59,7 +59,13 @@ updateReviewDayReport({id:finalReport.id,status:'published',url:setupWindow.dest
 assert.equal(queueReviewDayReport(false,'viewer',end+1000).status,'published');
 store.del('reviewDayBoard','window');
 checks.push('explicit Review Day window, daylight saving validation and durable report receipts');
-const {authorAttention,authorFetchFailure,authorFetchRetry,changedFileContext}=await import('./author.mjs');
+const {authorAttention,authorFetchFailure,authorFetchRetry,changedFileContext,rebaseConflictEntries}=await import('./author.mjs');
+const unmerged=(path, stages)=>stages.map(stage=>`100644 ${'a'.repeat(40)} ${stage}\t${path}\0`).join('');
+assert.deepEqual(rebaseConflictEntries(unmerged('tests/obsolete test.py',[1,3])+unmerged('src/removal.py',[1,2])+
+  unmerged('src/both.py',[1,2,3])+unmerged('src/added.py',[2,3])),[
+  {path:'tests/obsolete test.py',kind:'base-deleted'},{path:'src/removal.py',kind:'pr-deleted'},
+  {path:'src/both.py',kind:'text'},{path:'src/added.py',kind:'text'},
+]);
 const source=Array.from({length:500},(_,i)=>`    line_${i+1}`).join('\n');
 const excerpt=changedFileContext(source,'@@ -101,2 +101,2 @@\n@@ -105 +105 @@\n@@ -401 +401 @@');
 assert.ok(excerpt.includes('    line_101\n    line_102'));
