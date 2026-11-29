@@ -10,8 +10,8 @@ import { automatedReviewIds, publicReviewText, reviewMarkers, reviewOrigin } fro
 import { approveWaitingWorkflows } from './review-workflows.mjs';
 import { model } from './model.mjs';
 import { autoReviewRequested, newestTrigger, reviewRequest, trackingTrigger, manualPriority, githubMentions, mentionsMe, hasRecentOtherReview,
-  compareReviewPriority, reviewPriority, claim, quota, quotaPartition, changedLines, outsideReviewScope, bypassReviewSize, vipRequest, focusedChange } from './review-policy.mjs';
-import { localConfig, runtime } from './local-config.mjs';
+  compareReviewPriority, reviewPriority, claim, quota, quotaPartition, changedLines, outsideReviewScope, bypassReviewSize, vipRequest, focusedChange, reviewScopedDiff } from './review-policy.mjs';
+import { localConfig, repositoryPolicy, runtime } from './local-config.mjs';
 export { newestTrigger, trackingTrigger, quota };
 import { actorIgnored, identifySlack } from './identity.mjs';
 import { projectAllowed, projectRepos, projectDays, discoveryDays } from './projects.mjs';
@@ -210,6 +210,28 @@ export function trigger(target, event) {
   }
   return true;
 }
+const reviewBase = remote => remote.baseTip ?? remote.base?.sha;
+function sameReviewDiff(left,right) {
+  return left.head.sha===right.head.sha && reviewBase(left)===reviewBase(right) &&
+    left.additions===right.additions && left.deletions===right.deletions && left.changed_files===right.changed_files;
+}
+async function measureReviewScope(target, remote, previous, files) {
+  const changed=changedLines(remote);
+  const pattern=repositoryPolicy(target.repo)?.reviewSizeExcludePattern;
+  const size={changedLines:changed,reviewScope:null};
+  if (!pattern || !(changed>settings().autoReviewMaxLines)) return {size,files};
+  const base=reviewBase(remote);
+  const cached=previous?.reviewScope;
+  if (!files && base && cached?.base===base && previous.head===remote.head.sha &&
+      previous.changedLines===changed && cached.pattern===pattern.source) return {size:{...size,reviewScope:cached}};
+  files ??= await pullFiles(target.repo,target.number);
+  const latest=await pull(target.repo,target.number);
+  if (!sameReviewDiff(remote,latest)) throw Error('GitHub 上的 PR 状态已变化');
+  const result=reviewScopedDiff(target.repo,remote,files);
+  if (result && base) size.reviewScope={base,lines:result.lines,pattern:pattern.source};
+  return {size,files:result?.files ?? files};
+}
+
 export async function enqueueManual(value,urgent = false,selectedRepo,channelEvent,{assigned=false,canQueue=()=>true} = {}) {
   const input=String(value ?? '').trim();
   const number=input.match(/^#?([1-9]\d{0,8})$/)?.[1];
@@ -221,7 +243,7 @@ export async function enqueueManual(value,urgent = false,selectedRepo,channelEve
   const key=keyFor(target);
   const [remote,account]=await Promise.all([pull(target.repo,target.number),status.login ? {login:status.login} : viewer()]);
   if (!canQueue()) return false;
-  const pr=get('pr',key);
+  let pr=get('pr',key);
   if (!allowed(target.repo)) throw Error('请先在设置里添加该仓库');
   if (remote.state!=='open' || remote.draft) throw Error('只能审查开放且非 Draft 的 PR');
   if (assigned && !remote.assignees?.some(user=>same(user.login,account.login))) throw Error('这个 PR 已不再分配给你');
@@ -230,9 +252,13 @@ export async function enqueueManual(value,urgent = false,selectedRepo,channelEve
   if (pr?.paused || blocked(remote.user.login)) throw Error('这个 PR 已暂停或作者已被忽略');
   if (channelEvent && !settings().scan) return false;
   status.login ||= account.login;
+  const {size}=channelEvent?await measureReviewScope(target,remote,pr):{
+    size:{changedLines:changedLines(remote),reviewScope:null},
+  };
+  pr=get('pr',key);
+  if (!canQueue() || pr?.paused || (channelEvent && !settings().scan) || !allowed(target.repo) || blocked(remote.user.login)) return false;
+  if (channelEvent && outsideReviewScope({...size,repo:target.repo})) return null;
   const signal=newestTrigger(pr);
-  const size=changedLines(remote);
-  if (channelEvent && size!==undefined && size>settings().autoReviewMaxLines) return false;
   if (pr?.head===remote.head.sha && (runningReviews.has(key) ||
       (channelEvent && ['queued','ready','quiet','author','approved'].includes(pr.phase) && signal?.kind==='reviewDaySlack') ||
       (pr.phase==='queued' && signal?.kind==='manual' && (manualPriority(pr) || (!urgent && !channelEvent))))) return channelEvent?signal.id:key;
@@ -247,7 +273,7 @@ export async function enqueueManual(value,urgent = false,selectedRepo,channelEve
   put('pr',key,{...queued,repo:remote.base.repo.full_name,number:remote.number,title:remote.title,url:remote.html_url,
     author:remote.user.login,head:remote.head.sha,private:remote.base.repo.private,githubState:remote.state,
     merged:false,remoteUpdated:remote.updated_at,phase:'queued',approved,
-    ...(channelEvent?{changedLines:size}:{}),urgentReview:urgent || pr?.urgentReview===true});
+    ...size,urgentReview:urgent || pr?.urgentReview===true});
   del('retry',key);
   log(channelEvent?'Review Day · Slack':urgent?'手动优先审查已入队 · 免额度':'手动审查已入队',key);
   return channelEvent?event.id:key;
@@ -291,7 +317,7 @@ async function refresh(target, notices = [], discover = false, metadata) {
   if (old()?.paused || !allowed(target.repo)) return;
   const info = { title: data.title, author, repo: data.base.repo.full_name, number: data.number,
     url: data.html_url, head: data.head.sha, private: data.base.repo.private, githubState:data.state,merged:data.merged===true,
-    changedLines:changedLines(data),baseTip:data.baseTip,ciRollup:data.ciRollup };
+    changedLines:changedLines(data),reviewScope:null,baseTip:reviewBase(data),ciRollup:data.ciRollup };
   let phase = blocked(author) ? 'ignored' : data.state !== 'open' ? (data.merged?'merged':'closed') :
     data.draft ? 'draftPR' : data.base.repo.private && !settings().private ? 'private' : '';
   if (same(author, status.login)) phase = 'own';
@@ -304,9 +330,18 @@ async function refresh(target, notices = [], discover = false, metadata) {
     return;
   }
 
-  const source = old();
-  if (source?.head===info.head && (source.changedLines!==info.changedLines || source.baseTip!==info.baseTip || source.ciRollup!==info.ciRollup)) {
-    put('pr',key,{...source,changedLines:info.changedLines ?? source.changedLines,baseTip:info.baseTip ?? source.baseTip,ciRollup:info.ciRollup});
+  let source = old();
+  const scoped=source && autoReviewRequested(source);
+  if (scoped) {
+    const measurement=await measureReviewScope(target,data,source);
+    Object.assign(info,measurement.size);
+    source=old();
+    if (source?.paused || !allowed(target.repo)) return;
+  }
+  if (source?.head===info.head && (source.changedLines!==info.changedLines || source.baseTip!==info.baseTip ||
+      source.ciRollup!==info.ciRollup || JSON.stringify(source.reviewScope ?? null)!==JSON.stringify(info.reviewScope))) {
+    put('pr',key,{...source,changedLines:info.changedLines ?? source.changedLines,reviewScope:info.reviewScope,
+      baseTip:info.baseTip ?? source.baseTip,ciRollup:info.ciRollup});
   }
   const externalMention = discover || notices.length > 0 || get('groupMentionWait',key);
   if (!trackingTrigger(source) && !externalMention) return;
@@ -402,7 +437,12 @@ async function refresh(target, notices = [], discover = false, metadata) {
   else if (liveDraft && ['quiet','resolved'].includes(ownDraft.state)) phase = 'quiet';
   else if (liveDraft && ownDraft.state === 'discarded') phase = 'reviewer';
   else phase = 'queued';
-  put('pr', key, { ...next, ...info, phase, checked: time(), remoteUpdated: data.updated_at, approved, actorConfig:JSON.stringify(settings().allowedActors), lastSignal: signal?.id });
+  if (!scoped && phase==='queued' && autoReviewRequested(next)) {
+    const measurement=await measureReviewScope(target,data,next);
+    if (old()?.paused || newestTrigger(old())?.id!==signal?.id || !allowed(target.repo)) return;
+    Object.assign(info,measurement.size);
+  }
+  put('pr', key, { ...old(), ...info, phase, checked: time(), remoteUpdated: data.updated_at, approved, actorConfig:JSON.stringify(settings().allowedActors), lastSignal: signal?.id });
   if (phase==='queued' && followupPending && autoReviewRequested(next)) void nextReview();
 }
 
@@ -602,14 +642,16 @@ async function generate(pr,epoch) {
   const opts = settings();
   const activeProfile = profile();
   const head=await pull(pr.repo,pr.number);
+  if (head.head.sha!==pr.head || head.state!=='open' || head.draft || !processable(statusFor(pr))) return;
+  const {size,files:scopedFiles}=await measureReviewScope(pr,head);
   const current=statusFor(pr);
-  if (head.head.sha!==pr.head || head.state!=='open' || head.draft || !processable(current)) return;
-  const sized={...current,changedLines:changedLines(head) ?? current.changedLines};
+  if (current?.head!==pr.head || newestTrigger(current)?.id!==signal.id || !processable(current)) return;
+  const sized={...current,...size,changedLines:size.changedLines ?? current.changedLines};
   if (!bypassReviewSize(sized) && !Number.isSafeInteger(sized.changedLines)) throw Error('GitHub 未返回改动行数');
   put('pr',pr.id,sized);
   if (outsideReviewScope(sized) || settings().reviewEpoch!==epoch || !claim(sized)) return;
   const [files, parts, checks, failures] = await Promise.all([
-    pullFiles(pr.repo,pr.number),
+    scopedFiles ?? pullFiles(pr.repo,pr.number),
     conversation(pr.repo, pr.number),
     checksFor(pr),
     requiredFailures(pr),
@@ -906,18 +948,21 @@ export async function publish(key, version, edited, autoSince = null) {
   let attempted = false;
   try {
     const current=await pull(pr.repo, pr.number);
-    const size=changedLines(current);
-    if (current.head.sha===draft.head && size!==undefined) {
-      const row=get('pr',key);
-      put('pr',key,{...row,changedLines:size});
-      if (autoSince && outsideReviewScope({...row,changedLines:size})) throw Error('超出自动审查范围');
-    }
     const [parts, files, user, failures] = await Promise.all([
       conversation(pr.repo, pr.number),
       pullFiles(pr.repo,pr.number),
       gh('user'),
       draft.approve ? requiredFailures(pr) : null,
     ]);
+    if (current.head.sha===draft.head) {
+      const {size}=autoSince?await measureReviewScope(pr,current,undefined,files):
+        {size:{changedLines:changedLines(current),reviewScope:get('pr',key)?.reviewScope}};
+      const row=get('pr',key);
+      if (row?.head!==draft.head) throw Error('GitHub 上的 PR 状态已变化');
+      const sized={...row,...size,changedLines:size.changedLines ?? row.changedLines};
+      put('pr',key,sized);
+      if (autoSince && outsideReviewScope(sized)) throw Error('超出自动审查范围');
+    }
     const fresh = () => (!autoSince || (settings().mode === 'auto' && settings().reviewMode==='running' && settings().scan && settings().autoSince === autoSince)) && processable(statusFor(pr)) && get('draft', key)?.version === version &&
       newestTrigger(statusFor(pr))?.id === draft.trigger && (!autoSince || !outsideReviewScope(statusFor(pr)));
     if (!fresh() || !same(user.login, status.login) || current.state !== 'open' || current.draft ||

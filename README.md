@@ -47,7 +47,7 @@ Set `repositoryPolicies[repo].ciTriage.fixHeadRepo` to a fork owned by the authe
 
 Keep credentials in a local `connections.env` with file permissions `600`. UI settings take effect immediately and are stored in local SQLite. They override the defaults in the file. Restart the service after editing the file. The selected language, theme, page, filters, and search terms are saved too.
 
-Set `runtime.codexCatalogPath` or `models` to populate the Codex model picker. A new installation uses the Codex CLI default. Set `REVIEWER_CODEX_BIN` to use a specific Codex executable. Use lowercase `owner/repo` keys under `repositoryPolicies`. The optional `focusedPathPattern` applies when every changed path matches. It focuses feedback on concrete regressions and cross-component effects.
+Set `runtime.codexCatalogPath` or `models` to populate the Codex model picker. A new installation uses the Codex CLI default. Set `REVIEWER_CODEX_BIN` to use a specific Codex executable. Use lowercase `owner/repo` keys under `repositoryPolicies`. The optional `focusedPathPattern` applies when every changed path matches. It focuses feedback on concrete regressions and cross-component effects. Use `reviewSizeExcludePattern` to exclude repository-relative paths from the automatic review line limit. For LMCache, `^lmcache/v1/platform/devices/[^/]+/.+$` matches files inside individual device directories. Shared files and renames across the exclusion boundary count toward the limit. Reviewer still includes device changes in the review, subject to its normal diff context limits.
 
 ## PR queue
 

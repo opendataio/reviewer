@@ -90,7 +90,7 @@ export function lines(files) {
 
 export async function pullBatch(repo, numbers) {
   const [owner, name] = repo.split('/');
-  const fields = `number title url state isDraft createdAt updatedAt headRefOid body additions deletions mergeable mergeStateStatus reviewDecision baseRefName baseRefOid headRefName
+  const fields = `number title url state isDraft createdAt updatedAt headRefOid body additions deletions changedFiles mergeable mergeStateStatus reviewDecision baseRefName baseRefOid headRefName
     baseRef { target { oid } }
     commits(last:1){nodes{commit{oid statusCheckRollup{state}}}}
     headRepository { nameWithOwner defaultBranchRef { name } owner { login } }
@@ -102,7 +102,7 @@ export async function pullBatch(repo, numbers) {
   const result = await gh('graphql', { query });
   return new Map(Object.values(result.data.repository || {}).filter(Boolean).map(pr => [pr.number, {
     number: pr.number, title: pr.title, body: pr.body, html_url: pr.url, state: pr.state === 'OPEN' ? 'open' : 'closed', merged:pr.state==='MERGED',
-    draft: pr.isDraft, created_at:pr.createdAt, updated_at: pr.updatedAt, additions:pr.additions,deletions:pr.deletions,
+    draft: pr.isDraft, created_at:pr.createdAt, updated_at: pr.updatedAt, additions:pr.additions,deletions:pr.deletions,changed_files:pr.changedFiles,
     merge:pr.mergeStateStatus, mergeable:pr.mergeable, decision:pr.reviewDecision,
     ciRollup:pr.commits?.nodes[0]?.commit?.statusCheckRollup?.state,
     head: { sha:pr.headRefOid, ref:pr.headRefName, repo:pr.headRepository }, baseRef:pr.baseRefName, baseSha:pr.baseRefOid,

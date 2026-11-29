@@ -24,6 +24,7 @@ await writeFile(process.env.REVIEWER_CONFIG,JSON.stringify({
   repositoryPolicies:{[repo]:{
     documentationPattern:'^docs/',packagingPattern:'^build/',labels:[['docs','^docs/','Docs change']],
     focusedPathPattern:'^docs/',
+    reviewSizeExcludePattern:'^platform/devices/[^/]+/.+$',
     full:{label:'full',basePattern:'^release$',sourcePattern:'^src/',jobs:fullJobs},
     skip:{label:expensiveSkip,overrideLabels:['run-ci']}
   }},
@@ -251,6 +252,23 @@ assert.ok(policy.fitsQuota({...thirdParty,triggers:[{...slackRequest,slackSource
 assert.ok(!policy.outsideReviewScope({...thirdParty,changedLines:501},500));
 assert.ok(!policy.outsideReviewScope({...exempt,changedLines:501},500));
 assert.ok(policy.outsideReviewScope({...normal,changedLines:501},500));
+const exclusion='^platform/devices/[^/]+/.+$';
+const scopedFiles=[
+  {filename:'platform/devices/cuda/native.py',additions:5000,deletions:100},
+  {filename:'platform/devices/__init__.py',additions:300,deletions:10},
+  {filename:'platform/devices/cuda/common.py',previous_filename:'platform/common.py',status:'renamed',additions:180,deletions:10},
+];
+const scopedRemote={changed_files:3,additions:5480,deletions:120};
+const scoped=policy.reviewScopedDiff(repo,scopedRemote,scopedFiles);
+assert.equal(scoped.lines,500);
+assert.deepEqual(scoped.files,[scopedFiles[1],scopedFiles[2],scopedFiles[0]]);
+assert.equal(policy.reviewScopedDiff(repo,scopedRemote,scopedFiles.slice(0,2)),undefined);
+assert.equal(policy.reviewScopedDiff(repo,{...scopedRemote,additions:5490},scopedFiles),undefined);
+assert.equal(policy.reviewScopedDiff(repo,{changed_files:1,additions:5000,deletions:100},scopedFiles.slice(0,1)).lines,0);
+const scopedPR={...normal,repo,changedLines:5600,reviewScope:{lines:scoped.lines,pattern:new RegExp(exclusion).source}};
+assert.ok(!policy.outsideReviewScope(scopedPR,500));
+assert.ok(policy.outsideReviewScope(scopedPR,499));
+assert.ok(policy.outsideReviewScope({...scopedPR,repo:'other/repo'},500));
 assert.ok(!policy.vipRequest({kind:'mention',actor:'dragon',verified:false}));
 const looseActors={...store.settings(),restrictActors:false};
 store.put('config','settings',looseActors);

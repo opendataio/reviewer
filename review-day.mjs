@@ -521,8 +521,9 @@ export async function reviewDaySlackReceipt({id,step}) {
       put('reviewDaySlackWork',id,{...task,seen:true});
       return;
     }
-    const outcome=row.merge==='conflicting'?'conflict':row.changedLines>settings().autoReviewMaxLines?'manual review needed':'';
-    const trigger=outcome?'':await enqueueManual(row.url,false,row.repo,{id,at:task.at},{canQueue});
+    const conflict=row.merge==='conflicting';
+    const trigger=conflict?'':await enqueueManual(row.url,false,row.repo,{id,at:task.at},{canQueue});
+    const outcome=conflict?'conflict':trigger===null?'manual review needed':'';
     if (!trigger && !canQueue()) return;
     const head=trigger?get('pr',task.pr)?.head:row.head;
     put('reviewDaySlackWork',id,{...task,seen:true,head,trigger,outcome});

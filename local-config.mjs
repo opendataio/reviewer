@@ -43,6 +43,7 @@ const policies=new Map(Object.entries(localConfig.repositoryPolicies || {}).map(
     documentationPattern:regex(policy.documentationPattern,'i'),
     packagingPattern:regex(policy.packagingPattern,'i'),
     focusedPathPattern:regex(policy.focusedPathPattern,'i'),
+    reviewSizeExcludePattern:regex(policy.reviewSizeExcludePattern),
     labels:(policy.labels || []).map(([label,pattern,reason,flags])=>({label,pattern:regex(pattern,flags),reason})),
     full:policy.full && {...policy.full,basePattern:regex(policy.full.basePattern),sourcePattern:regex(policy.full.sourcePattern)},
     skip:policy.skip && {...policy.skip,smokePattern:regex(policy.skip.smokePattern,'i'),

@@ -458,7 +458,7 @@ function queue() {
       ...(pr.phase==='draftPR'?{draft:true}:{})})}><td><button class="link-button pr-title" data-action="detail" data-id="${escape(pr.id)}">${escape(pr.title || label(pr))}</button>
       <div class="pr-meta">${escape(label(pr))}${pr.author ? ' · @'+escape(pr.author):''}</div></td>
       <td>${retryAt || deferred.has(pr.id) || positions.has(pr.id)?`<span class="chip queued">${retryAt?filters.retrying:deferred.has(pr.id)?filters.deferred:'等待自动审查'}</span>`:chip(job?job.stage==='publish'?'publishing':'reviewing':pr.phase)}
-      ${job?`<div class="pr-meta">开始于 ${when(job.startedAt)}</div>`:retryAt?`<div class="description">最早重试时间 · ${when(retryAt)}</div>`:pr.phase==='oversize'?`<div class="pr-meta">${pr.changedLines} / ${state.config.autoReviewMaxLines} 行</div>`:''}</td><td>${escape(signal?.label || '—')}${slackSignal && slackSignal!==signal?`<div class="description">${escape(slackSignal.label)}</div>`:''}${slackRequestSource(slackSignal)}${quotaFree.has(pr.id)?`<div class="description">${priority}</div>`:''}</td><td>${when(pr.updated)}</td>
+      ${job?`<div class="pr-meta">开始于 ${when(job.startedAt)}</div>`:retryAt?`<div class="description">最早重试时间 · ${when(retryAt)}</div>`:pr.phase==='oversize'?`<div class="pr-meta">${pr.reviewScope?.lines ?? pr.changedLines} / ${state.config.autoReviewMaxLines} 行</div>`:''}</td><td>${escape(signal?.label || '—')}${slackSignal && slackSignal!==signal?`<div class="description">${escape(slackSignal.label)}</div>`:''}${slackRequestSource(slackSignal)}${quotaFree.has(pr.id)?`<div class="description">${priority}</div>`:''}</td><td>${when(pr.updated)}</td>
       <td><div class="row-actions">${action(hasDraft ? '查看草稿':'详情','detail',pr.id,'ghost')}${!job && ['queued','oversize','manualReview'].includes(pr.phase) && !state.manualPriority.includes(pr.id)?action('立即审查','generate-urgent',pr.id,'ghost'):''}${!['closed','merged','ignored','own','filtered','old'].includes(pr.phase) ? action(pr.paused?'恢复':'暂停','pause',pr.id) : ''}</div></td></tr>`;
   }).join('');
   const {status, config} = state;
@@ -544,7 +544,7 @@ function settingsPage() {
     <label>仓库范围 <small>每行一个 owner/repo。填 * 可覆盖账号可见的仓库。</small><textarea name="repos">${escape(config.repos.join('\n'))}</textarea></label>
     <label>审查并发度 <small>同时处理的 PR 数。VIP 请求优先进入空位。</small><input type="number" name="reviewConcurrency" min="1" max="20" required value="${config.reviewConcurrency}"></label>
     <label>每日审查上限 <small><span>按配置的时区按日计数。同一个 PR 当天只计一次。VIP 请求免额度。</span> · ${escape(state.quotaTimeZone)}</small><input type="number" name="dailyLimit" min="1" max="100" required value="${config.dailyLimit}"></label>
-    <label>自动审查改动行数上限 <small>新增行加删除行。超出上限仍会跟进，VIP 请求和手动审查可以直接入队。</small><input type="number" name="autoReviewMaxLines" min="1" max="100000" required value="${config.autoReviewMaxLines}"></label>
+    <label>自动审查改动行数上限 <small>新增行加删除行。已配置的目录可免计行数。超出上限仍会跟进，VIP 和手动请求可以直接入队。</small><input type="number" name="autoReviewMaxLines" min="1" max="100000" required value="${config.autoReviewMaxLines}"></label>
     <label>最近活动范围 <small>最近多少天内有活动的 PR</small><input type="number" name="days" min="1" max="365" required value="${config.days}"></label>
     <label>忽略的 GitHub 用户 <small>每行一个 GitHub ID。忽略这些作者发起的 PR，以及他们触发的消息。</small><textarea name="ignore">${escape(config.ignore.join('\n'))}</textarea></label>
     <p class="description">VIP 请求自动审查。其他人单独 @ 你或私聊发来 PR 链接时，只进入待人工审查。</p>
@@ -1239,7 +1239,7 @@ function detail(key) {
     ${action(pr.paused?'恢复跟进':'暂停跟进','pause',key)}</div>
     <p class="description">${escape(pr.triggers.slice(-4).map(x=>x.label).join(' · '))}${pr.head?' · '+escape(pr.head.slice(0,8)):''}</p>
     ${slackRequestSource(pr.triggers.findLast(signal=>signal.kind==='slack') || pr.intake)}
-    ${Number.isSafeInteger(pr.changedLines)?`<p class="description">改动行数 ${pr.changedLines} · 自动审查上限 ${state.config.autoReviewMaxLines}</p>`:''}
+    ${Number.isSafeInteger(pr.changedLines)?`<p class="description">改动行数 ${pr.changedLines}${pr.reviewScope && pr.reviewScope.lines!==pr.changedLines?` · 计入自动审查范围 ${pr.reviewScope.lines}`:''} · 自动审查上限 ${state.config.autoReviewMaxLines}</p>`:''}
     ${reviewed?publishedCommentsSection('Reviewer 已发布的评论'):''}
     ${form}${summaryMarkup(state.approvals.find(x=>x.id===key))}`,chip(pr.phase));
   if (reviewed) loadPublishedComments(key);

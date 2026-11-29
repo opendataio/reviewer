@@ -16,8 +16,35 @@ export function autoReviewRequested(pr) {
 }
 export const changedLines = pr => Number.isSafeInteger(pr?.additions) && Number.isSafeInteger(pr.deletions) ? pr.additions+pr.deletions : undefined;
 export const bypassReviewSize = pr => newestTrigger(pr)?.kind==='manual' || vipRequest(newestTrigger(pr));
-export const outsideReviewScope = (pr, limit = settings().autoReviewMaxLines) =>
-  Number.isSafeInteger(pr?.changedLines) && pr.changedLines>limit && !bypassReviewSize(pr);
+export const reviewScopeLines = pr => pr?.reviewScope &&
+  pr.reviewScope.pattern===repositoryPolicy(pr.repo)?.reviewSizeExcludePattern?.source
+  ? pr.reviewScope.lines : pr?.changedLines;
+export function outsideReviewScope(pr, limit = settings().autoReviewMaxLines) {
+  const lines=reviewScopeLines(pr);
+  return Number.isSafeInteger(lines) && lines>limit && !bypassReviewSize(pr);
+}
+export function reviewScopedDiff(repo, remote, files) {
+  const pattern=repositoryPolicy(repo)?.reviewSizeExcludePattern;
+  if (!pattern || !Number.isSafeInteger(remote.changed_files) || files.length!==remote.changed_files) return;
+  const names=new Set();
+  let additions=0, deletions=0, lines=0;
+  const publicFiles=[], excludedFiles=[];
+  for (const file of files) {
+    const {filename,previous_filename:previous}=file;
+    if (!filename || names.has(filename) || !Number.isSafeInteger(file.additions) || file.additions<0 ||
+        !Number.isSafeInteger(file.deletions) || file.deletions<0 || (file.status==='renamed' && !previous)) return;
+    names.add(filename);
+    additions+=file.additions;
+    deletions+=file.deletions;
+    if (pattern.test(filename) && (!previous || pattern.test(previous))) excludedFiles.push(file);
+    else {
+      publicFiles.push(file);
+      lines+=file.additions+file.deletions;
+    }
+  }
+  if (additions!==remote.additions || deletions!==remote.deletions) return;
+  return {lines,files:[...publicFiles,...excludedFiles]};
+}
 export function focusedChange(repo,files) {
   const pattern=repositoryPolicy(repo)?.focusedPathPattern;
   return Boolean(pattern && files.length && files.every(file=>pattern.test(file)));
