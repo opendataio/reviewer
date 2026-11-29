@@ -59,7 +59,14 @@ updateReviewDayReport({id:finalReport.id,status:'published',url:setupWindow.dest
 assert.equal(queueReviewDayReport(false,'viewer',end+1000).status,'published');
 store.del('reviewDayBoard','window');
 checks.push('explicit Review Day window, daylight saving validation and durable report receipts');
-const {authorAttention,authorFetchFailure,authorFetchRetry}=await import('./author.mjs');
+const {authorAttention,authorFetchFailure,authorFetchRetry,changedFileContext}=await import('./author.mjs');
+const source=Array.from({length:500},(_,i)=>`    line_${i+1}`).join('\n');
+const excerpt=changedFileContext(source,'@@ -101,2 +101,2 @@\n@@ -105 +105 @@\n@@ -401 +401 @@');
+assert.ok(excerpt.includes('    line_101\n    line_102'));
+assert.ok(excerpt.includes('    line_401'));
+assert.equal(excerpt.includes('line_250'),false);
+assert.equal(excerpt.match(/Unchanged lines omitted/g)?.length,1);
+assert.equal(changedFileContext(source,''),'');
 const unresolved={phase:'needs',canPush:true,ciScopeKnown:true,feedback:[],checks:[],
   ciDiagnosis:{checks:[{name:'Required build',logState:'read',conclusion:{origin:'unknown'}}]}};
 assert.equal(authorAttention(unresolved,'auto').kind,'ci');
@@ -69,6 +76,8 @@ assert.equal(authorAttention({...unresolved,canPush:false,conflict:true},'auto')
 assert.equal(authorAttention({...unresolved,ciScopeKnown:false},'auto').kind,'ciScope');
 assert.equal(authorAttention({...unresolved,ciDiagnosis:{checks:[{name:'CI',conclusion:{origin:'base',action:'hold'}}]}},'auto'),null);
 assert.equal(authorAttention({...unresolved,phase:'prepared',candidate:{validation:{testStatus:'unavailable'}}},'auto').kind,'tests');
+assert.deepEqual(authorAttention({...unresolved,phase:'prepared',candidate:{validation:{testStatus:'unavailable',missingTestImport:'pytest'}}},'auto'),
+  {kind:'tests',detail:'候选补丁尚未推送 · 本机 Python 缺少 pytest'});
 const oldFetch={...unresolved,phase:'error',baseRef:'dev',conflict:true,
   intervention:{kind:'conflict',detail:'Command failed: git -c core.hooksPath=/dev/null fetch --no-tags https://github.com/example/project.git refs/heads/dev'}};
 assert.equal(authorFetchRetry(oldFetch,'auto'),true);

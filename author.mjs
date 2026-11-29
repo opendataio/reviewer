@@ -304,7 +304,20 @@ function conflictExcerpt(text) {
   const hunks=[...text.matchAll(/^<{7}(?: |$)[\s\S]*?^>{7}(?: [^\n]*)?$/gm)].map(match=>match[0]);
   return hunks.length ? hunks.join('\n\n') : '';
 }
-async function filesIn(directory, candidates, conflictOnly = false) {
+export function changedFileContext(text,patch) {
+  const lines=text.split('\n');
+  const ranges=[];
+  for (const match of patch.matchAll(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gm)) {
+    const index=Math.max(0,Number(match[1])-1);
+    const start=Math.max(0,index-16);
+    const end=Math.min(lines.length,index+Number(match[2] ?? 1)+16);
+    const previous=ranges.at(-1);
+    if (previous && start<=previous[1]) previous[1]=Math.max(previous[1],end);
+    else ranges.push([start,end]);
+  }
+  return ranges.map(([start,end])=>lines.slice(start,end).join('\n')).join('\n\n[Unchanged lines omitted]\n\n');
+}
+async function filesIn(directory, candidates, conflictOnly = false, patchFor) {
   const data = {};
   let remaining=80000;
   for (const file of [...new Set(candidates)].filter(validPath).slice(0,34)) {
@@ -312,10 +325,10 @@ async function filesIn(directory, candidates, conflictOnly = false) {
     try {
       if (await realpath(target)!==target) continue;
       const info=await stat(target);
-      if (!info.isFile() || info.size>(conflictOnly?2*1024*1024:18000)) continue;
+      if (!info.isFile() || info.size>(conflictOnly || patchFor ? 2*1024*1024 : 18000)) continue;
       const text=await readFile(target,'utf8');
       if (text.includes('\0') || text.includes('\ufffd')) continue;
-      const context=conflictOnly && info.size>18000 ? conflictExcerpt(text) : text;
+      const context=info.size<=18000 ? text : conflictOnly ? conflictExcerpt(text) : changedFileContext(text,await patchFor(file));
       const bytes=Buffer.byteLength(context);
       if (!context || bytes>18000 || bytes>remaining) continue;
       data[file]=context;
@@ -652,10 +665,14 @@ async function validateOwn(pr,directory,changed) {
     throw Error('pre-commit 未通过 · '+readOutput(error.stdout || error.stderr || error.message).slice(-1600));
   });
   let testStatus='none';
+  let missingTestImport;
   if (tests.length) {
     const imports=(policy.pytestImports || ['pytest']).filter(name=>/^[A-Za-z_]\w*$/.test(name));
     try { await run('python3',['-c','import '+imports.join(', ')],{...options,timeout:15000}); testStatus='ready'; }
-    catch {testStatus='unavailable';}
+    catch (error) {
+      testStatus='unavailable';
+      missingTestImport=readOutput(error.stderr).match(/No module named ['"]([\w.]+)['"]/)?.[1];
+    }
   }
   if (testStatus==='ready') {
     const args=['-m','pytest','-q',...(policy.pytestMarker?['-m',policy.pytestMarker]:[]),...tests];
@@ -665,7 +682,7 @@ async function validateOwn(pr,directory,changed) {
     testStatus='passed';
   }
   if (!editablePhase(pr)) throw Error('PR 已暂停');
-  return {checks:'pre-commit',testStatus,skip:env.SKIP || '',details:snippets.join('\n').slice(-6000)};
+  return {checks:'pre-commit',testStatus,missingTestImport,skip:env.SKIP || '',details:snippets.join('\n').slice(-6000)};
 }
 
 async function openSharedCIFix(pr, logs, {authorized=()=>automaticAuthor(pr),verify=remote=>owned(remote,pr),login=status.login}={}) {
@@ -846,11 +863,14 @@ async function prepare(pr, options) {
   if (!options.rebase && (activeFeedback.length || logs.some(check=>check.tail))) {
     const logPattern=repositoryPolicy(pr.repo)?.validation.logPathPattern;
     const referenced=logPattern ? logs.flatMap(x=>[...x.tail.matchAll(logPattern)].map(m=>m[1]).filter(Boolean)) : [];
-    const files=await filesIn(directory,[...activeFeedback.map(x=>x.path).filter(Boolean),...referenced,...pr.files]);
-    const prDiff=logs.length ? readOutput(await git(directory,['diff',base+'...HEAD','--',...Object.keys(files)])).slice(0,26000) : '';
-    const result=await model(settings(),'author',authorPrompt,{task:'Address actionable review feedback. For CI, use only the classified PR-specific check and identify the exact change in prDiff that caused it. If you cannot identify the causal change, do not make a CI fix.',
+    const patchBase=rebase ? base : origin;
+    const patchFor=file=>git(directory,['diff','--no-ext-diff','--no-color',patchBase+'...HEAD','--',file]);
+    const files=await filesIn(directory,[...activeFeedback.map(x=>x.path).filter(Boolean),...referenced,...pr.files],false,patchFor);
+    const paths=Object.keys(files);
+    const prDiff=paths.length ? readOutput(await git(directory,['diff','--no-ext-diff','--no-color',patchBase+'...HEAD','--',...paths])).slice(0,26000) : '';
+    const result=paths.length ? await model(settings(),'author',authorPrompt,{task:'Address actionable review feedback. Large files may contain only excerpts of changed sections. Use [Unchanged lines omitted] only as a delimiter and never include it in an edit. For CI, use only the classified PR-specific check and identify the exact change in prDiff that caused it. If you cannot identify the causal change, do not make a CI fix.',
       title:pr.title, feedback:activeFeedback.slice(-12).map(x=>({id:x.id,path:x.path,body:x.body.slice(0,1800)})),
-      checks:modelChecks(logs),prDiff,files});
+      checks:modelChecks(logs),prDiff,files}) : {edits:[],replies:[],note:'没有可读取的相关代码片段'};
     const diagnosis=readableNote(result.note);
     note=[note,diagnosis].filter(Boolean).join(' · ');
     const modified=await changes(directory,result.edits,files);
@@ -893,6 +913,10 @@ export function authorAttention(pr,mode) {
   if (pr.paused || ['paused','old','closed','private','disabled'].includes(pr.phase)) return null;
   if (authorFetchRetry(pr,mode)) return null;
   if (legacyFetch(pr) || (pr.nextAttempt && pr.fetchRetry?.fingerprint===actionFingerprint(pr))) return {kind:'fetch',detail:pr.baseRef};
+  if (pr.phase==='prepared' && pr.candidate?.validation?.testStatus==='unavailable') {
+    const missing=pr.candidate.validation.missingTestImport;
+    return {kind:'tests',detail:missing?'候选补丁尚未推送 · 本机 Python 缺少 '+missing:'候选补丁尚未运行本机单元测试，也未推送'};
+  }
   if (pr.intervention?.fingerprint===actionFingerprint(pr)) return pr.intervention;
   if (pr.phase==='error') return {kind:'operation',detail:pr.error};
   if (pr.protectedIntent && (pr.conflict || pr.feedback?.length)) return {kind:'protected'};
@@ -902,7 +926,6 @@ export function authorAttention(pr,mode) {
   const canRepairCI=findings.some(check=>check.conclusion?.origin==='pr');
   if ((pending || canRepairCI) && pr.canPush===false) return {kind:'branch'};
   if ((pending || canRepairCI) && (pr.autoCount||0)>=4 && mode==='auto') return {kind:'limit'};
-  if (pr.phase==='prepared' && pr.candidate?.validation?.testStatus==='unavailable') return {kind:'tests'};
   if (pr.phase==='prepared' && (pr.candidate?.protectedChange || pr.candidate?.manualPatch)) return {kind:'patchScope'};
   if (pr.phase==='prepared' && mode!=='auto') return {kind:'candidate'};
   if (pr.phase==='needs' && mode!=='auto') return {kind:'manual'};

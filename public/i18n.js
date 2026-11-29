@@ -3,6 +3,8 @@ const phrases = {
   '需要你介入':'Needs your attention','等待自动处理':'Queued for maintenance','冲突需要你处理':'Conflict needs your input',
   '需要你判断如何修改':'Needs a decision on the fix','候选改动需要你确认':'Patch needs your approval',
   '本机测试环境未就绪':'Local test environment unavailable','自动维护遇到问题':'Automatic maintenance failed',
+  '候选补丁尚未运行本机单元测试，也未推送':'Local unit tests have not run. The candidate has not been pushed.',
+  '候选补丁尚未推送':'Candidate has not been pushed','本机 Python 缺少':'Local Python is missing',
   '分支无法由 Reviewer 更新':'Reviewer cannot update this branch','已达本轮自动修复上限':'Automatic repair limit reached',
   'CI 需要你核对':'CI needs your input','无法确认哪些 CI 是必需的':'Could not verify required CI checks',
   '候选补丁待你发布':'Candidate ready for you to publish','有待你处理的改动':'Changes need your input',
