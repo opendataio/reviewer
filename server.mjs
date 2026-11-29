@@ -23,6 +23,7 @@ import { codexModels } from './model-options.mjs';
 import { mobileServe, port, reviewDayPolicy, runtime } from './local-config.mjs';
 import { seriesNames } from './public/review-day-charts.js';
 import { deployedVersion } from './version.mjs';
+import { reviewerComments, correctReviewerComment } from './review.mjs';
 
 const host = '127.0.0.1:' + port;
 const version = await deployedVersion();
@@ -115,6 +116,12 @@ async function requestReviewDayReport(manual=false) {
   if (manual && !task) throw Error('报告窗口尚未开始');
 }
 async function route(action, input) {
+  if (action==='reviewer-comments') return reviewerComments(input);
+  if (action==='reviewer-comment-feedback') {
+    await correctReviewerComment(input);
+    background(learn);
+    return;
+  }
   if (action==='ci-jira-settings') { saveCIJira(input); return; }
   if (action==='ci-jira-receipt') { updateCIJira(input); return; }
   if (action==='review-day-window') { saveReviewDayWindow(input); background(syncReviewDay); return; }
@@ -238,6 +245,17 @@ async function route(action, input) {
     }
     if (typeof input.reviewDaySortReverse==='boolean') update.reviewDaySortReverse=input.reviewDaySortReverse;
     if (typeof input.assignedSortReverse==='boolean') update.assignedSortReverse=input.assignedSortReverse;
+    if (input.tableSorts && typeof input.tableSorts==='object') {
+      update.tableSorts={...update.tableSorts};
+      for (const [view,keys] of Object.entries({queue:['pr','status','trigger','updated'],
+        reviewed:['pr','status','result','updated'],author:['pr','status','ci','merge','updated'],
+        approvals:['pr','updated']})) {
+        const sort=input.tableSorts[view];
+        if (sort===null) delete update.tableSorts[view];
+        else if (sort && keys.includes(sort.key) && typeof sort.reverse==='boolean')
+          update.tableSorts[view]={key:sort.key,reverse:sort.reverse};
+      }
+    }
     if (Array.isArray(input.hiddenReviewDaySeries)) update.hiddenReviewDaySeries=Object.keys(seriesNames).filter(key=>input.hiddenReviewDaySeries.includes(key));
     if (typeof input.query==='string') update.query=input.query.slice(0,150);
     if (input.queries && typeof input.queries==='object') {
@@ -393,8 +411,8 @@ async function handleRequest(req, res, remote) {
       ((remote || req.headers.origin) && req.headers.origin!==origin)) return send(res, 403, { error: '请求无权操作' });
   try {
     if (remote && ['/api/review-day-report-receipt','/api/ci-jira-receipt'].includes(url.pathname)) return send(res,403,{error:'仅允许本机入口'});
-    await route(url.pathname.slice(5), await body(req));
-    return send(res, 200, { ok: true });
+    const output=await route(url.pathname.slice(5), await body(req));
+    return send(res, 200, output ?? { ok: true });
   } catch (error) { return send(res, 400, { error: error.message }); }
 }
 

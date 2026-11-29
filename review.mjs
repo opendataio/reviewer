@@ -51,6 +51,46 @@ function commentLink(value) {
   return match && { ...parsePR(match[1]), url: (match[1]+match[2]).toLowerCase() };
 }
 
+export async function reviewerComments({query,repo}) {
+  const text=String(query || '').trim();
+  const exact=commentLink(text);
+  const projects=projectRepos('review');
+  const selected=repo || (projects.length===1 ? projects[0] : '');
+  const target=exact || parsePR(selected && /^#?[1-9]\d{0,8}$/.test(text) ? selected+'#'+text.replace(/^#/,'') : text);
+  if (!target) throw Error('请输入 PR 编号、仓库和编号，或 GitHub 评论链接');
+  if (!allowed(target.repo)) throw Error('这个仓库未启用审查');
+  const [user,pr]=await Promise.all([viewer(),pull(target.repo,target.number)]);
+  const isPrivate=pr.base.repo.private!==false;
+  if (isPrivate && !settings().private) throw Error('未启用私有仓库学习');
+  const parts=await conversation(target.repo,target.number);
+  const ids=automatedReviewIds(parts[2],user.login);
+  const urls=systemCommentUrls();
+  const comments=allItems(parts).reverse().flatMap(item=>{
+    const link=commentLink(item.html_url);
+    const body=publicReviewText(item.body);
+    if (!link || keyFor(link)!==keyFor(target) || (exact && exact.url!==link.url) || !body ||
+        reviewOrigin(item,user.login,ids,urls)!=='reviewer') return [];
+    return [{url:item.html_url,body,hash:sampleHash(body),path:item.path,line:item.line ?? item.original_line,
+      at:item.submitted_at || item.created_at}];
+  });
+  return {id:keyFor(target),title:pr.title,private:isPrivate,comments};
+}
+
+export async function correctReviewerComment(input) {
+  const {url,hash}=input;
+  const note=String(input.note || '').trim();
+  const replacement=String(input.replacement || '').trim();
+  if (!commentLink(url) || !note || note.length>1500 || replacement.length>600)
+    throw Error('请填写要改进的问题或建议');
+  const result=await reviewerComments({query:url});
+  const comment=result.comments[0];
+  if (!comment || comment.hash!==hash) throw Error('评论已变化或无法确认由 Reviewer 发布，请重新查找');
+  const example=body=>comment.path?{summary:'',comments:[{path:comment.path,line:comment.line,body}]}:{summary:body,comments:[]};
+  record('feedback',{pr:result.id,private:result.private,verdict:'edit',note,commentUrl:comment.url,
+    before:example(comment.body),after:replacement?example(replacement):null});
+  log('已记录你的反馈',result.id);
+}
+
 export async function confirmHumanComment(value) {
   const target=commentLink(value);
   if (!target) throw Error('请粘贴 GitHub PR 评论或审查的链接');
@@ -557,7 +597,7 @@ async function generate(pr,epoch) {
   const context={
     profile: activeProfile,
     corrections: list('feedback').filter(x => x.verdict === 'edit' && x.pr?.startsWith(pr.repo.toLowerCase() + '#')).slice(0, 6).map(x => ({
-      note: x.note, observedStyle: (x.after?.comments || []).slice(0, 2).map(item => item.body),
+      note: x.note, observedStyle: [x.after?.summary,...(x.after?.comments || []).slice(0, 2).map(item => item.body)].filter(Boolean),
     })),
     pull: { title: head.title, body: (head.body || '').slice(0, 3000), author: pr.author, head: pr.head,
       reviewOwner: status.login, totalFiles: head.changed_files, limited,
@@ -974,7 +1014,7 @@ export async function learn(force = false, history = false) {
   if (status.learning) { if (force) throw Error('已有学习任务在运行'); return; }
   if (!force && !settings().learn) return;
   const feedback = list('feedback').filter(item => !get('learned', item.id) &&
-    (settings().private || get('pr', item.pr)?.private === false)).slice(0, 12);
+    (settings().private || item.private===false || get('pr', item.pr)?.private === false)).slice(0, 12);
   const timeline = get('config','learning') || {};
   const tryHistory = history || (!force && Date.now() - (timeline.history || 0) > 7 * 86400000);
   if (!force && Date.now() - (timeline.try || 0) < 300000) return;

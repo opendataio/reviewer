@@ -230,3 +230,6 @@ th[aria-sort] .column-sort span { opacity:1; }
 .trend-card output { display:block; min-height:1.5em; }
 @media(max-width:650px) { .trend-grid { grid-template-columns:1fr; } }
 #review-day-remove-selected:disabled { cursor:default; }
+.reviewer-comment { border-top:1px solid var(--line); margin-top:16px; padding-top:12px; }
+.reviewer-comment blockquote { margin:8px 0 12px; white-space:pre-wrap; overflow-wrap:anywhere; }
+.reviewer-comment details .form { margin-top:12px; }

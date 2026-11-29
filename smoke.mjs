@@ -615,6 +615,19 @@ try {
   assert.equal((await post('human-comment-remove',{id:confirmed.humanComments[0].id})).status,200);
   assert.equal((await post('proposal',{id:confirmed.proposals[0].id,accept:true})).status,400);
   assert.deepEqual((await fetch(base+'/api/state').then(x=>x.json())).proposals,[]);
+  const found=await (await post('reviewer-comments',{query:'1'})).json();
+  assert.deepEqual(found.comments.map(item=>item.url).sort(),[12,13,14].map(sampleUrl));
+  const original=found.comments.find(item=>item.url===sampleUrl(12));
+  assert.equal(original.body,'Required CI failed.');
+  assert.deepEqual((await (await post('reviewer-comments',{query:sampleUrl(11)})).json()).comments,[]);
+  assert.equal((await post('reviewer-comment-feedback',{url:original.url,hash:'stale',note:'Use tentative wording'})).status,400);
+  assert.equal((await post('reviewer-comment-feedback',{url:original.url,hash:original.hash,
+    note:'Use tentative wording',replacement:'This required check may need another look.'})).status,200);
+  const correction=store.list('feedback').find(item=>item.commentUrl===original.url);
+  assert.equal(correction.note,'Use tentative wording');
+  assert.equal(correction.before.summary,'Required CI failed.');
+  assert.equal(correction.after.summary,'This required check may need another look.');
+  checks.push('confirmed Reviewer comments can be located and corrected after the original draft is gone');
   checks.push('comment provenance, explicit human samples, and history learning exclusion');
   const bridge=await fetch(base+'/api/slack-bridge').then(x=>x.json());
   assert.deepEqual(Object.keys(bridge).sort(),['nonce','reviewDay','slackSeen']);

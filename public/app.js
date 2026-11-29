@@ -15,6 +15,22 @@ try { savedPrefs=JSON.parse(localStorage.getItem('reviewer-preferences') || '{}'
 let active=Object.hasOwn(navNames,savedPrefs.view)?savedPrefs.view:'queue';
 let filter=Object.hasOwn(filters,savedPrefs.filter)?savedPrefs.filter:'all';
 let ownFilter=savedPrefs.ownFilter || 'all';
+let tableSorts=savedPrefs.tableSorts || {};
+const tableTextColumns=new Set(['pr','status','trigger','result']);
+const textOrder=(left,right)=>String(left ?? '').localeCompare(String(right ?? ''),language,{numeric:true,sensitivity:'base'});
+const dateOrder=(left,right)=>String(right ?? '').localeCompare(String(left ?? ''));
+function sortTable(rows,view,columns) {
+  const sort=tableSorts[view];
+  const value=sort && columns[sort.key];
+  if (!value) return rows;
+  const direction=sort.reverse?-1:1;
+  const compare=sort.key==='updated'?dateOrder:tableTextColumns.has(sort.key)?textOrder:(a,b)=>b-a;
+  return rows.sort((a,b)=>direction*compare(value(a),value(b)));
+}
+function tableHeader(view,key,name) {
+  const sort=tableSorts[view];
+  return boardSortHeader('table-sort',sort?.key,sort?.reverse===true,tableTextColumns)(key,name,view);
+}
 let reviewedFilter=savedPrefs.reviewedFilter || 'all';
 let reviewDayGroup=savedPrefs.reviewDayGroup || 'all';
 let reviewDayMerge=savedPrefs.reviewDayMerge || 'all';
@@ -125,6 +141,7 @@ function loadPreferences(prefs) {
   active=Object.hasOwn(navNames,prefs.view)?prefs.view:active;
   filter=Object.hasOwn(filters,prefs.filter)?prefs.filter:filter;
   ownFilter=prefs.ownFilter || ownFilter;
+  tableSorts=prefs.tableSorts || {};
   reviewedFilter=prefs.reviewedFilter || reviewedFilter;
   reviewDayGroup=prefs.reviewDayGroup || reviewDayGroup;
   reviewDayMerge=prefs.reviewDayMerge || reviewDayMerge;
@@ -141,7 +158,7 @@ function loadPreferences(prefs) {
   theme=prefs.theme==='dark'?'dark':'light';
 }
 function persistPreference(change) {
-  const cache={view:active,filter,ownFilter,reviewedFilter,reviewDayGroup,reviewDayMerge,reviewDaySort,reviewDaySortReverse,assignedGroup,assignedSort,assignedSortReverse,hiddenReviewDaySeries,language,theme,project:selectedProject,queries,ciIncidentFilter};
+  const cache={view:active,filter,ownFilter,tableSorts,reviewedFilter,reviewDayGroup,reviewDayMerge,reviewDaySort,reviewDaySortReverse,assignedGroup,assignedSort,assignedSortReverse,hiddenReviewDaySeries,language,theme,project:selectedProject,queries,ciIncidentFilter};
   try {localStorage.setItem('reviewer-preferences',JSON.stringify(cache));} catch {}
   if (state) {
     const pending=structuredClone(change);
@@ -335,6 +352,9 @@ function reviewHistory() {
   const results={draft:'已生成草稿',sent:'已发评论',approved:'已批准',resolved:'已解决审查讨论',quiet:'无评论',sending:'发送中',uncertain:'发送待确认',discarded:'略过草稿'};
   const rows=reviewedFilter==='removed' ? history.filter(item=>item.removed) :
     activeRows.filter(item=>reviewedFilter==='sent' ? item.sentAt : reviewedFilter!=='quiet' || item.result==='quiet');
+  const sorted=tableSorts.reviewed?.key;
+  if (sorted) sortTable(rows,'reviewed',{pr:item=>item.title || label(item),status:item=>translate(phases[item.phase]),
+    result:item=>translate(results[item.result]),updated:item=>item.reviewedAt || item.sentAt});
   const tableRows=rows.map(item=>{
     const link=github(item.commentUrl || item.url);
     const current=state.pullRequests.find(pr=>pr.id===item.id);
@@ -344,20 +364,22 @@ function reviewHistory() {
       <td>${chip(item.phase)}</td>
       <td><div class="review-outcome"><span class="chip ${item.result==='draft'?'reviewer':item.result}">${results[item.result] || '已审查'}</span>
         ${item.approvalUrl && github(item.approvalUrl)?`<a href="${github(item.approvalUrl)}" target="_blank" rel="noreferrer">${item.approvalOrigin==='account-unmarked'?'看已有批准 ↗':'看批准 ↗'}</a>`:''}
-        ${item.sentAt && link?`<a href="${link}" target="_blank" rel="noreferrer">${item.commentUrl?'看 Reviewer 评论 ↗':'去 GitHub ↗'}</a>`:''}
+        ${item.sentAt?action('查看 Reviewer 评论','reviewer-comments',item.id,'ghost'):''}
+        ${item.sentAt && link?`<a href="${link}" target="_blank" rel="noreferrer">去 GitHub ↗</a>`:''}
         ${item.resolvedThreads?.length && item.result!=='resolved'?'<span class="chip quiet">已解决审查讨论</span>':''}</div></td>
       <td>${when(item.reviewedAt || item.sentAt)}${reviewRunDetails(item)}</td>
       <td><div class="row-actions history-actions">${item.removed?action('恢复显示','history-restore',item.id):
         (['author','quiet','reviewer','queued','approved','ready'].includes(item.phase)?action('立即复审','generate-urgent',item.id,'ghost'):'')+
-        action('上移','history-up',item.id,'ghost')+action('下移','history-down',item.id,'ghost')+action('移除','history-remove',item.id,'ghost danger')}</div></td>
+        (sorted?'':action('上移','history-up',item.id,'ghost')+action('下移','history-down',item.id,'ghost'))+action('移除','history-remove',item.id,'ghost danger')}</div></td>
     </tr>`;
   }).join('');
   return hero('已自动审查','查看审查结果与 PR 当前状态。顺序和移除记录会保存。',
-    `<div class="actions">${action('指定 PR','track-open')}${action('返回 PR 队列','history-back')}</div>`)+trackForm()+
+    `<div class="actions">${action('查找 Reviewer 评论','reviewer-comments')}${action('指定 PR','track-open')}${action('返回 PR 队列','history-back')}</div>`)+trackForm()+
     `<section class="panel"><div class="panel-heading"><div class="actions">
       ${Object.entries(choices).map(([key,name])=>action(name,'history-filter',key,reviewedFilter===key?'primary':'')).join('')}
+      ${sorted?action('恢复自定义顺序','table-sort-reset','reviewed'):''}
       </div><div class="queue-tools">${toolsMarkup()}</div></div>
-      ${tableRows?`<div class="table-wrap"><table><thead><tr><th>Pull request</th><th>当前状态</th><th>审查结果</th><th>最近审查</th><th>操作</th></tr></thead><tbody>${tableRows}</tbody></table></div>`:'<p class="empty">这个筛选下没有审查记录。</p>'}</section>`;
+      ${tableRows?`<div class="table-wrap"><table><thead><tr>${tableHeader('reviewed','pr','Pull request')}${tableHeader('reviewed','status','当前状态')}${tableHeader('reviewed','result','审查结果')}${tableHeader('reviewed','updated','最近审查')}<th scope="col">操作</th></tr></thead><tbody>${tableRows}</tbody></table></div>`:'<p class="empty">这个筛选下没有审查记录。</p>'}</section>`;
 }
 function queue() {
   if (filter==='reviewed') return reviewHistory();
@@ -384,6 +406,15 @@ function queue() {
       (filter==='quotaFree'?quotaPosition(a.id)-quotaPosition(b.id):0) || String(b.updated || '').localeCompare(a.updated || ''));
   const metrics = Object.entries(counts).map(([key,count]) => `<button class="metric ${filter===key?'selected':''}" data-filter="${key}">
     <span>${key==='all'?'跟进 PR':filters[key]}</span><strong>${count}</strong></button>`).join('');
+  const queueStatus=pr=>{
+    const job=running.get(pr.id);
+    if (job) return phases[job.stage==='publish'?'publishing':'reviewing'];
+    if (retrying.has(pr.id)) return filters.retrying;
+    if (deferred.has(pr.id)) return filters.deferred;
+    return positions.has(pr.id)?'等待自动审查':phases[pr.phase];
+  };
+  sortTable(visible,'queue',{pr:pr=>pr.title || label(pr),status:pr=>translate(queueStatus(pr)),
+    trigger:pr=>translate(pr.triggers.at(-1)?.label),updated:pr=>pr.updated});
   const rows = visible.map(pr => {
     const signal=pr.triggers.at(-1);
     const slackSignal=signal?.kind==='slack'?signal:pr.intake?.kind==='slack'?pr.intake:null;
@@ -415,9 +446,9 @@ function queue() {
   return hero('PR 队列','自动接收明确 @ 你的请求，也可以手动指定 PR。',action('指定 PR','track-open','','primary')) + trackForm() +
     `<div class="metrics">${metrics}</div><section class="panel control-panel">${controls}</section>` +
     (status.githubError || status.modelError ? `<div class="notice">${escape([status.githubError,status.modelError].filter(Boolean).join(' · '))}</div>`:'') +
-    `<section class="panel"><div class="panel-heading"><h2>${filter==='all'?'跟进列表':filters[filter]}</h2><div class="queue-tools">${toolsMarkup()}<select id="filter" aria-label="筛选状态">
+    `<section class="panel"><div class="panel-heading"><h2>${filter==='all'?'跟进列表':filters[filter]}</h2><div class="queue-tools">${tableSorts.queue?.key?action('恢复队列顺序','table-sort-reset','queue'):''}${toolsMarkup()}<select id="filter" aria-label="筛选状态">
     ${Object.entries(filters).map(([key,name])=>`<option value="${key}" ${key===filter?'selected':''}>${name}</option>`).join('')}</select></div></div>
-    ${rows ? `<div class="table-wrap"><table><thead><tr><th>Pull request</th><th>状态</th><th>最近触发</th><th>入队时间</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>` :
+    ${rows ? `<div class="table-wrap"><table><thead><tr>${tableHeader('queue','pr','Pull request')}${tableHeader('queue','status','状态')}${tableHeader('queue','trigger','最近触发')}${tableHeader('queue','updated','入队时间')}<th scope="col">操作</th></tr></thead><tbody>${rows}</tbody></table></div>` :
     '<p class="empty">这个筛选下还没有 PR。</p>'}</section>
     <p class="sync-note">${config.scan ? 'GitHub 同步 · '+when(status.lastPoll) : '后台跟进已暂停'}</p>`;
 }
@@ -455,7 +486,9 @@ function activity() {
       <div>${escape(item.text)}${item.pr ? ' · '+action(item.pr,'detail',item.pr,'ghost'):''}</div></li>`).join('') || '<li>暂无活动</li>'}</ol></section>
     <section class="panel"><div class="panel-heading"><h2>反馈记录</h2></div><ol class="timeline">
     ${state.feedback.map(item => `<li><time datetime="${escape(item.at)}">${when(item.at)}</time><div>${{good:'语气合适',edit:'改法',discard:'略过'}[item.verdict]} · ${escape(item.pr)}
-      ${item.note ? '<p data-no-translate>'+escape(item.note)+'</p>':''}</div></li>`).join('') || '<li>暂无反馈</li>'}</ol></section>`;
+      ${github(item.commentUrl)?` · <a href="${github(item.commentUrl)}" target="_blank" rel="noreferrer">在 GitHub 查看 ↗</a>`:''}
+      ${item.note ? '<p data-no-translate>'+escape(item.note)+'</p>':''}
+      ${item.commentUrl && item.after?`<blockquote data-no-translate>${escape(item.after.summary || item.after.comments?.[0]?.body)}</blockquote>`:''}</div></li>`).join('') || '<li>暂无反馈</li>'}</ol></section>`;
 }
 const check = (name,nameText,value) => `<label class="check"><input type="checkbox" name="${name}" ${value?'checked':''}> ${nameText}</label>`;
 const effortNames={low:'低',medium:'中',high:'高',xhigh:'很高',max:'最大',ultra:'极限'};
@@ -520,6 +553,12 @@ function authorIntervention(pr,showReason=true) {
   return `${badge}<div class="description">${authorAttentionText[item.kind]}
     ${item.detail?`<div>${escape(item.detail)}</div>`:''}</div>`;
 }
+function authorStatusText(pr) {
+  if (pr.retryingFetch) return 'Git 拉取待重试';
+  if (pr.attention) return '需要你介入';
+  if (pr.phase==='needs' && state.config.authorMode==='auto') return '等待自动处理';
+  return phases[pr.phase];
+}
 function authorPhase(pr,showReason=true) {
   if (pr.retryingFetch) return '<span class="chip reviewing">Git 拉取待重试</span>';
   if (pr.attention) return authorIntervention(pr,showReason);
@@ -539,7 +578,11 @@ function authorPage() {
   const result=ownFilter==='history'?state.own.filter(x=>matchesProject(x) && ['old','closed','disabled'].includes(x.phase)):
     all.filter(x=>ownFilter==='all' || (ownFilter==='needs'?authorNeedsAttention(x):x.phase===ownFilter) ||
       (ownFilter==='failedCI' && x.checks?.length) || (ownFilter==='conflict' && authorConflict(x)));
-  const rows=result.sort((a,b)=>b.remoteUpdated.localeCompare(a.remoteUpdated)).map(pr=>`<tr ${searchAttributes(pr,{author:state.status.login,
+  result.sort((a,b)=>dateOrder(a.remoteUpdated,b.remoteUpdated));
+  sortTable(result,'author',{pr:pr=>pr.title,status:pr=>translate(authorStatusText(pr)),
+    ci:pr=>pr.checks?.length?3:pr.full?.state==='failed'?3:pr.checksPending?2:pr.full?.state==='passed'?1:0,
+    merge:pr=>authorConflict(pr)?2:pr.behind?1:0,updated:pr=>pr.remoteUpdated});
+  const rows=result.map(pr=>`<tr ${searchAttributes(pr,{author:state.status.login,
     githubState:pr.phase==='closed'?'closed':'open',phase:pr.attention?'needs':pr.phase==='needs'?'queued':pr.phase,source:'github',conflict:authorConflict(pr),
     merge:authorConflict(pr)?'conflicting':pr.mergeable==='MERGEABLE'?'clear':undefined,
     ci:pr.checks?.length?'failed':pr.checksPending?'pending':undefined})}>
@@ -555,7 +598,7 @@ function authorPage() {
     (auth.error?`<div class="notice">${escape(auth.error)}</div>`:'') +
     `<section class="panel"><div class="panel-heading"><h2>作者队列</h2><div class="queue-tools">${toolsMarkup()}<select id="own-filter" aria-label="筛选我的 PR">
     ${Object.entries(filters).map(([key,name])=>`<option value="${key}" ${key===ownFilter?'selected':''}>${name}</option>`).join('')}</select></div></div>
-    ${rows?`<div class="table-wrap"><table><thead><tr><th>Pull request</th><th>状态</th><th>CI</th><th>合并状态</th><th>最近活动</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p class="empty">当前范围内没有匹配的 PR。</p>'}</section>
+    ${rows?`<div class="table-wrap"><table><thead><tr>${tableHeader('author','pr','Pull request')}${tableHeader('author','status','状态')}${tableHeader('author','ci','CI')}${tableHeader('author','merge','合并状态')}${tableHeader('author','updated','最近活动')}<th scope="col">操作</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p class="empty">当前范围内没有匹配的 PR。</p>'}</section>
     <p class="sync-note">${auth.running?'正在处理 '+escape(auth.running)+' · ':''}上次同步 ${when(auth.lastPoll)}</p>`;
 }
 function authorDetail(key) {
@@ -716,11 +759,11 @@ const boardSortOptions={
   ci:(a,b)=>(boardCIRank[b.ci] ?? 1)-(boardCIRank[a.ci] ?? 1),
   updated:(a,b)=>b.updated.localeCompare(a.updated),
 };
-function boardSortHeader(action,sortKey,reverse) {
-  const direction=boardSortAscending.has(sortKey)!==reverse?'ascending':'descending';
-  return (key,name)=>{
+function boardSortHeader(action,sortKey,reverse,ascending=boardSortAscending) {
+  const direction=ascending.has(sortKey)!==reverse?'ascending':'descending';
+  return (key,name,view)=>{
     const selected=key===sortKey;
-    return `<th scope="col" ${selected?`aria-sort="${direction}"`:''}><button type="button" class="column-sort" data-action="${action}" data-id="${key}">
+    return `<th scope="col" ${selected?`aria-sort="${direction}"`:''}><button type="button" class="column-sort" data-action="${action}" data-id="${key}"${view?` data-sort-view="${view}"`:''}>
       ${name}<span aria-hidden="true">${selected?(direction==='ascending'?'↑':'↓'):'↕'}</span></button></th>`;
   };
 }
@@ -880,10 +923,14 @@ function reviewDayPage() {
       <p class="sync-note">上次收录 ${when(board.lastDiscovery)} · 状态更新 ${when(board.lastSync)}</p>`;
 }
 function approvalsPage() {
-  const rows=state.approvals.filter(matchesProject).map(item=>`<div class="rule"><span class="tag">${when(item.checked)}</span>
-    <div><p data-no-translate>${escape(item.title)}</p><small>${escape(label(item))}</small></div><div class="actions">${action('查看双语总结','approval-detail',item.id)}</div></div>`).join('');
+  const items=state.approvals.filter(matchesProject);
+  sortTable(items,'approvals',{pr:item=>item.title || label(item),updated:item=>item.checked});
+  const rows=items.map(item=>`<tr><td><button class="link-button pr-title" data-action="approval-detail" data-id="${escape(item.id)}">${escape(item.title || label(item))}</button>
+    <div class="pr-meta">${escape(label(item))}</div></td><td>${when(item.checked)}</td><td>${action('查看双语总结','approval-detail',item.id)}</td></tr>`).join('');
   return hero('批准总结','批准后自动整理背景、修改方式和验证证据。')+
-    `<section class="panel"><div class="panel-heading"><h2>已生成的总结</h2></div>${rows||'<p class="empty">批准后会自动生成总结。</p>'}</section>`;
+    `<section class="panel"><div class="panel-heading"><h2>已生成的总结</h2></div>
+    ${rows?`<div class="table-wrap"><table><thead><tr>${tableHeader('approvals','pr','Pull request')}${tableHeader('approvals','updated','总结更新时间')}<th scope="col">操作</th></tr></thead>
+    <tbody>${rows}</tbody></table></div>`:'<p class="empty">批准后会自动生成总结。</p>'}</section>`;
 }
 const incidentKinds={all:'全部',flaky:'疑似 Flaky',failure:'测试或构建失败',unknown:'原因待确认'};
 function ciIncidentsPage() {
@@ -1136,13 +1183,34 @@ function detail(key) {
     ${writable?'<button name="submit" value="discard" class="button danger">略过草稿</button>':''}</div></form>` :
     '<p class="description">这里会显示针对当前提交的审查草稿。</p>';
   openDrawer(pr.title || label(pr), github(pr.url) ? `<a href="${github(pr.url)}" target="_blank" rel="noreferrer">${escape(label(pr))} ↗</a>` : escape(label(pr)),
-    `<div class="actions">${pr.head && !pr.paused ? action('重新审查','generate',key)+action('立即审查 · 免额度','generate-urgent',key,'primary') : ''}
+    `<div class="actions">${action('查看 Reviewer 评论','reviewer-comments',key)}${pr.head && !pr.paused ? action('重新审查','generate',key)+action('立即审查 · 免额度','generate-urgent',key,'primary') : ''}
     ${pr.githubState==='open' && !pr.paused && pr.phase!=='draftPR'?action('检查必需 CI','ci-incident-scan',key,'ghost'):''}
     ${action(pr.paused?'恢复跟进':'暂停跟进','pause',key)}</div>
     <p class="description">${escape(pr.triggers.slice(-4).map(x=>x.label).join(' · '))}${pr.head?' · '+escape(pr.head.slice(0,8)):''}</p>
     ${slackRequestSource(pr.triggers.findLast(signal=>signal.kind==='slack') || pr.intake)}
     ${Number.isSafeInteger(pr.changedLines)?`<p class="description">改动行数 ${pr.changedLines} · 自动审查上限 ${state.config.autoReviewMaxLines}</p>`:''}
     ${form}${summaryMarkup(state.approvals.find(x=>x.id===key))}`,chip(pr.phase));
+}
+function reviewerCommentsDrawer(query='',result) {
+  const comments=result?.comments || [];
+  openDrawer('查找 Reviewer 评论','',`<form class="form" data-form="reviewer-comments">
+    <label>PR 编号或 GitHub 评论链接<input name="query" type="text" value="${escape(query)}" placeholder="owner/repo#123" maxlength="500" required></label>
+    <div><button class="button primary">查找</button></div>
+    </form>
+    ${result?`<h3 data-no-translate>${escape(result.title || result.id)}</h3>`:''}
+    ${comments.map(comment=>`<article class="reviewer-comment">
+      <div class="description">${comment.path?`<code>${escape(comment.path)}${comment.line?':'+escape(comment.line):''}</code> · `:''}
+        ${when(comment.at)} · <a href="${github(comment.url)}" target="_blank" rel="noreferrer">在 GitHub 查看 ↗</a></div>
+      <blockquote data-no-translate>${escape(comment.body)}</blockquote>
+      <details><summary>纠正这条评论</summary>
+        <form class="form" data-form="reviewer-comment-feedback" data-url="${escape(comment.url)}" data-hash="${escape(comment.hash)}">
+          <label>哪里有问题，以后怎么改<textarea name="note" maxlength="1500" required></textarea></label>
+          <label>建议改写（可选）<textarea name="replacement" maxlength="600"></textarea></label>
+          <div><button class="button primary">保存纠正</button></div>
+        </form>
+      </details>
+    </article>`).join('')}
+    ${result && !comments.length?'<p class="empty">没有找到可确认由 Reviewer 发布的评论。</p>':''}`);
 }
 function editRule(id) {
   const rule = state.profile.find(item=>item.id===id);
@@ -1196,6 +1264,15 @@ document.addEventListener('click', async event => {
   if (name==='history-filter') { reviewedFilter=id;persistPreference({reviewedFilter});render();return; }
   if (name==='assigned-group') { assignedGroup=id;persistPreference({assignedGroup});render();return; }
   if (name==='ci-incident-filter') { ciIncidentFilter=id;persistPreference({ciIncidentFilter});render();return; }
+  if (name==='table-sort' || name==='table-sort-reset') {
+    const view=button.dataset.sortView || id;
+    const current=tableSorts[view];
+    tableSorts={...tableSorts,[view]:name==='table-sort-reset'?null:{key:id,reverse:current?.key===id && !current.reverse}};
+    persistPreference({tableSorts:{[view]:tableSorts[view]}});
+    render();
+    if (name==='table-sort') content.querySelector(`[data-action="table-sort"][data-id="${id}"]`)?.focus({preventScroll:true});
+    return;
+  }
   if (name==='assigned-sort') {
     assignedSortReverse=assignedSort===id && !assignedSortReverse;
     assignedSort=id;
@@ -1220,6 +1297,11 @@ document.addEventListener('click', async event => {
   if (name==='show-retrying') { active='queue';filter='retrying';persistPreference({filter,view:active});render();return; }
   if (name==='connection') { connectionGuide(id);return; }
   if (name==='approval-detail') { approvalDetail(id);return; }
+  if (name==='reviewer-comments') {
+    reviewerCommentsDrawer(id);
+    if (id) drawer.querySelector('form').requestSubmit();
+    return;
+  }
   if (name==='own-detail') { authorDetail(id); return; }
   if (name==='identity-edit') { editIdentity(id); return; }
   if (name==='identity-new') { editIdentity('',id); return; }
@@ -1557,6 +1639,18 @@ document.addEventListener('submit',async event => {
   const {form:kind,id,version} = form.dataset;
   button.disabled = true;
   try {
+    if (kind==='reviewer-comments') {
+      const query=data.get('query');
+      const result=await request(kind,{query,repo:selectedProject});
+      if (drawer.open && drawer.contains(form)) reviewerCommentsDrawer(query,result);
+      return;
+    }
+    if (kind==='reviewer-comment-feedback') {
+      await request(kind,{url:form.dataset.url,hash:form.dataset.hash,note:data.get('note'),replacement:data.get('replacement')});
+      form.closest('details').open=false;
+      toast('已记录反馈');
+      return;
+    }
     if (kind==='review-day-window') {
       const localTime=name=>`${data.get(name+'Date')}T${data.get(name+'Hour')}:${data.get(name+'Minute')}`;
       await request(kind,{timezone:data.get('timezone'),startLocal:localTime('start'),endLocal:localTime('end'),
