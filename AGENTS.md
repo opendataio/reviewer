@@ -8,3 +8,7 @@
 ## Browser verification
 
 - Set `REVIEWER_TEST_CHROME` to an installed Chrome or Chromium executable before running `npm run test:browser`. On macOS with Google Chrome installed system-wide, use `REVIEWER_TEST_CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" npm run test:browser`.
+
+## GitHub diff verification
+
+- When comparing batched GraphQL pull request metadata with REST file lists, match GraphQL `baseRefOid` to REST `base.sha`. GraphQL `baseRef.target.oid` reports the current branch tip and can differ from both.

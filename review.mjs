@@ -210,7 +210,7 @@ export function trigger(target, event) {
   }
   return true;
 }
-const reviewBase = remote => remote.baseTip ?? remote.base?.sha;
+const reviewBase = remote => remote.baseSha ?? remote.base?.sha;
 function sameReviewDiff(left,right) {
   return left.head.sha===right.head.sha && reviewBase(left)===reviewBase(right) &&
     left.additions===right.additions && left.deletions===right.deletions && left.changed_files===right.changed_files;
@@ -317,7 +317,7 @@ async function refresh(target, notices = [], discover = false, metadata) {
   if (old()?.paused || !allowed(target.repo)) return;
   const info = { title: data.title, author, repo: data.base.repo.full_name, number: data.number,
     url: data.html_url, head: data.head.sha, private: data.base.repo.private, githubState:data.state,merged:data.merged===true,
-    changedLines:changedLines(data),reviewScope:null,baseTip:reviewBase(data),ciRollup:data.ciRollup };
+    changedLines:changedLines(data),reviewScope:null,baseTip:data.baseTip,ciRollup:data.ciRollup };
   let phase = blocked(author) ? 'ignored' : data.state !== 'open' ? (data.merged?'merged':'closed') :
     data.draft ? 'draftPR' : data.base.repo.private && !settings().private ? 'private' : '';
   if (same(author, status.login)) phase = 'own';
