@@ -17,7 +17,7 @@ import { analyzeReviewDayCI, askReviewDayRebase, assignedPRSnapshot, importRevie
 import { pendingReviewDayReport, queueReviewDayReport, reviewDayReportActive, reviewDayWindow, saveReviewDayWindow, updateReviewDayReport } from './review-day-window.mjs';
 import { runBackground } from './background.mjs';
 import { actOnCIIncident, ciIncidentSnapshot, jiraConfigFor, nextRequiredCIScan, pendingCIJira, saveCIJira, scanRequiredCI, updateCIJira } from './ci-incidents.mjs';
-import { manualPriority, quotaExempt, quotaPartition, reviewPriority, outsideReviewScope } from './review-policy.mjs';
+import { manualPriority, quotaExempt, reviewPriority, outsideReviewScope } from './review-policy.mjs';
 import { slack, slackStatus, slackConfigured, slackBridgeConfigured, importSlackMentions } from './slack.mjs';
 import { codexModels } from './model-options.mjs';
 import { mobileServe, port, reviewDayPolicy, runtime } from './local-config.mjs';
@@ -82,8 +82,7 @@ function snapshot() {
     return {...pr,phase,attention,retryingFetch,candidate:pr.candidate && {...pr.candidate,directory:undefined},workspace:undefined};
   });
   const budget=quota();
-  const eligible=reviewQueue();
-  const {scheduled,deferred}=quotaPartition(eligible,budget);
+  const {scheduled,deferred,retrying}=reviewQueue(budget);
   return { nonce, config, codexModels, workspaceTitle:runtime.workspaceTitle, quotaTimeZone:runtime.quotaTimeZone, status,
     pullRequests, drafts, own, authorStatus, reviewDay:reviewDaySnapshot(), assigned:assignedPRSnapshot(),
     identities:list('identity'), slackSeen:recentSlackProfiles(),
@@ -92,6 +91,7 @@ function snapshot() {
     activeReviews:activeReviews(),
     automaticQueue:scheduled.map(x=>x.id),
     deferredQueue:deferred.map(x=>x.id),
+    retryingQueue:retrying,
     quotaExempt:pullRequests.filter(quotaExempt).map(x=>x.id),
     followupPriority:pullRequests.filter(pr=>reviewPriority(pr)===2).map(x=>x.id),
     manualPriority:pullRequests.filter(manualPriority).map(x=>x.id),
@@ -226,7 +226,7 @@ async function route(action, input) {
     const update={...config.preferences};
     for (const [key,values] of Object.entries({language:['zh','en'],theme:['light','dark'],
       view:['queue','reviewDay','assigned','approvals','author','failedCI','profile','identity','projects','activity','settings'],
-      filter:['all','automatic','quotaFree','deferred','oversize','reviewed','running','review','author','paused','complete'],
+      filter:['all','automatic','quotaFree','deferred','retrying','oversize','reviewed','running','review','author','paused','complete'],
       ownFilter:['all','needs','failedCI','conflict','prepared','paused','history'],reviewedFilter:['all','sent','quiet','removed'],
       reviewDayGroup:['all','small','approved','autoMerge','removed'],reviewDayMerge:['all','ready','clear','conflicting','unknown','ended'],
       reviewDaySort:['merge','source','size','pr','review','ci','updated'],

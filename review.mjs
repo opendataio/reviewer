@@ -10,7 +10,7 @@ import { automatedReviewIds, publicReviewText, reviewOrigin } from './review-ori
 import { approveWaitingWorkflows } from './review-workflows.mjs';
 import { model } from './model.mjs';
 import { newestTrigger, reviewRequest, trackingTrigger, manualPriority, githubMentions, mentionsMe, hasRecentOtherReview,
-  compareReviewPriority, reviewPriority, fitsQuota, claim, quota, changedLines, outsideReviewScope, focusedChange } from './review-policy.mjs';
+  compareReviewPriority, reviewPriority, claim, quota, quotaPartition, changedLines, outsideReviewScope, focusedChange } from './review-policy.mjs';
 import { runtime } from './local-config.mjs';
 export { newestTrigger, trackingTrigger, quota };
 import { actorAllowed, identifySlack } from './identity.mjs';
@@ -617,9 +617,17 @@ async function generate(pr,epoch) {
   } else if (draft.state==='draft') notifyDraft(pr);
 }
 
-export function reviewQueue() {
-  return list('pr').filter(item=>item.phase==='queued' && !runningReviews.has(item.id) && processable(item) && !outsideReviewScope(item))
+export function reviewQueue(budget=quota(), now=Date.now()) {
+  const eligible=list('pr').filter(item=>item.phase==='queued' && !runningReviews.has(item.id) && processable(item) && !outsideReviewScope(item))
     .sort(compareReviewPriority);
+  const ready=[], retrying=[];
+  for (const item of eligible) {
+    const after=get('retry',item.id)?.after;
+    if (after>now) retrying.push({id:item.id,after});
+    else ready.push(item);
+  }
+  retrying.sort((a,b)=>a.after-b.after);
+  return {...quotaPartition(ready,budget),retrying};
 }
 export function setReviewMode(mode) {
   if (!['paused','running'].includes(mode)) throw Error('无效的审查模式');
@@ -652,8 +660,7 @@ function selectReviewJob(config) {
       (draft.autoAfter || 0)<=Date.now() && ['draft','sending','uncertain'].includes(draft.state) &&
       processable(pr) && !outsideReviewScope(pr) && pr.head===draft.head && newestTrigger(pr)?.id===draft.trigger;
   }).sort((a,b)=>compareReviewPriority(get('pr',a.id),get('pr',b.id))) : [];
-  const budget=quota();
-  const pr=reviewQueue().find(item=>fitsQuota(item,budget) && (get('retry',item.id)?.after || 0)<=Date.now());
+  const [pr]=reviewQueue().scheduled;
   const draft=ready[0];
   if (draft && (!pr || reviewPriority(get('pr',draft.id))>=reviewPriority(pr))) return {id:draft.id,stage:'publish',draft};
   return pr ? {id:pr.id,stage:'review',pr} : null;

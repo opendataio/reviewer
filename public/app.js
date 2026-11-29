@@ -9,7 +9,7 @@ const phases = {checking:'读取中',queued:'等我 Review',ready:'草稿待看'
   approved:'已批准',merged:'已合并',paused:'已暂停',ignored:'已忽略',closed:'已关闭',draftPR:'Draft PR',private:'私有仓库',own:'自己的 PR',
   old:'超出时间范围',disabled:'项目已停用',filtered:'白名单未通过',needs:'等我处理',prepared:'候选已验证',running:'等 CI',watching:'跟进中',
   labels:'有标签建议',working:'处理中',reviewing:'正在审查',publishing:'正在发布',error:'需查看现场',protected:'专项验证',oversize:'超出自动审查范围'};
-const filters = {all:'全部',automatic:'自动审查队列',quotaFree:'免额度审查请求',reviewed:'已自动审查',running:'进行中',deferred:'等明日额度',oversize:'超出自动审查范围',review:'等我 Review',author:'等作者',paused:'已暂停',complete:'其他'};
+const filters = {all:'全部',automatic:'自动审查队列',quotaFree:'免额度审查请求',reviewed:'已自动审查',running:'进行中',deferred:'等待额度',retrying:'等待重试',oversize:'超出自动审查范围',review:'等我 Review',author:'等作者',paused:'已暂停',complete:'其他'};
 let savedPrefs={};
 try { savedPrefs=JSON.parse(localStorage.getItem('reviewer-preferences') || '{}') || {}; } catch {}
 let active=Object.hasOwn(navNames,savedPrefs.view)?savedPrefs.view:'queue';
@@ -353,21 +353,26 @@ function queue() {
   if (prs.some(pr=>pr.phase==='oversize')) counts.oversize=prs.filter(pr=>pr.phase==='oversize').length;
   const positions=new Map(state.automaticQueue.map((key,index)=>[key,index]));
   const running=new Map(state.activeReviews.map(job=>[job.id,job]));
+  const deferred=new Set(state.deferredQueue);
+  const retrying=new Map(state.retryingQueue.map(job=>[job.id,job.after]));
   const quotaFree=new Set(state.quotaExempt);
   const terminal=new Set(['closed','merged','ignored','own','filtered','old']);
   const quotaPosition=id=>running.has(id)?0:positions.has(id)?positions.get(id)+1:Infinity;
-  const visible = prs.filter(pr => filter === 'automatic' ? state.automaticQueue.includes(pr.id) :
-    filter==='running' ? running.has(pr.id) : filter==='deferred' ? state.deferredQueue.includes(pr.id) :
+  const visible = prs.filter(pr => filter === 'automatic' ? positions.has(pr.id) :
+    filter==='running' ? running.has(pr.id) : filter==='deferred' ? deferred.has(pr.id) :
+    filter==='retrying' ? retrying.has(pr.id) :
     filter==='quotaFree' ? quotaFree.has(pr.id) && !terminal.has(pr.phase) :
     filter === 'all' ? !terminal.has(pr.phase) : bucket(pr) === filter)
     .sort((a,b) => filter==='automatic'?positions.get(a.id)-positions.get(b.id):
       filter==='running'?running.get(a.id).startedAt.localeCompare(running.get(b.id).startedAt):
+      filter==='retrying'?retrying.get(a.id)-retrying.get(b.id):
       (filter==='quotaFree'?quotaPosition(a.id)-quotaPosition(b.id):0) || String(b.updated || '').localeCompare(a.updated || ''));
   const metrics = Object.entries(counts).map(([key,count]) => `<button class="metric ${filter===key?'selected':''}" data-filter="${key}">
     <span>${key==='all'?'跟进 PR':filters[key]}</span><strong>${count}</strong></button>`).join('');
   const rows = visible.map(pr => {
     const signal=pr.triggers.at(-1);
     const job=running.get(pr.id);
+    const retryAt=retrying.get(pr.id);
     const valid=state.drafts[pr.id];
     const draft = valid && valid.head===pr.head && valid.trigger===signal?.id ? valid : null;
     const hasDraft = draft && ['draft','sending','uncertain'].includes(draft.state) && !pr.paused;
@@ -377,19 +382,23 @@ function queue() {
     return `<tr ${searchAttributes(pr,{source:sourceKind,quotaFree:quotaFree.has(pr.id),running:Boolean(job),
       ...(pr.phase==='draftPR'?{draft:true}:{})})}><td><button class="link-button pr-title" data-action="detail" data-id="${escape(pr.id)}">${escape(pr.title || label(pr))}</button>
       <div class="pr-meta">${escape(label(pr))}${pr.author ? ' · @'+escape(pr.author):''}</div></td>
-      <td>${chip(job?job.stage==='publish'?'publishing':'reviewing':pr.phase)}
-      ${job?`<div class="pr-meta">开始于 ${when(job.startedAt)}</div>`:pr.phase==='oversize'?`<div class="pr-meta">${pr.changedLines} / ${state.config.autoReviewMaxLines} 行</div>`:''}</td><td>${escape(signal?.label || '—')}${quotaFree.has(pr.id)?`<div class="description">${priority}</div>`:''}</td><td>${when(pr.updated)}</td>
+      <td>${retryAt || deferred.has(pr.id) || positions.has(pr.id)?`<span class="chip queued">${retryAt?filters.retrying:deferred.has(pr.id)?filters.deferred:'等待自动审查'}</span>`:chip(job?job.stage==='publish'?'publishing':'reviewing':pr.phase)}
+      ${job?`<div class="pr-meta">开始于 ${when(job.startedAt)}</div>`:retryAt?`<div class="description">最早重试时间 · ${when(retryAt)}</div>`:pr.phase==='oversize'?`<div class="pr-meta">${pr.changedLines} / ${state.config.autoReviewMaxLines} 行</div>`:''}</td><td>${escape(signal?.label || '—')}${quotaFree.has(pr.id)?`<div class="description">${priority}</div>`:''}</td><td>${when(pr.updated)}</td>
       <td><div class="row-actions">${action(hasDraft ? '查看草稿':'详情','detail',pr.id,'ghost')}${!job && ['queued','oversize'].includes(pr.phase) && !state.manualPriority.includes(pr.id)?action('立即审查','generate-urgent',pr.id,'ghost'):''}${!['closed','merged','ignored','own','filtered','old'].includes(pr.phase) ? action(pr.paused?'恢复':'暂停','pause',pr.id) : ''}</div></td></tr>`;
   }).join('');
   const {status, config} = state;
-  const reviewMode={paused:'审查已暂停，继续接收入队',running:'自动审查运行中'}[config.reviewMode];
-  const controls=`<div class="panel-heading"><div><h2>${reviewMode}</h2><p class="description">${state.automaticQueue.length} 个 PR 符合自动处理条件 · 今日已审 ${state.budget.used} / ${state.budget.limit}</p></div>
-  <div class="actions">${action(`进行中 ${running.size} / ${config.reviewConcurrency}`,'show-running','','primary')}${action('已自动审查','show-reviewed')} ${action('自动审查队列','show-automatic')}${action('免额度审查请求','show-quota-free')}
-  ${action(config.reviewMode==='paused'?'恢复审查':'暂停审查',config.reviewMode==='paused'?'review-resume':'review-pause')}${state.deferredQueue.length?action('等明日额度','show-deferred'):''}</div></div>`;
+  const reviewMode=!config.scan?'后台跟进已暂停':config.reviewMode==='paused'?'审查已暂停，继续接收入队':'自动审查已开启';
+  const countInProject=group=>prs.filter(pr=>group.has(pr.id)).length;
+  const retryCount=countInProject(retrying);
+  const deferredCount=countInProject(deferred);
+  const controls=`<div class="panel-heading"><div><h2>${reviewMode}</h2><p class="description">全局并发 ${running.size} / ${config.reviewConcurrency} · 今日额度已用 ${state.budget.used} / ${state.budget.limit}</p></div>
+  <div class="actions">${action('进行中 · '+countInProject(running),'show-running','','primary')}${action('已自动审查','show-reviewed')} ${action('自动审查队列 · '+countInProject(positions),'show-automatic')}${action('免额度审查请求','show-quota-free')}
+  ${retryCount?action('等待重试 · '+retryCount,'show-retrying'):''}${deferredCount?action('等待额度 · '+deferredCount,'show-deferred'):''}
+  ${action(config.reviewMode==='paused'?'恢复审查':'暂停审查',config.reviewMode==='paused'?'review-resume':'review-pause')}</div></div>`;
   return hero('PR 队列','自动接收明确 @ 你的请求，也可以手动指定 PR。',action('指定 PR','track-open','','primary')) + trackForm() +
     `<div class="metrics">${metrics}</div><section class="panel control-panel">${controls}</section>` +
     (status.githubError || status.modelError ? `<div class="notice">${escape([status.githubError,status.modelError].filter(Boolean).join(' · '))}</div>`:'') +
-    `<section class="panel"><div class="panel-heading"><h2>${filter==='quotaFree'?filters.quotaFree:'跟进列表'}</h2><div class="queue-tools">${toolsMarkup()}<select id="filter" aria-label="筛选状态">
+    `<section class="panel"><div class="panel-heading"><h2>${filter==='all'?'跟进列表':filters[filter]}</h2><div class="queue-tools">${toolsMarkup()}<select id="filter" aria-label="筛选状态">
     ${Object.entries(filters).map(([key,name])=>`<option value="${key}" ${key===filter?'selected':''}>${name}</option>`).join('')}</select></div></div>
     ${rows ? `<div class="table-wrap"><table><thead><tr><th>Pull request</th><th>状态</th><th>最近触发</th><th>入队时间</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>` :
     '<p class="empty">这个筛选下还没有 PR。</p>'}</section>
@@ -1190,6 +1199,7 @@ document.addEventListener('click', async event => {
   if (name==='show-automatic') { active='queue';filter='automatic';persistPreference({filter,view:active});render();return; }
   if (name==='show-quota-free') { leaveLinkedSearch();active='queue';filter='quotaFree';persistPreference({filter,view:active});render();return; }
   if (name==='show-deferred') { active='queue';filter='deferred';persistPreference({filter,view:active});render();return; }
+  if (name==='show-retrying') { active='queue';filter='retrying';persistPreference({filter,view:active});render();return; }
   if (name==='connection') { connectionGuide(id);return; }
   if (name==='approval-detail') { approvalDetail(id);return; }
   if (name==='own-detail') { authorDetail(id); return; }

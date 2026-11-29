@@ -34,7 +34,7 @@ try {
   config.defaults.repos=[repo];
   config.defaults.preferences={...config.defaults.preferences,view:'assigned',language:'en'};
   await writeFile(process.env.REVIEWER_CONFIG,JSON.stringify(config));
-  const {put}=await import('../store.mjs');
+  const {put,settings}=await import('../store.mjs');
   const at='2026-11-27T10:15:00Z';
   const seed=title=>put('assignedPRs','current',{at,login:'viewer',rows:[
     {id:repo+'#1',repo,number:1,title,url:'https://github.com/'+repo+'/pull/1',updated:at,state:'OPEN',draft:false,
@@ -262,7 +262,41 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   await evaluate("document.querySelector('[data-action=human-comment-remove]').click()");
   await until(()=>evaluate("!document.querySelector('[data-action=human-comment-remove]')"));
   assert.match(await evaluate("document.querySelector('#content').textContent"),/No confirmed comments yet/);
-  console.log('PASS: focused search defers updates, the workspace time zone is stable, the connection notice recovers, auto-merge and author attention filters work, and confirmed review samples can be removed');
+  put('config','settings',{...settings(),dailyLimit:1});
+  const queuePR=(number,title,offset,urgent=false)=>{
+    const id=repo+'#'+number;
+    const at=new Date(Date.now()+offset).toISOString();
+    const signal={kind:'manual',id:'trigger-'+number};
+    put('pr',id,{id,repo,number,title,author:'contributor',phase:'queued',remoteUpdated:at,updated:at,
+      intake:signal,triggers:[signal],urgentReview:urgent});
+    return id;
+  };
+  const retryId=queuePR(20,'Delayed review',0);
+  const readyId=queuePR(21,'Ready review',-2000);
+  const deferredId=queuePR(22,'Quota wait',-4000);
+  const priorityId=queuePR(23,'Priority review',-6000,true);
+  const retryAt=Date.now()+600000;
+  put('retry',retryId,{count:1,after:retryAt});
+  const readQueue=()=>fetch(base+'/api/state').then(r=>r.json());
+  const queue=await readQueue();
+  assert.deepEqual(queue.automaticQueue,[priorityId,readyId]);
+  assert.deepEqual(queue.deferredQueue,[deferredId]);
+  assert.deepEqual(queue.retryingQueue,[{id:retryId,after:retryAt}]);
+  await evaluate("fixtureRefresh()");
+  await evaluate("document.querySelector('[data-tab=queue]').click()");
+  await evaluate("document.querySelector('[data-action=show-automatic]').click()");
+  const queueTitles=()=>evaluate("Array.from(document.querySelectorAll('tbody tr .pr-title'), title=>title.textContent)");
+  assert.deepEqual(await queueTitles(),['Priority review','Ready review']);
+  await evaluate("document.querySelector('[data-action=show-retrying]').click()");
+  assert.equal((await boardRows()).length,1);
+  assert.match((await boardRows())[0],/Delayed review.*Waiting to retry.*Earliest retry/s);
+  await until(()=>readQueue().then(state=>state.config.preferences.filter==='retrying'));
+  put('retry',retryId,{count:1,after:Date.now()-1});
+  const afterRetry=await readQueue();
+  assert.deepEqual(afterRetry.automaticQueue,[priorityId,retryId]);
+  assert.deepEqual(afterRetry.deferredQueue,[readyId,deferredId]);
+  assert.deepEqual(afterRetry.retryingQueue,[]);
+  console.log('PASS: browser filters, refresh recovery, PR evidence, author attention, review samples, and quota-aware retry queue');
 } finally {
   socket?.close();
   for (const child of children) {

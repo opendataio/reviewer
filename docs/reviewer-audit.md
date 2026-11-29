@@ -2,6 +2,18 @@
 
 The dashboard covers review intake, review history, Review Day, assigned PRs, author maintenance, approval summaries, and profile feedback. Its highest-value improvement is to make the next action and its owner visible across these workflows. This audit uses the local dashboard, the repository, isolated GitHub responses, and Chrome. The recommendations below are a staged design for the current local service.
 
+## LMCache delivery plan
+
+| Order | Reviewer workflow | Acceptance |
+| --- | --- | --- |
+| Shipped | Know which review can run next | The PR queue and worker use the same ordering and quota rules. A PR waiting to retry cannot displace a ready PR. Its retry time is visible, and it returns to normal ordering when due. |
+| 1 | Explain any PR from a single activity view | Enter a PR number or open it from any board. See the latest GitHub head, the last trigger, why it qualified or was held, who acts next, the next retry, and links to published work. Include events that were held before intake, such as a group mention with an active reviewer. |
+| 2 | Make a Review Day merge decision from evidence | Group PRs by ready to merge, waiting on checks, waiting on author, or waiting on another reviewer. Show binding approvals, reviewer threads still open, and required checks for the current head. When the head or binding evidence changes, mark the recommendation stale until it is refreshed. |
+| 3 | Show what My PRs repaired overnight | Put each active repair on a timeline with the base and head, repair attempt, local validation, published commit, and follow-up CI. Group repeated required failures by check and failure signature. Distinguish a base-branch match, a PR-specific regression, and insufficient evidence. A human decision includes the exact question and evidence links. |
+| 4 | Improve review quality without reposting | Run profile and model changes on fixed historical cases with no external writes. Measure duplicate feedback, missed author follow-ups, unsupported approvals, and corrections. Show the previous and proposed decision and record which profile version produced each review. |
+
+For each milestone, ship one workflow and replay a fixture covering the failure that prompted it. Prioritize a crash after GitHub accepts a write, a new head during review, a stale approval after an update, and a Review Day window ending during a Slack sync. Keep the live instance on the last verified release while these failure cases run in isolated fixtures.
+
 ## Product priorities
 
 | Priority | What gets in the way today | Change and acceptance criterion |
