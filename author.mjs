@@ -319,7 +319,8 @@ export function changedFileContext(text,patch) {
 }
 async function filesIn(directory, candidates, conflictOnly = false, patchFor) {
   const data = {};
-  let remaining=80000;
+  const fileLimit=patchFor ? 64000 : 18000;
+  let remaining=patchFor ? 160000 : 80000;
   for (const file of [...new Set(candidates)].filter(validPath).slice(0,34)) {
     const target=join(directory,file);
     try {
@@ -328,9 +329,10 @@ async function filesIn(directory, candidates, conflictOnly = false, patchFor) {
       if (!info.isFile() || info.size>(conflictOnly || patchFor ? 2*1024*1024 : 18000)) continue;
       const text=await readFile(target,'utf8');
       if (text.includes('\0') || text.includes('\ufffd')) continue;
-      const context=info.size<=18000 ? text : conflictOnly ? conflictExcerpt(text) : changedFileContext(text,await patchFor(file));
+      const context=info.size<=Math.min(fileLimit,remaining) ? text :
+        conflictOnly ? conflictExcerpt(text) : patchFor ? changedFileContext(text,await patchFor(file)) : '';
       const bytes=Buffer.byteLength(context);
-      if (!context || bytes>18000 || bytes>remaining) continue;
+      if (!context || bytes>fileLimit || bytes>remaining) continue;
       data[file]=context;
       remaining-=bytes;
     } catch {}
