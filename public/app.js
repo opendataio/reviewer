@@ -100,6 +100,16 @@ async function request(path, data) {
   const response = await fetch('/api/' + path, options);
   const result = await response.json();
   if (!response.ok) throw Error(result.error);
+  if (response.status===202 && result.commandId) {
+    for (let attempt=0;attempt<24;attempt++) {
+      const command=await request('admin-command-status',{id:result.commandId});
+      if (command.status==='done') return command.result ?? {ok:true};
+      if (command.status==='failed') throw Error(command.error);
+      if (!state.workerOnline) break;
+      await new Promise(resolve=>setTimeout(resolve,500));
+    }
+    throw Error('请求已保存，等待执行服务处理');
+  }
   return result;
 }
 async function refresh(force = false) {
@@ -120,7 +130,7 @@ async function refresh(force = false) {
   const previous = state;
   state = incoming;
   if (!initialized) {
-    loadPreferences(state.config.preferences);
+    loadPreferences(state.mode==='admin'?{...state.config.preferences,...savedPrefs}:state.config.preferences);
     const entry=new URLSearchParams(location.search);
     if (entry.get('view')==='reviewed') {
       active='queue';filter='reviewed';
@@ -138,6 +148,7 @@ async function refresh(force = false) {
     authorDetail(drawer.dataset.own);
   }
   updateStorageStatus();
+  updateServiceMode();
 }
 function loadPreferences(prefs) {
   if (!prefs) return;
@@ -163,7 +174,7 @@ function loadPreferences(prefs) {
 function persistPreference(change) {
   const cache={view:active,filter,ownFilter,tableSorts,reviewedFilter,reviewDayGroup,reviewDayMerge,reviewDaySort,reviewDaySortReverse,assignedGroup,assignedSort,assignedSortReverse,hiddenReviewDaySeries,language,theme,project:selectedProject,queries,ciIncidentFilter};
   try {localStorage.setItem('reviewer-preferences',JSON.stringify(cache));} catch {}
-  if (state) {
+  if (state && state.mode!=='admin') {
     const pending=structuredClone(change);
     preferenceWrites=preferenceWrites.then(()=>request('preferences',pending)).catch(error=>toast(error.message));
   }
@@ -190,6 +201,23 @@ function updateStorageStatus() {
     if (target.textContent!==detail) target.textContent=detail;
   }
 }
+function updateServiceMode() {
+  const label=document.querySelector('#service-mode');
+  const banner=document.querySelector('#admin-banner');
+  const tracking=document.querySelector('#tracking-toggle');
+  const mode=state?.mode;
+  const admin=mode==='admin';
+  document.documentElement.dataset.reviewerMode=mode || '';
+  label.hidden=!mode;
+  banner.hidden=!admin;
+  tracking.hidden=!mode;
+  if (!mode) return;
+  label.textContent=translate(admin?'管理员模式':'执行模式');
+  tracking.textContent=translate(state.trackingPaused?'恢复所有自动跟进':'暂停所有自动跟进');
+  tracking.setAttribute('aria-pressed',String(state.trackingPaused===true));
+  if (admin) banner.textContent=translate(state.workerOnline?'执行服务在线':'执行服务离线')+' · '+
+    translate('此界面读取数据库，手动请求交给执行服务处理。');
+}
 function display() {
   document.querySelector('#workspace-title').textContent=state?.workspaceTitle?.[language] || '';
   const versionLabel=document.querySelector('#app-version');
@@ -209,6 +237,7 @@ function display() {
   themeButton.setAttribute('aria-label',theme==='dark'?'切换浅色主题':'切换深色主题');
   setLanguage(language);
   updateStorageStatus();
+  updateServiceMode();
   displayLanguage(document.body);
   if (state && active==='reviewDay') updateReviewDayCharts();
 }
@@ -478,7 +507,7 @@ function queue() {
       <td><div class="row-actions">${action(hasDraft ? '查看草稿':'详情','detail',pr.id,'ghost')}${!job && ['queued','oversize','manualReview'].includes(pr.phase) && !state.manualPriority.includes(pr.id)?action('立即审查','generate-urgent',pr.id,'ghost'):''}${!['closed','merged','ignored','own','filtered','old'].includes(pr.phase) ? action(pr.paused?'恢复':'暂停','pause',pr.id) : ''}</div></td></tr>`;
   }).join('');
   const {status, config} = state;
-  const reviewMode=!config.scan?'后台跟进已暂停':config.reviewMode==='paused'?'审查已暂停，继续接收入队':'自动审查已开启';
+  const reviewMode=state.trackingPaused?'已暂停所有自动跟进':!config.scan?'后台跟进已暂停':config.reviewMode==='paused'?'审查已暂停，继续接收入队':'自动审查已开启';
   const countInProject=group=>prs.filter(pr=>group.has(pr.id)).length;
   const retryCount=countInProject(retrying);
   const deferredCount=countInProject(deferred);
@@ -1603,6 +1632,11 @@ document.addEventListener('click', async event => {
       await request('review-control',{mode});
       if (mode!=='paused') filter='automatic';
       toast(mode==='paused'?'已暂停审查':'已恢复审查');
+    }
+    if (name==='tracking-toggle') {
+      const paused=!state.trackingPaused;
+      await request('tracking-control',{paused});
+      toast(paused?'已暂停所有自动跟进':'已恢复所有自动跟进');
     }
     if (name==='project-remove' && confirmUI('移除这个项目配置？现有记录仍保留。')) {
       await request('project-delete',{repo:id,review:true,author:true});

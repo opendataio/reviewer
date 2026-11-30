@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { approvalReviewContext, gh, pull } from './github.mjs';
 import { model } from './model.mjs';
-import { get, list, put, settings, time } from './store.mjs';
+import { get, list, put, settings, time, trackingPaused, prTrackingPaused } from './store.mjs';
 import { projectAllowed } from './projects.mjs';
 
 const bucket='approvalReviewEvidence';
@@ -129,8 +129,9 @@ export async function refreshApprovalReviews(id,force=false,maximumAge=60000) {
 }
 
 export async function nextApprovalReviews() {
-  if (jobs.size) return;
+  if (trackingPaused() || jobs.size) return;
   const item=list('approval').find(item=>{
+    if (prTrackingPaused(item.id)) return false;
     const pr=[get('pr',item.id),get('own',item.id)].find(pr=>pr?.head===item.head && !['merged','closed'].includes(pr.phase));
     if (!pr || (pr.private && !settings().private) ||
         !(projectAllowed(item.repo,'review') || projectAllowed(item.repo,'author'))) return false;

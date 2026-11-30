@@ -28,6 +28,7 @@ try {
   process.env.REVIEWER_STATE=temp;
   process.env.REVIEWER_CONFIG=join(temp,'config.json');
   process.env.REVIEWER_STORAGE='sqlite';
+  process.env.REVIEWER_MODE='reviewer';
   const config=JSON.parse(await readFile(new URL('../config.example.json',import.meta.url),'utf8'));
   const repo='example/project';
   config.runtime.port=port;
@@ -110,6 +111,7 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   await send('Page.navigate',{url:base});
   await until(()=>evaluate("document.querySelector('.assigned-table .pr-title')?.textContent"));
   assert.match(await evaluate("document.querySelector('#storage-status').innerText"), /Current storage.*Local SQLite · reviewer\.sqlite/);
+  assert.equal(await evaluate("document.querySelector('#service-mode').textContent"),'Reviewer worker mode');
   const versionText=await evaluate("document.querySelector('#app-version').textContent");
   if (health.version) {
     assert.match(versionText,new RegExp('^Commit '+health.version.commit.slice(0,12)+' .*GMT\\+8$'));
@@ -490,6 +492,20 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   assert.equal(settings().mode,config.defaults.mode);
   assert.equal(settings().scan,config.defaults.scan);
   assert.equal(settings().codexModel,config.defaults.codexModel);
+  await evaluate(`(() => {
+    const original=window.fetch;
+    window.fetch=async (url,options)=>{
+      const response=await original(url,options);
+      if (url!=='/api/state' || !response.ok) return response;
+      const state=await response.json();
+      return new Response(JSON.stringify({...state,mode:'admin',workerOnline:false,trackingPaused:true}));
+    };
+    window.fixtureRefresh();
+  })()`);
+  await until(()=>evaluate("document.querySelector('#service-mode').textContent==='Administrator mode'"));
+  assert.match(await evaluate("document.querySelector('#admin-banner').textContent"),/Worker offline/);
+  assert.equal(await evaluate("document.querySelector('#tracking-toggle').getAttribute('aria-pressed')"),'true');
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('.top [data-action=sync]')).display"),'none');
   console.log('PASS: browser filters, PR evidence, review samples, retry queue, Slack request sources, configuration transfer, and update log');
 } finally {
   socket?.close();

@@ -29,12 +29,15 @@
 </aside>
 <main>
   <header class="top"><div class="breadcrumb">工作台 <span>/</span> <strong id="breadcrumb">PR 队列</strong></div><div class="top-actions"><button class="button icon-toggle" type="button" data-action="theme" aria-label="切换深色主题">◐</button>
-    <button class="button icon-toggle" type="button" data-action="language" data-no-translate aria-label="切换英文">EN</button><span class="mode"  id="mode">草稿模式</span><button class="button" data-action="sync">立即同步</button></div></header>
+    <button class="button icon-toggle" type="button" data-action="language" data-no-translate aria-label="切换英文">EN</button><span class="mode"  id="mode">草稿模式</span><button class="button" data-action="sync">立即同步</button>
+    <button class="button" id="tracking-toggle" data-action="tracking-toggle" data-no-translate hidden></button></div></header>
   <p class="connection-status notice" id="connection-status" role="status" hidden>连接本机 Reviewer 失败，当前数据可能已过时。正在重试。</p>
   <div class="workspace-meta">
+    <strong class="service-mode" id="service-mode" data-no-translate hidden></strong>
     <div id="storage-status" class="storage-status" hidden><strong>当前存储</strong> <span data-storage-target data-no-translate></span></div>
     <div id="app-version" data-no-translate hidden></div>
   </div>
+  <p class="admin-banner" id="admin-banner" data-no-translate hidden></p>
   <section class="content" id="content" aria-live="polite"><p class="empty">正在读取工作台…</p></section>
 </main>
 <dialog id="detail" aria-labelledby="detail-title"></dialog>
