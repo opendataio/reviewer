@@ -498,7 +498,14 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
       const response=await original(url,options);
       if (url!=='/api/state' || !response.ok) return response;
       const state=await response.json();
-      return new Response(JSON.stringify({...state,mode:'admin',workerOnline:false,trackingPaused:true}));
+      const deployments={available:true,currentId:'fixture-admin',machineCount:2,onlineMachineCount:1,onlineInstanceCount:1,
+        instances:[
+          {id:'fixture-admin',machine:'Admin Mac',mode:'admin',platform:'darwin',pid:123,port:4317,online:true,
+            lastHeartbeat:'2026-11-30T16:32:10Z',startedAt:'2026-11-30T16:30:00Z',version:{commit:'1234567890ab'}},
+          {id:'fixture-worker',machine:'Worker Mac',mode:'reviewer',platform:'darwin',pid:456,port:4317,online:false,
+            lastHeartbeat:'2026-11-30T16:30:05Z',startedAt:'2026-11-30T16:00:00Z',version:null},
+        ]};
+      return new Response(JSON.stringify({...state,mode:'admin',workerOnline:false,trackingPaused:true,deployments}));
     };
     window.fixtureRefresh();
   })()`);
@@ -506,6 +513,12 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   assert.match(await evaluate("document.querySelector('#admin-banner').textContent"),/Worker offline/);
   assert.equal(await evaluate("document.querySelector('#tracking-toggle').getAttribute('aria-pressed')"),'true');
   assert.equal(await evaluate("getComputedStyle(document.querySelector('.top [data-action=sync]')).display"),'none');
+  await evaluate("document.querySelector('[data-tab=deployments]').click()");
+  await until(()=>evaluate("document.querySelector('.instance-table')"));
+  assert.equal(await evaluate("document.querySelector('#deployment-count').textContent"),'1');
+  assert.match(await evaluate("document.querySelector('[data-instance-id=fixture-admin]').innerText"),/Admin Mac.*Current instance[\s\S]*Administrator[\s\S]*Online/);
+  assert.match(await evaluate("document.querySelector('[data-instance-id=fixture-worker]').innerText"),/Worker Mac[\s\S]*Worker[\s\S]*Offline/);
+  assert.match(await evaluate("document.querySelector('[data-instance-id=fixture-admin] time').textContent"),/00:32:10.*GMT\+8/);
   console.log('PASS: browser filters, PR evidence, review samples, retry queue, Slack request sources, configuration transfer, and update log');
 } finally {
   socket?.close();

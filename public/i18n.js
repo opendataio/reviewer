@@ -1,4 +1,12 @@
 const phrases = {
+  '部署实例':'Deployments','实例列表':'Instances','当前实例':'Current instance',
+  '显示连接同一 MongoDB 的 Reviewer 服务。每 5 秒上报一次心跳，超过 20 秒未上报即视为离线。':'Reviewer services sharing this MongoDB database report every 5 seconds. An instance is offline after 20 seconds without a heartbeat.',
+  '当前使用本地 SQLite，共享实例列表需要 MongoDB。':'This service uses local SQLite. A shared instance list requires MongoDB.',
+  '暂时无法读取部署实例。':'The deployment registry is currently unavailable.',
+  '还没有收到实例心跳。':'No instance heartbeats have been received.',
+  '已登记机器':'Registered machines','在线机器':'Online machines','已登记实例':'Registered instances','在线实例':'Online instances',
+  '机器':'Machine','角色':'Role','管理员':'Administrator','执行端':'Worker','在线':'Online','离线':'Offline',
+  '上次心跳':'Last heartbeat','启动时间':'Started','版本':'Version',
   '管理员模式':'Administrator mode','执行模式':'Reviewer worker mode','执行服务在线':'Worker online','执行服务离线':'Worker offline',
   '此界面读取数据库，手动请求交给执行服务处理。':'This workspace reads from the database and sends manual requests to the worker.',
   '暂停所有自动跟进':'Pause all automatic tracking','恢复所有自动跟进':'Resume all automatic tracking',
