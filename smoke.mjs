@@ -60,7 +60,7 @@ updateReviewDayReport({id:finalReport.id,status:'published',url:setupWindow.dest
 assert.equal(queueReviewDayReport(false,'viewer',end+1000).status,'published');
 store.del('reviewDayBoard','window');
 checks.push('explicit Review Day window, daylight saving validation and durable report receipts');
-const {authorAttention,authorEdits,authorFeedbackText,authorFetchFailure,authorFetchRetry,authorPatchStatus,authorPublishRetry,authorPushFailure,authorValidationStatus,changedFileContext,samePytestFailure,rebaseConflictEntries}=await import('./author.mjs');
+const {authorAttention,authorEdits,authorFeedbackText,authorFetchFailure,authorFetchRetry,authorPatchStatus,authorPublishRetry,authorPushFailure,authorValidationStatus,changedFileContext,samePytestFailure,rebaseConflictEntries,recoveredValidationImport}=await import('./author.mjs');
 const unmerged=(path, stages)=>stages.map(stage=>`100644 ${'a'.repeat(40)} ${stage}\t${path}\0`).join('');
 assert.deepEqual(rebaseConflictEntries(unmerged('tests/obsolete test.py',[1,3])+unmerged('src/removal.py',[1,2])+
   unmerged('src/both.py',[1,2,3])+unmerged('src/added.py',[2,3])),[
@@ -145,6 +145,13 @@ const localBaseline={...unresolved,phase:'prepared',candidate:{head:'candidate',
 assert.deepEqual(authorValidationStatus(localBaseline,'auto'),{status:'baseline',detail:'Same import error'});
 assert.equal(authorAttention(localBaseline,'auto'),null);
 assert.equal(authorValidationStatus({...localBaseline,head:'changed'},'auto'),null);
+const missingDependency={...localBaseline,head:'source',baseSha:'base',candidate:{...localBaseline.candidate,
+  source:'source',base:'base',validation:{testStatus:'baseline',testDetail:"ModuleNotFoundError: No module named 'example_client'"}}};
+assert.equal(recoveredValidationImport(missingDependency),'example_client');
+assert.equal(recoveredValidationImport({...missingDependency,candidate:{...missingDependency.candidate,retriedTestImport:'example_client'}}),null);
+assert.equal(recoveredValidationImport({...missingDependency,head:'new-head'}),null);
+assert.equal(recoveredValidationImport({...missingDependency,candidate:{...missingDependency.candidate,
+  validation:{...missingDependency.candidate.validation,testStatus:'failed'}}}),null);
 const summary={code:1,summary:['FAILED tests/test_example.py::test_one - ValueError: example']};
 assert.equal(samePytestFailure(summary,{...summary}),true);
 assert.equal(samePytestFailure(summary,{...summary,summary:[...summary.summary,'FAILED tests/test_new.py::test_two']}),false);

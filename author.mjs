@@ -1078,6 +1078,26 @@ function actionFingerprint(pr) {
 const authorPushLimitReached = (pr,limit=settings().authorAutoPushLimit) => (pr.autoCount||0)>=limit;
 const authorHold = (pr, kind, detail = '') => ({kind,detail,fingerprint:actionFingerprint(pr)});
 const legacyTestError = pr => /^本机 UT 未通过 · /.test(pr.intervention?.detail || pr.error || pr.lastAction || '');
+export function recoveredValidationImport(pr) {
+  const candidate=pr.candidate;
+  if (pr.phase!=='prepared' || !candidate?.head || candidate.source!==pr.head || candidate.base!==pr.baseSha ||
+      candidate.manualPatch || candidate.protectedChange) return null;
+  const validation=candidate.validation;
+  if (!['unavailable','baseline'].includes(validation?.testStatus)) return null;
+  const missing=validation.missingTestImport ||
+    validation.testDetail?.match(/ModuleNotFoundError: No module named ['"]([\w.]+)['"]/)?.[1];
+  const module=missing?.split('.')[0];
+  return module && /^[A-Za-z_]\w*$/.test(module) && candidate.retriedTestImport!==module ? module : null;
+}
+
+async function authorValidationReady(pr) {
+  const module=recoveredValidationImport(pr);
+  if (!module) return false;
+  const env=validatorEnv(pr.candidate.directory,[],{});
+  return run('python3',['-I','-c','import importlib.util, sys; sys.exit(importlib.util.find_spec(sys.argv[1]) is None)',module],
+    {env,timeout:5000}).then(()=>true,()=>false);
+}
+
 export function authorValidationStatus(pr,mode) {
   if (mode==='auto' && !pr.paused && !pr.protectedIntent && pr.canPush && !authorPushLimitReached(pr) &&
       ['needs','error'].includes(pr.phase) && legacyTestError(pr)) return {status:'retry'};
@@ -1269,6 +1289,26 @@ export async function runAuthor(id, action, automatic = false) {
       await pushCandidate(pr,pr.candidate,automatic);
       return;
     }
+    if (action==='revalidate') {
+      const module=recoveredValidationImport(pr);
+      if (!module) return;
+      const candidate=pr.candidate;
+      if (await git(candidate.directory,['rev-parse','HEAD'])!==candidate.head ||
+          await git(candidate.directory,['status','--porcelain'])) throw Error('候选工作区发生了变化');
+      const changed=await checkCommitted(candidate.directory,candidate.base);
+      const retry={...candidate,retriedTestImport:module};
+      set(id,{phase:'working',candidate:retry,error:'',intervention:null});
+      const validation=await validateOwn(pr,candidate.directory,changed,candidate.base);
+      const verified={...retry,validation};
+      const verifiedLocally=!locallyUnverified(validation);
+      set(id,{phase:'prepared',candidate:verified,
+        ...(verifiedLocally?{pushRetry:{head:verified.head,attempts:0,at:0}}:{})});
+      if (verifiedLocally) {
+        log('自己的 PR 候选补丁已重新验证',id);
+        if (editablePhase(pr) && settings().authorMode==='auto') await pushCandidate(pr,verified,true);
+      }
+      return;
+    }
     const fingerprint=actionFingerprint(pr);
     set(id,{phase:'working',attempt:fingerprint,nextAttempt:0,error:'',intervention:null});
     const logs=action==='rebase' || pr.ciScopeKnown!==true || !pr.checks.length ? [] : await compareCI(pr,await evidence(pr));
@@ -1350,6 +1390,12 @@ export async function nextAuthor() {
     });
     if (publish) {
       await runAuthor(publish.id,'publish',true).catch(()=>{});
+      return;
+    }
+    for (const pr of pullRequests) {
+      if (!pr.canPush || authorPushLimitReached(pr) || !await authorValidationReady(pr)) continue;
+      if (get('own',pr.id)?.candidate?.head!==pr.candidate.head) continue;
+      await runAuthor(pr.id,'revalidate',true).catch(()=>{});
       return;
     }
     const eligible=pullRequests.filter(pr=>pr.canPush && pr.checked && (['needs','error'].includes(pr.phase) || legacyFetch(pr)) && !authorPushLimitReached(pr) &&

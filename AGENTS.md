@@ -9,6 +9,8 @@
 - Install test dependencies in an isolated environment and set `runtime.pythonPath` in the local Reviewer configuration to the environment's executable directory. An existing `REVIEWER_PYTHON_PATH` environment variable overrides this setting. Restart the service after changing the local configuration and check `/health`.
 - For LMCache distributed tests, importing `pytest` and `torch` is only a prerequisite. In the exact candidate checkout, install the build requirements listed in its `pyproject.toml` and verify that `lmcache.lmcache_native` imports from that checkout. On macOS, activate the validation environment and run `NO_GPU_EXT=1 MAX_JOBS=2 uv pip install --python "$VIRTUAL_ENV/bin/python3" -e . --no-deps --no-build-isolation` with the checkout's pinned Torch version and required runtime dependencies installed. Run the changed test files from that checkout and check the actual pass and skip counts before publishing.
 
+- LMCache QStore tests can fail collection on both the candidate and its base if the validation environment lacks `requests`, which is listed in LMCache's `requirements/client.txt`. Install it in the Python environment selected by Reviewer and rerun the candidate validation. A matching import failure on both revisions does not verify the candidate.
+
 ## Browser verification
 
 - Set `REVIEWER_TEST_CHROME` to an installed Chrome or Chromium executable before running `npm run test:browser`. On macOS with Google Chrome installed system-wide, use `REVIEWER_TEST_CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" npm run test:browser`.
