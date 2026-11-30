@@ -10,6 +10,10 @@
     "setup": "node setup.mjs",
     "start": "node start.mjs",
     "test": "node smoke.mjs",
-    "test:browser": "node test/browser.mjs"
+    "test:browser": "node test/browser.mjs",
+    "test:mongodb": "node --test test/mongo-store.test.mjs"
+  },
+  "dependencies": {
+    "mongodb": "7.9.1"
   }
 }

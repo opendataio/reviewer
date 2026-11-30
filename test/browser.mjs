@@ -27,6 +27,7 @@ try {
   await new Promise(resolve=>portFinder.close(resolve));
   process.env.REVIEWER_STATE=temp;
   process.env.REVIEWER_CONFIG=join(temp,'config.json');
+  process.env.REVIEWER_STORAGE='sqlite';
   const config=JSON.parse(await readFile(new URL('../config.example.json',import.meta.url),'utf8'));
   const repo='example/project';
   config.runtime.port=port;

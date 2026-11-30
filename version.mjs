@@ -9,7 +9,7 @@ const stamp='.reviewer-version.json';
 const commitHash=/^[a-f0-9]{40}$/;
 const githubRepo=/^[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+$/;
 const validCommit=entry=>commitHash.test(entry?.commit) && Number.isFinite(Date.parse(entry?.committedAt));
-const runtimeFile=/^(?:[\w-]+\.mjs|package\.json|(?:public|schemas)\/[\w.-]+)$/;
+const runtimeFile=/^(?:[\w-]+\.mjs|package(?:-lock)?\.json|(?:public|schemas)\/[\w.-]+)$/;
 const digest=async (directory,file)=>createHash('sha256').update(await readFile(join(directory,file))).digest('hex');
 
 export async function deployedRelease(directory=root) {
