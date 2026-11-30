@@ -21,7 +21,8 @@ export async function deployedRelease(directory=root) {
     }
     const recent=Array.isArray(history) && history[0]?.commit===commit
       ? history.slice(0,20).filter(entry=>validCommit(entry) && typeof entry.subject==='string')
-        .map(({commit,committedAt,subject})=>({commit,committedAt,subject:subject.slice(0,300)}))
+        .map(({commit,committedAt,subject,committer})=>({commit,committedAt,subject:subject.slice(0,300),
+          ...(typeof committer==='string' && committer.trim()?{committer:committer.trim().slice(0,150)}:{})}))
       : [];
     return {version:{commit,committedAt},history:recent,repository:githubRepo.test(repository)?repository:null};
   } catch { return null; }
@@ -31,10 +32,10 @@ if (process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)
   const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8'});
   git('diff','--quiet','HEAD','--');
   const [commit,committedAt]=git('show','-s','--format=%H%n%cI','HEAD').trim().split('\n');
-  const history=git('log','--first-parent','-n20','-z','--format=%H%x00%cI%x00%s','HEAD').split('\0');
+  const history=git('log','--first-parent','-n20','-z','--format=%H%x00%cI%x00%s%x00%cn','HEAD').split('\0');
   const entries=[];
-  for (let i=0;i+2<history.length;i+=3) {
-    entries.push({commit:history[i],committedAt:history[i+1],subject:history[i+2]});
+  for (let i=0;i+3<history.length;i+=4) {
+    entries.push({commit:history[i],committedAt:history[i+1],subject:history[i+2],committer:history[i+3]});
   }
   let repository=null;
   try {

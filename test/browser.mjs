@@ -120,6 +120,10 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   const {history,repository}=updateState.updateLog;
   assert.equal(await evaluate("document.querySelectorAll('.update-log li').length"),history.length);
   if (history.length) {
+    if (history[0].committer) {
+      assert.equal(await evaluate("document.querySelector('.update-log [data-committer]').textContent"),history[0].committer);
+      assert.match(await evaluate("document.querySelector('.update-log li .description').textContent"),/Committer/);
+    }
     assert.equal(history[0].commit,health.version.commit);
     assert.equal(await evaluate("document.querySelector('.update-log li strong').textContent"),history[0].subject);
     assert.match(await evaluate("document.querySelector('.update-log li time').textContent"),/GMT\+8$/);

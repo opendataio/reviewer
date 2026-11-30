@@ -516,7 +516,8 @@ function updatesPage() {
   const rows=(updateLog?.history || []).map(entry=>`<li>
     <time datetime="${escape(entry.committedAt)}" data-no-translate>${escape(commitTime(entry.committedAt))}</time>
     <div><strong data-no-translate>${escape(entry.subject)}</strong>
-    <div class="description">${commitLink(entry.commit)}</div></div>
+    <div class="description">${commitLink(entry.commit)}${entry.committer
+      ? ` · 提交者 <span data-committer data-no-translate>${escape(entry.committer)}</span>` : ''}</div></div>
   </li>`).join('');
   return hero('更新记录','查看当前部署包含的最近提交。')+
     `<section class="panel"><div class="panel-heading"><h2>本机运行版本</h2>
