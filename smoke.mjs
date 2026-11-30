@@ -848,6 +848,7 @@ try {
   }
   assert.ok(health?.ok);
   const result=await fetch(base+'/api/state').then(x=>x.json());
+  assert.deepEqual(result.storageTarget,{engine:'sqlite',target:'reviewer.sqlite',hosts:[]});
   assert.equal(result.config.days,defaults.days);
   assert.equal(result.config.reviewMode,'running');
   assert.equal(result.config.mode,'auto');

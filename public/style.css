@@ -22,7 +22,10 @@ nav b { margin-left:auto; font-weight:650; font-size:11px; color:#afdfca; }
 .sidebar-footer>span { width:7px; height:7px; margin-top:4px; border-radius:50%; background:#88d5b1; }
 main { min-width:0; }
 .top { min-height:68px; border-bottom:1px solid var(--line); background:var(--surface); padding:10px 33px; display:flex; align-items:center; justify-content:space-between; gap:10px; }
-.app-version { color:var(--muted); font-size:12px; margin:10px clamp(14px,3vw,33px) 0; line-height:1.55; }
+.workspace-meta { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 18px; color:var(--muted); font-size:12px; margin:10px clamp(14px,3vw,33px) 0; line-height:1.55; overflow-wrap:anywhere; }
+.workspace-meta:not(:has(> :not([hidden]))) { display:none; }
+.storage-status strong { color:var(--ink); margin-inline-end:5px; }
+.storage-target { overflow-wrap:anywhere; }
 .breadcrumb { color:var(--muted); font-size:13px; white-space:nowrap; }
 .breadcrumb span { display:inline-block; margin:0 7px; color:#8fa29e; }
 .breadcrumb strong { color:var(--ink); }

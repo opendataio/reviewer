@@ -1,7 +1,9 @@
 const phrases = {
+  '当前存储':'Current storage','本地 SQLite':'Local SQLite','存储状态未确认':'Storage status unverified',
+  '存储目标未知':'Storage target unknown',
   'GitHub 私有备份仓库':'Private GitHub backup repository',
   '留空使用当前 GitHub 账号下的 reviewer_cfg。首次备份时会创建缺少的个人仓库。':'Leave blank to use reviewer_cfg under your GitHub account. The first backup creates a missing repository under your account.',
-  '备份包含选中的共享配置。账号凭证和运行记录保存在本机。':'Backups include the selected shareable settings. Credentials and activity history stay local.',
+  '备份包含选中的共享配置。账号凭证保存在本机，运行记录由当前存储保存。':'Backups include the selected shareable settings. Credentials stay local, and activity history uses the current storage.',
   '保存备份地址':'Save backup repository','备份到 GitHub':'Back up to GitHub','从 GitHub 恢复':'Restore from GitHub',
   '勾选内容将替换仓库中的当前备份。历史版本保留在 GitHub 提交记录中。':'Selected items replace the current backup. Previous versions are available in the GitHub commit history.',
   '备份选中的配置':'Back up selected configuration','已保存备份地址':'Backup repository saved',

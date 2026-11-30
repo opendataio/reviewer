@@ -133,6 +133,7 @@ test('SQLite default and MongoDB persistence, ordering, rollback, and failed wri
     }
     assert.equal(health?.storage,'mongodb');
     const snapshot = await fetch(base+'/api/state').then(response=>response.json());
+    assert.deepEqual(snapshot.storageTarget,{engine:'mongodb',target:'reviewer.records',hosts:[host]});
     async function changeTheme() {
       return fetch(base+'/api/preferences', {method:'POST', headers:{
         'Content-Type':'application/json', 'X-Reviewer-Token':snapshot.nonce,

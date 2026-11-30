@@ -19,7 +19,8 @@ async function load() {
   if (snapshot.some(row => typeof row.bucket !== 'string' || typeof row.id !== 'string' ||
       typeof row.value !== 'string' || !Number.isSafeInteger(row.sequence) || row.sequence < 1))
     return {error:'MongoDB reviewer.records contains records with an invalid storage format.'};
-  return {records:snapshot};
+  const {srvHost, hosts} = client.options;
+  return {records:snapshot, target:records.namespace, hosts:srvHost ? [srvHost] : hosts.map(String)};
 }
 
 async function commit(changes) {

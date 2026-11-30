@@ -111,6 +111,7 @@ async function refresh(force = false) {
     if (requestId<appliedSnapshot) return;
     appliedSnapshot=requestId;
     connectionStatus.hidden=false;
+    updateStorageStatus();
     throw error;
   }
   if (requestId<appliedSnapshot) return;
@@ -136,6 +137,7 @@ async function refresh(force = false) {
   } else if (drawer.open && drawer.dataset.own && JSON.stringify(previous?.own)!==JSON.stringify(state.own)) {
     authorDetail(drawer.dataset.own);
   }
+  updateStorageStatus();
 }
 function loadPreferences(prefs) {
   if (!prefs) return;
@@ -173,6 +175,21 @@ function leaveLinkedSearch() {
   for (const key of ['view','result','q']) url.searchParams.delete(key);
   history.replaceState(history.state,'',url);
 }
+function updateStorageStatus() {
+  const status=document.querySelector('#storage-status');
+  status.hidden=!state && connectionStatus.hidden;
+  const storage=state?.storageTarget;
+  let detail=translate('存储目标未知');
+  if (!connectionStatus.hidden) detail=translate('存储状态未确认');
+  else if (storage?.engine==='sqlite') detail=translate('本地 SQLite')+' · '+storage.target;
+  else if (storage?.engine==='mongodb') {
+    const name=storage.hosts.some(host=>/\.mongodb\.net(?::\d+)?$/i.test(host))?'MongoDB Atlas':'MongoDB';
+    detail=[name,storage.target,...storage.hosts].join(' · ');
+  }
+  for (const target of document.querySelectorAll('[data-storage-target]')) {
+    if (target.textContent!==detail) target.textContent=detail;
+  }
+}
 function display() {
   document.querySelector('#workspace-title').textContent=state?.workspaceTitle?.[language] || '';
   const versionLabel=document.querySelector('#app-version');
@@ -191,6 +208,7 @@ function display() {
   const themeButton=document.querySelector('[data-action=theme]');
   themeButton.setAttribute('aria-label',theme==='dark'?'切换浅色主题':'切换深色主题');
   setLanguage(language);
+  updateStorageStatus();
   displayLanguage(document.body);
   if (state && active==='reviewDay') updateReviewDayCharts();
 }
@@ -561,6 +579,8 @@ function settingsPage() {
     ['WorkBuddy', '本机 MCP 可读取队列和画像，支持提交反馈'],
   ];
   return hero('连接与设置','设置更改后自动保存并立即生效。') +
+    `<section class="panel"><div class="panel-heading"><h2>当前存储</h2></div>
+    <div class="connection"><code class="storage-target" data-storage-target></code></div></section>` +
     `<section class="panel"><div class="panel-heading"><h2>共享配置</h2></div>
     <div class="form">
       <p class="description">把项目规则、审查设置和画像规则分享给同事。同事在自己的 Reviewer 中导入，再连接自己的账号。</p>
@@ -571,7 +591,7 @@ function settingsPage() {
         <small>留空使用当前 GitHub 账号下的 reviewer_cfg。首次备份时会创建缺少的个人仓库。</small>
         <input name="repo" value="${escape(state.configBackup?.repo || '')}" placeholder="${escape(status.login?status.login+'/reviewer_cfg':'owner/repo')}">
       </label>
-      <small>备份包含选中的共享配置。账号凭证和运行记录保存在本机。</small>
+      <small>备份包含选中的共享配置。账号凭证保存在本机，运行记录由当前存储保存。</small>
       <div class="actions"><button type="submit" class="button">保存备份地址</button>
         ${action('备份到 GitHub','config-backup-open')}${action('从 GitHub 恢复','config-backup-restore')}</div>
     </form></section>` +

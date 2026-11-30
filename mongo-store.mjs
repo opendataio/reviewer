@@ -31,7 +31,7 @@ export function openMongoStore(uri) {
     const response = receiveMessageOnPort(port1)?.message;
     if (!response || response.error)
       throw fail(response?.error ?? 'MongoDB storage response was unavailable.');
-    return response.records;
+    return response;
   }
 
   return {

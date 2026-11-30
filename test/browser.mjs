@@ -109,6 +109,7 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   await send('Emulation.setTimezoneOverride',{timezoneId:'America/Los_Angeles'});
   await send('Page.navigate',{url:base});
   await until(()=>evaluate("document.querySelector('.assigned-table .pr-title')?.textContent"));
+  assert.match(await evaluate("document.querySelector('#storage-status').innerText"), /Current storage.*Local SQLite · reviewer\.sqlite/);
   const versionText=await evaluate("document.querySelector('#app-version').textContent");
   if (health.version) {
     assert.match(versionText,new RegExp('^Commit '+health.version.commit.slice(0,12)+' .*GMT\\+8$'));
@@ -432,6 +433,7 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   assert.ok(approvalRows.some(row=>/Ordinary Slack DM.*Slack direct message.*Fixture workspace/s.test(row)),JSON.stringify(approvalRows));
   await send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:temp});
   await evaluate("document.querySelector('[data-tab=settings]').click()");
+  await until(()=>evaluate("document.querySelector('.storage-target')?.textContent==='Local SQLite · reviewer.sqlite'"));
   const pushLimitInput='document.querySelector("[name=authorAutoPushLimit]")';
   assert.equal(await evaluate(pushLimitInput+'.value'),'10');
   assert.match(await evaluate(pushLimitInput+'.closest("label").textContent'),/Automatic push limit per PR/);

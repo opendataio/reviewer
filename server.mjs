@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { randomBytes, createHash } from 'node:crypto';
-import { get, list, put, record, del, log, settings, time, storage, storageFailure } from './store.mjs';
+import { get, list, put, record, del, log, settings, time, storage, storageFailure, storageTarget } from './store.mjs';
 import { status, poll, nextReview, nextReviewMaintenance, activeReviews, enqueueManual, regenerate, publish, saveDraft, saveFeedback, confirmHumanComment, learningProposalVisible, learn, onSlack } from './review.mjs';
 import { actorIgnored, cleanVipNames, saveIdentity, removeIdentity, recentSlackProfiles, refreshSlackProfiles } from './identity.mjs';
 import { checkedProject, projectAllowed } from './projects.mjs';
@@ -95,7 +95,7 @@ function snapshot() {
   });
   const budget=quota();
   const {scheduled,deferred,retrying}=reviewQueue(budget);
-  return { nonce, config, configBackup:backupSettings(), codexModels, workspaceTitle:runtime.workspaceTitle, quotaTimeZone:runtime.quotaTimeZone, version,
+  return { nonce, config, configBackup:backupSettings(), codexModels, workspaceTitle:runtime.workspaceTitle, quotaTimeZone:runtime.quotaTimeZone, version, storageTarget,
     updateLog:{history:release?.history || [],repository:release?.repository ?? null}, status,
     pullRequests, drafts, own, authorStatus, reviewDay:reviewDaySnapshot(), assigned:assignedPRSnapshot(),
     identities:list('identity'), slackSeen:recentSlackProfiles(),

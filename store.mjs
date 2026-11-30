@@ -13,15 +13,20 @@ delete process.env.REVIEWER_MONGODB_URI;
 const mongo = storage === 'mongodb'
   ? (await import('./mongo-store.mjs')).openMongoStore(mongoURI)
   : null;
+const sqliteFile = 'reviewer.sqlite';
 mkdirSync(stateDir, { recursive: true, mode: 0o700 });
-const db = new DatabaseSync(mongo ? ':memory:' : stateDir + '/reviewer.sqlite');
+const db = new DatabaseSync(mongo ? ':memory:' : stateDir + '/' + sqliteFile);
 if (!mongo) db.exec('PRAGMA journal_mode = WAL');
 db.exec(`
 CREATE TABLE IF NOT EXISTS records (bucket TEXT, id TEXT, value TEXT NOT NULL, PRIMARY KEY (bucket, id));`);
+let mongoTarget;
 if (mongo) {
+  const {records, target, hosts} = mongo.load();
+  mongoTarget = {engine:storage, target, hosts};
   const insert = db.prepare('INSERT INTO records (rowid, bucket, id, value) VALUES (?, ?, ?, ?)');
-  for (const {sequence, bucket, id, value} of mongo.load()) insert.run(sequence, bucket, id, value);
+  for (const {sequence, bucket, id, value} of records) insert.run(sequence, bucket, id, value);
 }
+export const storageTarget = mongoTarget ?? {engine:storage, target:sqliteFile, hosts:[]};
 const getRow = db.prepare('SELECT value FROM records WHERE bucket = ? AND id = ?');
 const rows = db.prepare('SELECT value FROM records WHERE bucket = ? ORDER BY rowid DESC');
 const saveRow = db.prepare(`INSERT INTO records VALUES (?, ?, ?)
