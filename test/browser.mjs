@@ -436,6 +436,11 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   assert.match(await evaluate(pushLimitInput+'.closest("label").textContent'),/Automatic push limit per PR/);
   await evaluate(`(() => { const input=${pushLimitInput}; input.value='12'; input.dispatchEvent(new Event('change',{bubbles:true})); })()`);
   await until(async()=>settings().authorAutoPushLimit===12);
+  await evaluate("document.querySelector('[data-action=config-backup-open]').click()");
+  await until(()=>evaluate("document.querySelector('[data-form=config-backup-save] [type=submit]')?.textContent==='Back up selected configuration'"));
+  await evaluate("document.querySelector('[data-action=config-select][data-id=none]').click()");
+  assert.equal(await evaluate("document.querySelector('[data-form=config-backup-save] [type=submit]').disabled"),true);
+  await evaluate("document.querySelector('#detail [data-action=close]').click()");
   await evaluate("document.querySelector('[data-action=config-export]').click()");
   await until(()=>evaluate("document.querySelector('[data-form=config-download]')?.isConnected"));
   await evaluate("document.querySelector('[data-action=config-select][data-id=none]').click()");

@@ -57,6 +57,12 @@ Open **Connections & Settings → Share configuration → Export configuration**
 
 Each teammate connects their own accounts and enables any automation they want. The file excludes credentials, identity mappings, PR history, personal Review Day and Jira destinations, machine-specific runtime settings, and automation permissions. Profile rules and VIP names are visible in the file, so review it before sharing.
 
+### Back up settings to a private GitHub repository
+
+In **Connections & Settings → Share configuration**, choose **Back up to GitHub**, select what to include, and confirm. Reviewer uses the GitHub CLI account and creates a private `reviewer_cfg` repository under that account on the first backup if needed. Set **Private GitHub backup repository** to an `owner/repo` name or a GitHub repository URL to use a different destination. A custom destination owned by someone else must already exist and grant your account access. Reviewer requires private visibility.
+
+Each backup saves `reviewer-settings.json` on the default branch. Saving a different selection replaces the current file and GitHub retains the previous commits. **Restore from GitHub** opens the backup in the same selective import preview as a local file. The backup contains the same portable settings as a JSON export.
+
 ## PR queue
 
 - A direct GitHub mention in a PR body or comment can add it to the queue. Tracked PRs are updated when authors reply, push changes, or request another review. Use **Add a PR** to add one by URL or `owner/repo#123`. With a single project selected, a PR number is enough.

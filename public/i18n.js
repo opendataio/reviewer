@@ -1,4 +1,18 @@
 const phrases = {
+  'GitHub 私有备份仓库':'Private GitHub backup repository',
+  '留空使用当前 GitHub 账号下的 reviewer_cfg。首次备份时会创建缺少的个人仓库。':'Leave blank to use reviewer_cfg under your GitHub account. The first backup creates a missing repository under your account.',
+  '备份包含选中的共享配置。账号凭证和运行记录保存在本机。':'Backups include the selected shareable settings. Credentials and activity history stay local.',
+  '保存备份地址':'Save backup repository','备份到 GitHub':'Back up to GitHub','从 GitHub 恢复':'Restore from GitHub',
+  '勾选内容将替换仓库中的当前备份。历史版本保留在 GitHub 提交记录中。':'Selected items replace the current backup. Previous versions are available in the GitHub commit history.',
+  '备份选中的配置':'Back up selected configuration','已保存备份地址':'Backup repository saved',
+  '已备份到 GitHub':'Backed up to GitHub','GitHub 备份已是最新':'GitHub backup is up to date','已将配置备份到 GitHub':'Backed up configuration to GitHub',
+  '请输入 GitHub 仓库地址':'Enter a GitHub repository address.',
+  '找不到备份仓库，或当前账号没有访问权限':'Backup repository not found or inaccessible to the connected account.',
+  '配置备份仅支持 GitHub 私有仓库':'Configuration backups require a private GitHub repository.',
+  '备份地址已更改，请重新打开备份':'The backup target changed. Reopen the backup form.',
+  '无法读取 GitHub 配置备份':'The GitHub configuration backup could not be read.',
+  '仓库中没有 Reviewer 配置备份':'This repository has no Reviewer configuration backup.',
+
   '共享配置':'Share configuration','导出配置':'Export configuration','导入配置':'Import configuration',
   '把项目规则、审查设置和画像规则分享给同事。同事在自己的 Reviewer 中导入，再连接自己的账号。':'Share project, review, and profile rules. Your teammate can import them into their Reviewer and connect their own accounts.',
   '选择 Reviewer JSON 文件':'Choose a Reviewer JSON file','预览配置':'Preview configuration','确认导入':'Confirm import',

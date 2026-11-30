@@ -565,7 +565,16 @@ function settingsPage() {
     <div class="form">
       <p class="description">把项目规则、审查设置和画像规则分享给同事。同事在自己的 Reviewer 中导入，再连接自己的账号。</p>
       <div class="actions">${action('导出配置','config-export')}${action('导入配置','config-picker')}</div>
-    </div></section>` +
+    </div>
+    <form class="form" data-form="config-backup-settings">
+      <label>GitHub 私有备份仓库
+        <small>留空使用当前 GitHub 账号下的 reviewer_cfg。首次备份时会创建缺少的个人仓库。</small>
+        <input name="repo" value="${escape(state.configBackup?.repo || '')}" placeholder="${escape(status.login?status.login+'/reviewer_cfg':'owner/repo')}">
+      </label>
+      <small>备份包含选中的共享配置。账号凭证和运行记录保存在本机。</small>
+      <div class="actions"><button type="submit" class="button">保存备份地址</button>
+        ${action('备份到 GitHub','config-backup-open')}${action('从 GitHub 恢复','config-backup-restore')}</div>
+    </form></section>` +
     `<section class="panel"><div class="panel-heading"><h2>应用连接</h2></div><div class="connections">
     ${items.map(([name,desc])=>`<div class="connection"><h3>${name}</h3><p>${escape(desc)}</p><div class="actions connection-actions">${action('连接指南','connection',name)}</div></div>`).join('')}</div></section>
     <section class="panel"><div class="panel-heading"><h2>跟进规则</h2></div>
@@ -614,7 +623,11 @@ function configurationImport() {
     <div class="actions"><button class="button primary">预览配置</button></div></form>`);
 }
 
-function configurationChoices(file, importing, fileName='') {
+function configurationChoices(file, importing, fileName='', destination) {
+  const backingUp=destination!==undefined;
+  const kind=importing?'config-import':backingUp?'config-backup-save':'config-download';
+  const title=importing?'预览配置':backingUp?'备份到 GitHub':'导出配置';
+  const submitLabel=importing?'确认导入':backingUp?'备份选中的配置':'下载选中的配置';
   const choice=(name,value,label)=>`<label class="check"><input type="checkbox" name="${name}" value="${value}" checked>${label}</label>`;
   const group=(title,rows)=>rows.length?`<fieldset><legend>${title}</legend>${rows.join('')}</fieldset>`:'';
   const values=shareableSettings.filter(([key])=>Object.hasOwn(file.settings,key)).map(([key,label])=>{
@@ -624,14 +637,14 @@ function configurationChoices(file, importing, fileName='') {
   });
   const projects=file.projects.map(({repo},index)=>choice('project',index,`<span data-no-translate>${escape(repo)}</span>`));
   const rules=file.rules.map(({category,text},index)=>choice('rule',index,`<span data-no-translate><strong>${escape(category)}</strong> · ${escape(text)}</span>`));
-  openDrawer(importing?'预览配置':'导出配置',fileName?`<p class="description" data-no-translate>${escape(fileName)}</p>`:'',
-    `<form class="form config-selection" data-form="${importing?'config-import':'config-download'}">
-      <p class="description">${importing?'只导入勾选的内容。重复的画像规则只保留一条。':'只导出勾选的内容。'}</p>
+  openDrawer(title,fileName?`<p class="description" data-no-translate>${escape(fileName)}</p>`:'',
+    `<form class="form config-selection" data-form="${kind}" data-destination="${escape(destination || '')}">
+      <p class="description">${importing?'只导入勾选的内容。重复的画像规则只保留一条。':backingUp?'勾选内容将替换仓库中的当前备份。历史版本保留在 GitHub 提交记录中。':'只导出勾选的内容。'}</p>
       <div class="actions">${action('全选','config-select','all')}${action('取消全选','config-select','none')}</div>
       ${group('设置',values)}${group('项目',projects)}${group('画像规则',rules)}
       ${file.modelAvailable===false?`<div class="notice" data-config-model-warning>当前设备没有文件中指定的模型或思考深度，将保留现有模型设置。</div>`:''}
       <details><summary>查看全部配置内容</summary><pre class="config-preview" data-no-translate>${escape(JSON.stringify({settings:file.settings,projects:file.projects,rules:file.rules},null,2))}</pre></details>
-      <div class="actions"><button type="submit" class="button primary">${importing?'确认导入':'下载选中的配置'}</button>
+      <div class="actions"><button type="submit" class="button primary">${submitLabel}</button>
       ${importing?action('选择其他文件','config-picker'):''}</div></form>`);
   configFile=file;
   updateConfigurationChoices(drawer.querySelector('.config-selection'));
@@ -1497,9 +1510,17 @@ document.addEventListener('click', async event => {
   if (name==='identity-new') { editIdentity('',id); return; }
   button.disabled = true;
   try {
-    if (name==='config-export') {
+    if (name==='config-export' || name==='config-backup-open') {
       await settingsWrites.catch(()=>{});
-      configurationChoices(await request(name,{}),false);
+      const file=await request('config-export',{});
+      const destination=state.configBackup?.repo || '';
+      if (name==='config-export') configurationChoices(file,false);
+      else configurationChoices(file,false,destination || (state.status.login?state.status.login+'/reviewer_cfg':'reviewer_cfg'),destination);
+      return;
+    }
+    if (name==='config-backup-restore') {
+      const {file,repo}=await request(name,{});
+      configurationChoices(file,true,repo+'/reviewer-settings.json');
       return;
     }
     if (name==='review-day-report') {
@@ -1835,6 +1856,21 @@ document.addEventListener('submit',async event => {
   const {form:kind,id,version} = form.dataset;
   button.disabled = true;
   try {
+    if (kind==='config-backup-settings') {
+      const saved=await request(kind,{repo:data.get('repo')});
+      form.elements.repo.value=saved.repo;
+      await refresh(true);
+      toast('已保存备份地址');
+      return;
+    }
+    if (kind==='config-backup-save') {
+      const file=selectedConfiguration(configFile,data);
+      const result=await request(kind,{file,destination:form.dataset.destination});
+      if (drawer.contains(form)) drawer.close();
+      await refresh(true);
+      toast(translate(result.changed?'已备份到 GitHub':'GitHub 备份已是最新')+' · '+result.repo);
+      return;
+    }
     if (kind==='config-preview') {
       const file=data.get('preset');
       if (file.size>256000) throw Error('配置文件过大');

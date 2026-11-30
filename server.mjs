@@ -23,6 +23,7 @@ import { codexModels } from './model-options.mjs';
 import { mobileServe, port, reviewDayPolicy, runtime } from './local-config.mjs';
 import { seriesNames } from './public/review-day-charts.js';
 import { configTransferLimit, exportConfiguration, importConfiguration } from './config-transfer.mjs';
+import { backupSettings, saveBackupSettings, saveGitHubBackup, previewGitHubBackup } from './config-backup.mjs';
 import { deployedRelease } from './version.mjs';
 import { reviewerComments, correctReviewerComment } from './review.mjs';
 
@@ -92,7 +93,7 @@ function snapshot() {
   });
   const budget=quota();
   const {scheduled,deferred,retrying}=reviewQueue(budget);
-  return { nonce, config, codexModels, workspaceTitle:runtime.workspaceTitle, quotaTimeZone:runtime.quotaTimeZone, version,
+  return { nonce, config, configBackup:backupSettings(), codexModels, workspaceTitle:runtime.workspaceTitle, quotaTimeZone:runtime.quotaTimeZone, version,
     updateLog:{history:release?.history || [],repository:release?.repository ?? null}, status,
     pullRequests, drafts, own, authorStatus, reviewDay:reviewDaySnapshot(), assigned:assignedPRSnapshot(),
     identities:list('identity'), slackSeen:recentSlackProfiles(),
@@ -123,6 +124,13 @@ async function requestReviewDayReport(manual=false) {
   if (manual && !task) throw Error('报告窗口尚未开始');
 }
 async function route(action, input) {
+  if (action==='config-backup-settings') return saveBackupSettings(input.repo);
+  if (action==='config-backup-restore') return previewGitHubBackup();
+  if (action==='config-backup-save') {
+    const result=await saveGitHubBackup(input.file,input.destination);
+    if (result.changed) log('已将配置备份到 GitHub');
+    return result;
+  }
   if (action==='config-export') return exportConfiguration();
   if (action==='config-preview') return importConfiguration(input);
   if (action==='config-import') {
@@ -428,7 +436,7 @@ async function handleRequest(req, res, remote) {
       ((remote || req.headers.origin) && req.headers.origin!==origin)) return send(res, 403, { error: '请求无权操作' });
   try {
     if (remote && ['/api/review-day-report-receipt','/api/ci-jira-receipt','/api/slack-replay'].includes(url.pathname)) return send(res,403,{error:'仅允许本机入口'});
-    const output=await route(url.pathname.slice(5), await body(req,['/api/config-preview','/api/config-import'].includes(url.pathname)?configTransferLimit:undefined));
+    const output=await route(url.pathname.slice(5), await body(req,['/api/config-preview','/api/config-import','/api/config-backup-save'].includes(url.pathname)?configTransferLimit:undefined));
     return send(res, 200, output ?? { ok: true });
   } catch (error) { return send(res, 400, { error: error.message }); }
 }

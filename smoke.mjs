@@ -663,6 +663,38 @@ if (editTargets[endpoint]) {
   console.log(JSON.stringify(saved(comment)));
   process.exit(0);
 }
+const backupRepo='viewer/reviewer_cfg';
+const backupRoot='repos/'+backupRepo;
+const backupFile=backupRoot+'/contents/reviewer-settings.json';
+const created=${JSON.stringify(temporary)}+'/backup-created';
+const backup=${JSON.stringify(temporary)}+'/backup-json';
+const missing=()=>{console.error('gh: Not Found (HTTP 404)');process.exit(1);};
+const backupInfo={id:110,full_name:backupRepo,private:true,visibility:'private',default_branch:'main'};
+if (endpoint==='repos/other/public-backup') {
+  console.log(JSON.stringify({...backupInfo,full_name:'other/public-backup',private:false,visibility:'public'}));
+  process.exit(0);
+}
+if (endpoint===backupRoot || endpoint==='user/repos' || endpoint===backupFile || endpoint===backupFile+'?ref=main') {
+  if (endpoint==='user/repos') {
+    const input=JSON.parse(readFileSync(0,'utf8'));
+    if (input.name!=='reviewer_cfg'||input.private!==true||input.auto_init!==true) process.exit(1);
+    writeFileSync(created,'yes');
+  }
+  if (!existsSync(created)) missing();
+  if (endpoint===backupFile) {
+    if (!process.argv.includes('PUT')) process.exit(1);
+    const input=JSON.parse(readFileSync(0,'utf8'));
+    if (input.branch!=='main'||input.sha!==(existsSync(backup)?'test-sha':undefined)) process.exit(1);
+    writeFileSync(backup,Buffer.from(input.content,'base64'));
+  }
+  if (endpoint===backupFile+'?ref=main') {
+    if (!existsSync(backup)) missing();
+    const content=readFileSync(backup);
+    console.log(JSON.stringify({type:'file',path:'reviewer-settings.json',encoding:'base64',
+      size:content.length,sha:'test-sha',content:content.toString('base64')}));
+  } else console.log(JSON.stringify(backupInfo));
+  process.exit(0);
+}
 const data={
   graphql:{data:{viewer:{login:'viewer'}}},
   'repos/${repo}/pulls/1':{user:{login:'viewer'},base:{repo:{private:false}}},
@@ -951,6 +983,24 @@ try {
   assert.equal((await post('config-import',{...partial,settings:{codexModel:'missing'}})).status,400);
   assert.deepEqual(store.settings(),{...beforePartialImport,authorAutoPushLimit:21});
   checks.push('full and partial settings transfers, validation, project policies and deduplicated profile imports');
+  assert.deepEqual(result.configBackup,{repo:''});
+  assert.equal((await post('config-backup-restore',{})).status,400);
+  assert.equal((await post('config-backup-settings',{repo:'https://example.org/other/backup'})).status,400);
+  const saveBackup=(file,destination='')=>post('config-backup-save',{file,destination});
+  const cloud={...partial,settings:{dailyLimit:33,token:'must stay local'}};
+  assert.deepEqual(await saveBackup(cloud).then(r=>r.json()),{repo:'viewer/reviewer_cfg',changed:true});
+  assert.deepEqual(await saveBackup(cloud).then(r=>r.json()),{repo:'viewer/reviewer_cfg',changed:false});
+  assert.deepEqual(await post('config-backup-restore',{}).then(r=>r.json()),
+    {repo:'viewer/reviewer_cfg',file:{...partial,settings:{dailyLimit:33}}});
+  assert.equal(store.settings().dailyLimit,19);
+  assert.deepEqual(await saveBackup(partial).then(r=>r.json()),{repo:'viewer/reviewer_cfg',changed:true});
+  assert.deepEqual(await post('config-backup-settings',{repo:'https://github.com/other/public-backup.git'}).then(r=>r.json()),
+    {repo:'other/public-backup'});
+  assert.equal((await saveBackup(cloud)).status,400);
+  assert.match((await saveBackup(cloud,'other/public-backup').then(r=>r.json())).error,/仅支持 GitHub 私有仓库/);
+  assert.equal((await post('config-backup-restore',{})).status,400);
+  assert.equal((await post('config-backup-settings',{repo:''})).status,200);
+  checks.push('private GitHub backup creation, filtered contents, SHA updates, restore preview and public repository rejection');
   const csrf=await fetch(base+'/api/review-control',{method:'POST',body:JSON.stringify({mode:'running'})});
   assert.equal(csrf.status,403);
   const front=await fetch(base+'/').then(x=>x.text());
