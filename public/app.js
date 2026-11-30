@@ -4,7 +4,7 @@ const chartModule=await import('/review-day-charts.js').catch(()=>null);
 const content = document.querySelector('#content');
 const drawer = document.querySelector('#detail');
 const connectionStatus = document.querySelector('#connection-status');
-const navNames = {queue:'PR 队列',reviewDay:'Review Day',assigned:'分配给我',approvals:'批准总结',author:'我的 PR',failedCI:'Failed CI',identity:'人物与身份',projects:'项目',profile:'审查画像',activity:'活动记录',settings:'连接与设置'};
+const navNames = {queue:'PR 队列',reviewDay:'Review Day',assigned:'分配给我',approvals:'批准总结',author:'我的 PR',failedCI:'Failed CI',identity:'人物与身份',projects:'项目',profile:'审查画像',activity:'活动记录',updates:'更新记录',settings:'连接与设置'};
 const phases = {checking:'读取中',queued:'等我 Review',ready:'草稿待看',reviewer:'等我 Review',manualReview:'待人工审查',author:'等作者',quiet:'已审查，无评论',
   approved:'已批准',merged:'已合并',paused:'已暂停',ignored:'已忽略',closed:'已关闭',draftPR:'Draft PR',private:'私有仓库',own:'自己的 PR',
   old:'超出时间范围',disabled:'项目已停用',filtered:'人物规则未通过',needs:'等我处理',prepared:'候选已验证',running:'等 CI',watching:'跟进中',
@@ -180,9 +180,7 @@ function display() {
   versionLabel.hidden=!state;
   versionLabel.title=version?.commit || '';
   if (version) {
-    const time=new Intl.DateTimeFormat('en-CA',{timeZone:state.quotaTimeZone,year:'numeric',month:'2-digit',day:'2-digit',
-      hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23',timeZoneName:'shortOffset'});
-    versionLabel.textContent=(language==='en'?'Commit ':'提交 ')+version.commit.slice(0,12)+' · '+time.format(new Date(version.committedAt));
+    versionLabel.textContent=(language==='en'?'Commit ':'提交 ')+version.commit.slice(0,12)+' · '+commitTime(version.committedAt);
   } else versionLabel.textContent=language==='en'?'Deployment version unverified':'部署版本未核验';
   document.documentElement.dataset.theme=theme;
   document.documentElement.lang=language==='en'?'en':'zh-CN';
@@ -501,6 +499,31 @@ function profile() {
     </form>
     ${samples || '<p class="empty">还没有确认过的本人评论。</p>'}</section>
     <section class="panel"><div class="panel-heading"><h2>当前规则</h2></div>${entries || '<p class="empty">目前没有自定义规则。</p>'}</section>`;
+}
+const commitTime=value=>new Intl.DateTimeFormat('en-CA',{
+  timeZone:state.quotaTimeZone,year:'numeric',month:'2-digit',day:'2-digit',
+  hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23',timeZoneName:'shortOffset',
+}).format(new Date(value));
+
+function updatesPage() {
+  const {version,updateLog}=state;
+  const repository=updateLog?.repository;
+  const commitLink=commit=>{
+    const label='<code title="'+escape(commit)+'">'+escape(commit.slice(0,12))+'</code>';
+    const url=repository && github('https://github.com/'+repository+'/commit/'+commit);
+    return url?`<a href="${url}" target="_blank" rel="noreferrer">${label} ↗</a>`:label;
+  };
+  const rows=(updateLog?.history || []).map(entry=>`<li>
+    <time datetime="${escape(entry.committedAt)}" data-no-translate>${escape(commitTime(entry.committedAt))}</time>
+    <div><strong data-no-translate>${escape(entry.subject)}</strong>
+    <div class="description">${commitLink(entry.commit)}</div></div>
+  </li>`).join('');
+  return hero('更新记录','查看当前部署包含的最近提交。')+
+    `<section class="panel"><div class="panel-heading"><h2>本机运行版本</h2>
+    ${version?'<div>'+commitLink(version.commit)+' · <time data-no-translate>'+escape(commitTime(version.committedAt))+'</time></div>':''}</div>
+    ${version?'':'<p class="empty">部署版本未核验</p>'}</section>
+    <section class="panel"><div class="panel-heading"><h2>最近提交</h2></div>
+    ${rows?`<ol class="timeline update-log">${rows}</ol>`:'<p class="empty">当前部署没有提交记录。</p>'}</section>`;
 }
 function activity() {
   const intake=state.intake.map(item=>`<li><time>${when(item.at)}</time><div>${escape(item.repo+'#'+item.number+' · '+item.label+' · '+item.reason)}${item.actor?' · @'+escape(item.actor):''}</div></li>`).join('');
@@ -1222,7 +1245,7 @@ function render() {
   searchRows.clear();
   trackedPRs=new Map(state.pullRequests.map(pr=>[pr.id,pr]));
   searchEvidence=new Map([...state.assigned.rows,...state.reviewDay.rows].map(row=>[row.id,row]));
-  content.innerHTML = ({queue,reviewDay:reviewDayPage,assigned:assignedPage,approvals:approvalsPage,author:authorPage,failedCI:ciIncidentsPage,identity:identityPage,projects:projectPage,profile,activity,settings:settingsPage})[active]();
+  content.innerHTML = ({queue,reviewDay:reviewDayPage,assigned:assignedPage,approvals:approvalsPage,author:authorPage,failedCI:ciIncidentsPage,identity:identityPage,projects:projectPage,profile,activity,updates:updatesPage,settings:settingsPage})[active]();
   applyRowSearch();
   display();
   renderedState=state;

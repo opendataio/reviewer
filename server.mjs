@@ -23,11 +23,12 @@ import { codexModels } from './model-options.mjs';
 import { mobileServe, port, reviewDayPolicy, runtime } from './local-config.mjs';
 import { seriesNames } from './public/review-day-charts.js';
 import { configTransferLimit, exportConfiguration, importConfiguration } from './config-transfer.mjs';
-import { deployedVersion } from './version.mjs';
+import { deployedRelease } from './version.mjs';
 import { reviewerComments, correctReviewerComment } from './review.mjs';
 
 const host = '127.0.0.1:' + port;
-const version = await deployedVersion();
+const release = await deployedRelease();
+const version = release?.version ?? null;
 const nonce = randomBytes(24).toString('hex');
 const background = (task, ...args) => void runBackground(task.name, () => task(...args), (name, error) => {
   const message=String(error?.message || error).split('\n')[0].slice(0,240)
@@ -91,7 +92,8 @@ function snapshot() {
   });
   const budget=quota();
   const {scheduled,deferred,retrying}=reviewQueue(budget);
-  return { nonce, config, codexModels, workspaceTitle:runtime.workspaceTitle, quotaTimeZone:runtime.quotaTimeZone, version, status,
+  return { nonce, config, codexModels, workspaceTitle:runtime.workspaceTitle, quotaTimeZone:runtime.quotaTimeZone, version,
+    updateLog:{history:release?.history || [],repository:release?.repository ?? null}, status,
     pullRequests, drafts, own, authorStatus, reviewDay:reviewDaySnapshot(), assigned:assignedPRSnapshot(),
     identities:list('identity'), slackSeen:recentSlackProfiles(),
     maintenance:list('maintenance').slice(0,20),intake:list('intake').slice(0,100),
@@ -246,7 +248,7 @@ async function route(action, input) {
     const config=settings();
     const update={...config.preferences};
     for (const [key,values] of Object.entries({language:['zh','en'],theme:['light','dark'],
-      view:['queue','reviewDay','assigned','approvals','author','failedCI','profile','identity','projects','activity','settings'],
+      view:['queue','reviewDay','assigned','approvals','author','failedCI','profile','identity','projects','activity','updates','settings'],
       filter:['all','automatic','quotaFree','deferred','retrying','manualReview','oversize','reviewed','running','review','author','paused','complete'],
       ownFilter:['all','needs','failedCI','conflict','prepared','paused','history'],reviewedFilter:['all','sent','quiet','removed'],
       reviewDayGroup:['all','small','approved','autoMerge','removed'],reviewDayMerge:['all','ready','clear','conflicting','unknown','ended'],

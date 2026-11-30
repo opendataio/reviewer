@@ -247,7 +247,9 @@ const phrases = {
 
   '工作台导航':'Workspace navigation','本机服务':'Local service',
   '审查工作台':'Review workspace','工作台':'Workspace','PR 队列':'Review queue','我的 PR':'My PRs',
-  '人物与身份':'People & identities','审查画像':'Review profile','活动记录':'Activity','连接与设置':'Connections & settings',
+  '人物与身份':'People & identities','审查画像':'Review profile','活动记录':'Activity','更新记录':'Update log',
+  '查看当前部署包含的最近提交。':'See recent commits included in this deployment.','本机运行版本':'Running version',
+  '最近提交':'Recent commits','当前部署没有提交记录。':'No commit history for this deployment.','部署版本未核验':'Deployment version unverified','连接与设置':'Connections & settings',
   '立即同步':'Sync now','正在读取工作台…':'Loading workspace…','正在连接 GitHub':'Connecting to GitHub',
   '切换英文':'Switch to English','切换深色主题':'Switch to dark theme','切换浅色主题':'Switch to light theme',
   '读取中':'Loading','等我 Review':'Needs my review','草稿待看':'Draft ready','等作者':'Waiting for author','已批准':'Approved',

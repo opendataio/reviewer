@@ -113,6 +113,22 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
     assert.match(versionText,new RegExp('^Commit '+health.version.commit.slice(0,12)+' .*GMT\\+8$'));
     assert.equal(await evaluate("document.querySelector('#app-version').title"),health.version.commit);
   } else assert.equal(versionText,'Deployment version unverified');
+  const updateState=await (await fetch(base+'/api/state')).json();
+  await evaluate("document.querySelector('[data-tab=updates]').click()");
+  await until(()=>evaluate("document.querySelector('h1')?.textContent==='Update log'"));
+  assert.equal(await evaluate("document.querySelector('[data-tab=updates]').getAttribute('aria-current')"),'page');
+  const {history,repository}=updateState.updateLog;
+  assert.equal(await evaluate("document.querySelectorAll('.update-log li').length"),history.length);
+  if (history.length) {
+    assert.equal(history[0].commit,health.version.commit);
+    assert.equal(await evaluate("document.querySelector('.update-log li strong').textContent"),history[0].subject);
+    assert.match(await evaluate("document.querySelector('.update-log li time').textContent"),/GMT\+8$/);
+    if (repository) assert.equal(await evaluate("document.querySelector('.update-log li a').href"),
+      'https://github.com/'+repository+'/commit/'+health.version.commit);
+  } else assert.match(await evaluate("document.querySelector('#content').textContent"),/No commit history for this deployment/);
+  await until(async()=>((await (await fetch(base+'/api/state')).json()).config.preferences.view==='updates'));
+  await evaluate("document.querySelector('[data-tab=assigned]').click()");
+  await until(()=>evaluate("document.querySelector('.assigned-table .pr-title')?.textContent"));
   const title=()=>evaluate("document.querySelector('.assigned-table .pr-title').textContent");
   assert.match(await evaluate("document.querySelector('.assigned-table tbody tr').cells[6].textContent"),/18:15/);
   await evaluate("document.querySelector('#queue-search').focus()");
@@ -438,7 +454,7 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   assert.equal(settings().mode,config.defaults.mode);
   assert.equal(settings().scan,config.defaults.scan);
   assert.equal(settings().codexModel,config.defaults.codexModel);
-  console.log('PASS: browser filters, PR evidence, review samples, retry queue, Slack request sources, and configuration transfer');
+  console.log('PASS: browser filters, PR evidence, review samples, retry queue, Slack request sources, configuration transfer, and update log');
 } finally {
   socket?.close();
   for (const child of children) {

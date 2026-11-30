@@ -146,7 +146,7 @@ Reviewer compares each failing check with runs on the target branch and other PR
 
 ## Local service and mobile access
 
-The workspace header and `/health` report the running deployment's Git commit and its commit time. From the clean source checkout used for a release, run `node version.mjs /path/to/deployed/reviewer` after copying the release files and before restarting. For a service running directly from the checkout, run `node version.mjs` there. The command verifies the deployed runtime files against the checkout. Reviewer checks those fingerprints at startup and displays an unverified version if the stamp is absent or the files differ, including after a local self-repair.
+The workspace header and `/health` report the running deployment's Git commit and its commit time. **Update log** shows that version and up to 20 recent commits from the same source history, with links when the checkout has a GitHub origin. From the clean source checkout used for a release, run `node version.mjs /path/to/deployed/reviewer` after copying the release files and before restarting. For a service running directly from the checkout, run `node version.mjs` there. The command verifies the deployed runtime files against the checkout. Reviewer checks those fingerprints at startup and displays an unverified version if the stamp is absent or the files differ, including after a local self-repair.
 
 On macOS, set `runtime.launchJob` to the service's LaunchAgent label if you want the app to reconnect or recover it through LaunchAgent. An optional external watchdog can check `/health`. The maintenance script supports candidate syntax checks and a smoke test, with rollback if deployment fails.
 
