@@ -409,7 +409,36 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   await evaluate("document.querySelector('[data-tab=approvals]').click()");
   const approvalRows=await evaluate("Array.from(document.querySelectorAll('tbody tr'), row=>row.textContent)");
   assert.ok(approvalRows.some(row=>/Ordinary Slack DM.*Slack direct message.*Fixture workspace/s.test(row)),JSON.stringify(approvalRows));
-  console.log('PASS: browser filters, PR evidence, review samples, retry queue, and Slack request sources');
+  await send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:temp});
+  await evaluate("document.querySelector('[data-tab=settings]').click(); document.querySelector('[data-action=config-export]').click()");
+  const transferPath=join(temp,'reviewer-settings.json');
+  const shared=await until(()=>readFile(transferPath,'utf8').then(JSON.parse));
+  assert.equal(shared.format,'reviewer-settings');
+  assert.deepEqual(shared.projects.map(project=>project.repo),[repo]);
+  assert.equal(Object.hasOwn(shared.settings,'mode'),false);
+  assert.equal(Object.hasOwn(shared,'identities'),false);
+  shared.settings.dailyLimit=17;
+  shared.settings.codexModel='unavailable-model';
+  shared.rules=[{category:'Style',text:'Use a short question.'}];
+  shared.projects.push({repo:'example/shared',days:12,review:true,author:false,
+    policy:{reviewSizeExcludePattern:'^devices/'}});
+  await writeFile(transferPath,JSON.stringify(shared));
+  await evaluate("document.querySelector('[data-action=config-picker]').click()");
+  const {root:documentNode}=await send('DOM.getDocument');
+  const {nodeId}=await send('DOM.querySelector',{nodeId:documentNode.nodeId,selector:'input[name=preset]'});
+  await send('DOM.setFileInputFiles',{nodeId,files:[transferPath]});
+  await evaluate("document.querySelector('[data-form=config-preview]').requestSubmit()");
+  await until(()=>evaluate("document.querySelector('[data-form=config-import] button')?.textContent==='Confirm import'"));
+  assert.match(await evaluate("document.querySelector('#detail').textContent"),/current model settings will be kept/);
+  assert.notEqual(settings().dailyLimit,17);
+  await evaluate("document.querySelector('[data-form=config-import] button').click()");
+  await until(()=>evaluate("document.querySelector('input[name=dailyLimit]')?.value==='17'"));
+  assert.equal(settings().projects['example/shared'].days,12);
+  assert.equal(get('repositoryPolicy','example/shared').reviewSizeExcludePattern,'^devices/');
+  assert.equal(settings().mode,config.defaults.mode);
+  assert.equal(settings().scan,config.defaults.scan);
+  assert.equal(settings().codexModel,config.defaults.codexModel);
+  console.log('PASS: browser filters, PR evidence, review samples, retry queue, Slack request sources, and configuration transfer');
 } finally {
   socket?.close();
   for (const child of children) {

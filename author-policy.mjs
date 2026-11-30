@@ -1,4 +1,4 @@
-import { repositoryPolicy } from './local-config.mjs';
+import { repositoryPolicy } from './repository-policy.mjs';
 
 export function fullLabelFor(repo,baseRef) {
   const full=repositoryPolicy(repo)?.full;

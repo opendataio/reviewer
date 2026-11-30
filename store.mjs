@@ -23,6 +23,17 @@ export const put = (bucket, id, value) => {
   return value;
 };
 export const del = (bucket, id) => removeRow.run(bucket, id);
+export function transaction(write) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result=write();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
 export const time = () => new Date().toISOString();
 export const id = randomUUID;
 export function record(bucket, fields) {

@@ -6,7 +6,8 @@ import { enqueueManual, nextReview } from './review.mjs';
 import { reviewOrigin } from './review-origin.mjs';
 import { projectAllowed, projectDays, validRepo } from './projects.mjs';
 import { get, list, put, log, settings, time } from './store.mjs';
-import { localConfig, repositoryPolicy, reviewDayPolicy, runtime } from './local-config.mjs';
+import { repositoryPolicy } from './repository-policy.mjs';
+import { localConfig, reviewDayPolicy, runtime } from './local-config.mjs';
 import { reviewDayReports, reviewDayWindow } from './review-day-window.mjs';
 
 const {days,lineLimit}=reviewDayPolicy;

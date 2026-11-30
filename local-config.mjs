@@ -35,24 +35,3 @@ if (mobileServe) {
       !Number.isInteger(mobileServe.port) || mobileServe.port<1 || mobileServe.port>65535 || mobileServe.port===port ||
       typeof mobileServe.login!=='string' || !mobileServe.login.trim()) throw Error('Invalid private mobile access configuration');
 }
-
-const policies=new Map(Object.entries(localConfig.repositoryPolicies || {}).map(([repo,policy])=>{
-  const regex=(source,flags)=>source ? new RegExp(source,flags) : null;
-  return [repo.toLowerCase(),{
-    ...policy,
-    documentationPattern:regex(policy.documentationPattern,'i'),
-    packagingPattern:regex(policy.packagingPattern,'i'),
-    focusedPathPattern:regex(policy.focusedPathPattern,'i'),
-    reviewSizeExcludePattern:regex(policy.reviewSizeExcludePattern),
-    labels:(policy.labels || []).map(([label,pattern,reason,flags])=>({label,pattern:regex(pattern,flags),reason})),
-    full:policy.full && {...policy.full,basePattern:regex(policy.full.basePattern),sourcePattern:regex(policy.full.sourcePattern)},
-    skip:policy.skip && {...policy.skip,smokePattern:regex(policy.skip.smokePattern,'i'),
-      smokeBlockPattern:regex(policy.skip.smokeBlockPattern,'i')},
-    validation:{
-      ...policy.validation,
-      logPathPattern:regex(policy.validation?.logPathPattern,'g'),
-      failureNameIgnorePattern:regex(policy.validation?.failureNameIgnorePattern,'i'),
-    },
-  }];
-}));
-export const repositoryPolicy=repo=>policies.get(repo.toLowerCase());

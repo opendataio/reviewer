@@ -49,6 +49,12 @@ Keep credentials in a local `connections.env` with file permissions `600`. UI se
 
 Set `runtime.codexCatalogPath` or `models` to populate the Codex model picker. A new installation uses the Codex CLI default. Set `REVIEWER_CODEX_BIN` to use a specific Codex executable. Use lowercase `owner/repo` keys under `repositoryPolicies`. The optional `focusedPathPattern` applies when every changed path matches. It focuses feedback on concrete regressions and cross-component effects. Use `reviewSizeExcludePattern` to exclude repository-relative paths from the automatic review line limit. For LMCache, `^lmcache/v1/platform/devices/[^/]+/.+$` matches files inside individual device directories. Shared files and renames across the exclusion boundary count toward the limit. Reviewer still includes device changes in the review, subject to its normal diff context limits.
 
+### Share settings with a teammate
+
+Open **Connections & Settings → Share configuration → Export configuration**. Send the JSON file to your teammate. They can choose **Import configuration**, preview the file, and confirm. Named projects and their portable review and CI label rules, review limits, VIP and ignore lists, the Codex model preference, and profile rules are included. Imports update matching projects, retain other projects, and add profile rules without duplicates. An unavailable model or reasoning level leaves the recipient's model selection in place.
+
+Each teammate connects their own accounts and enables any automation they want. The file excludes credentials, identity mappings, PR history, personal Review Day and Jira destinations, machine-specific runtime settings, and automation permissions. Profile rules and VIP names are visible in the file, so review it before sharing.
+
 ## PR queue
 
 - A direct GitHub mention in a PR body or comment can add it to the queue. Tracked PRs are updated when authors reply, push changes, or request another review. Use **Add a PR** to add one by URL or `owner/repo#123`. With a single project selected, a PR number is enough.

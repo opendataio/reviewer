@@ -22,6 +22,7 @@ import { slack, slackStatus, slackConfigured, slackBridgeConfigured, importSlack
 import { codexModels } from './model-options.mjs';
 import { mobileServe, port, reviewDayPolicy, runtime } from './local-config.mjs';
 import { seriesNames } from './public/review-day-charts.js';
+import { configTransferLimit, exportConfiguration, importConfiguration } from './config-transfer.mjs';
 import { deployedVersion } from './version.mjs';
 import { reviewerComments, correctReviewerComment } from './review.mjs';
 
@@ -51,12 +52,12 @@ function rules(input) {
   if (!category || category.length > 30 || !text || text.length > 500) throw Error('请输入分类和规则');
   return { category, text };
 }
-async function body(req) {
+async function body(req, limit=32000) {
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 32000) throw Error('输入过长');
+    if (size > limit) throw Error('输入过长');
     chunks.push(chunk);
   }
   return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
@@ -117,6 +118,13 @@ async function requestReviewDayReport(manual=false) {
   if (manual && !task) throw Error('报告窗口尚未开始');
 }
 async function route(action, input) {
+  if (action==='config-export') return exportConfiguration();
+  if (action==='config-preview') return importConfiguration(input);
+  if (action==='config-import') {
+    const result=importConfiguration(input,true);
+    log('已导入共享配置');
+    return result;
+  }
   if (action==='reviewer-comments') return reviewerComments(input);
   if (action==='reviewer-comment-feedback' || action==='reviewer-comment-edit') {
     const result=await correctReviewerComment(input,action==='reviewer-comment-edit');
@@ -412,7 +420,7 @@ async function handleRequest(req, res, remote) {
       ((remote || req.headers.origin) && req.headers.origin!==origin)) return send(res, 403, { error: '请求无权操作' });
   try {
     if (remote && ['/api/review-day-report-receipt','/api/ci-jira-receipt','/api/slack-replay'].includes(url.pathname)) return send(res,403,{error:'仅允许本机入口'});
-    const output=await route(url.pathname.slice(5), await body(req));
+    const output=await route(url.pathname.slice(5), await body(req,['/api/config-preview','/api/config-import'].includes(url.pathname)?configTransferLimit:undefined));
     return send(res, 200, output ?? { ok: true });
   } catch (error) { return send(res, 400, { error: error.message }); }
 }

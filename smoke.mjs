@@ -774,6 +774,31 @@ try {
   const {view,assignedGroup,assignedSort,assignedSortReverse,queries}=store.settings().preferences;
   assert.deepEqual({view,assignedGroup,assignedSort,assignedSortReverse,query:queries.assigned},
     {view:'assigned',assignedGroup:'close',assignedSort:'size',assignedSortReverse:true,query:'branch'});
+  const exported=await post('config-export',{}).then(response=>response.json());
+  const beforeImport=store.settings();
+  const {repositoryPolicy}=await import('./repository-policy.mjs');
+  assert.equal(new RegExp(exported.projects[0].policy.reviewSizeExcludePattern).source,
+    repositoryPolicy(repo).reviewSizeExcludePattern.source);
+  assert.equal(exported.runtime,undefined);
+  assert.equal(exported.settings.mode,undefined);
+  const rule={category:'Style',text:'Ask a short question.'};
+  const preset={...exported,settings:{...exported.settings,dailyLimit:19,scan:true,authorMode:'auto'},
+    projects:[{repo:'shared/project',days:10,review:true,author:false,policy:{reviewSizeExcludePattern:'^devices/'}}],
+    rules:[rule,rule]};
+  assert.equal((await post('config-preview',preset)).status,200);
+  assert.deepEqual(store.settings(),beforeImport);
+  const bad={...preset,projects:[...preset.projects,{repo:'shared/invalid',days:10,review:true,author:false,policy:{reviewSizeExcludePattern:'['}}]};
+  assert.equal((await post('config-import',bad)).status,400);
+  assert.deepEqual(store.settings(),beforeImport);
+  for (let attempt=0;attempt<2;attempt++) assert.equal((await post('config-import',preset)).status,200);
+  assert.equal(store.settings().dailyLimit,19);
+  assert.equal(store.settings().scan,beforeImport.scan);
+  assert.equal(store.settings().authorMode,beforeImport.authorMode);
+  assert.equal(store.settings().codexModel,beforeImport.codexModel);
+  assert.ok(store.settings().repos.includes(repo) && store.settings().repos.includes('shared/project'));
+  assert.equal(repositoryPolicy('shared/project').reviewSizeExcludePattern.source,new RegExp('^devices/').source);
+  assert.equal(store.list('profile').filter(item=>item.text===rule.text).length,1);
+  checks.push('portable settings preview, validation, project policies and deduplicated profile imports');
   const csrf=await fetch(base+'/api/review-control',{method:'POST',body:JSON.stringify({mode:'running'})});
   assert.equal(csrf.status,403);
   const front=await fetch(base+'/').then(x=>x.text());

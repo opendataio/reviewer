@@ -1,6 +1,7 @@
 import { isVipActor } from './identity.mjs';
 import { settings, get, put, time } from './store.mjs';
-import { repositoryPolicy, runtime } from './local-config.mjs';
+import { repositoryPolicy } from './repository-policy.mjs';
+import { runtime } from './local-config.mjs';
 
 export const newestTrigger = pr => pr?.triggers?.at(-1);
 export const reviewRequest = pr => newestTrigger(pr)?.kind==='manual'

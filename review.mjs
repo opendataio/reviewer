@@ -11,7 +11,8 @@ import { approveWaitingWorkflows } from './review-workflows.mjs';
 import { model } from './model.mjs';
 import { autoReviewRequested, newestTrigger, reviewRequest, trackingTrigger, manualPriority, githubMentions, mentionsMe, hasRecentOtherReview,
   compareReviewPriority, reviewPriority, claim, quota, quotaPartition, changedLines, outsideReviewScope, bypassReviewSize, vipRequest, focusedChange, reviewScopedDiff } from './review-policy.mjs';
-import { localConfig, repositoryPolicy, runtime } from './local-config.mjs';
+import { repositoryPolicy } from './repository-policy.mjs';
+import { localConfig, runtime } from './local-config.mjs';
 export { newestTrigger, trackingTrigger, quota };
 import { actorIgnored, identifySlack } from './identity.mjs';
 import { projectAllowed, projectRepos, projectDays, discoveryDays } from './projects.mjs';

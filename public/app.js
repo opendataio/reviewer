@@ -537,6 +537,11 @@ function settingsPage() {
     ['WorkBuddy', '本机 MCP 可读取队列和画像，支持提交反馈'],
   ];
   return hero('连接与设置','设置更改后自动保存并立即生效。') +
+    `<section class="panel"><div class="panel-heading"><h2>共享配置</h2></div>
+    <div class="form">
+      <p class="description">把项目规则、审查设置和画像规则分享给同事。同事在自己的 Reviewer 中导入，再连接自己的账号。</p>
+      <div class="actions">${action('导出配置','config-export')}${action('导入配置','config-picker')}</div>
+    </div></section>` +
     `<section class="panel"><div class="panel-heading"><h2>应用连接</h2></div><div class="connections">
     ${items.map(([name,desc])=>`<div class="connection"><h3>${name}</h3><p>${escape(desc)}</p><div class="actions connection-actions">${action('连接指南','connection',name)}</div></div>`).join('')}</div></section>
     <section class="panel"><div class="panel-heading"><h2>跟进规则</h2></div>
@@ -570,6 +575,25 @@ function settingsPage() {
     ${check('notify','macOS 通知',config.notify)}${check('private','允许模型审查名单内的私有仓库',config.private)}</fieldset>
     <div class="actions"><span class="description" role="status" data-settings-status>${escape(settingsStatusMessage)}</span><button class="button">保存全部</button></div></form></section>`;
 }
+function configurationImport(file, preview) {
+  const form=`<form class="form" data-form="config-preview">
+    <label>选择 Reviewer JSON 文件<input type="file" name="preset" accept=".json,application/json" required></label>
+    <div class="actions"><button class="button primary">预览配置</button></div></form>`;
+  const details=preview ? `
+    <p class="description">同名项目及文件中的设置会更新，其他项目和规则会保留。重复的画像规则只保留一条。</p>
+    <p class="description">账号连接、自动发布权限和 PR 历史使用本机设置。</p>
+    ${preview.modelAvailable?'':'<div class="notice">当前设备没有文件中指定的模型或思考深度，将保留现有模型设置。</div>'}
+    <h3>项目</h3>
+    ${preview.projects.length?`<ul class="details-list">${preview.projects.map(project=>`<li data-no-translate>${escape(project.repo)}</li>`).join('')}</ul>`:'<p class="description">文件中没有指定项目。</p>'}
+    <h3>画像规则 <span class="description">${preview.rules.length}</span></h3>
+    <details><summary>查看配置内容</summary><pre class="config-preview" data-no-translate>${escape(JSON.stringify({settings:preview.settings,projects:preview.projects,rules:preview.rules},null,2))}</pre></details>
+    <form class="form" data-form="config-import"><div class="actions"><button class="button primary">确认导入</button>
+      ${action('选择其他文件','config-picker')}</div></form>` : form;
+  openDrawer(preview?'预览配置':'导入配置',preview?`<p class="description" data-no-translate>${escape(file.name)}</p>`:'',details);
+  if (preview) configFile=preview;
+}
+let configFile;
+
 const fullStatus = {waiting:'等 Full Build',running:'Full Build 运行中',passed:'Full Build 通过',failed:'Full Build 失败',
   incomplete:'Full Build 不完整',draft:'Draft，等待 Full Build',unknown:'Full Build 待核对'};
 const authorNeedsAttention=pr=>Boolean(pr.attention);
@@ -1370,6 +1394,7 @@ document.addEventListener('click', async event => {
   if (name==='show-quota-free') { leaveLinkedSearch();active='queue';filter='quotaFree';persistPreference({filter,view:active});render();return; }
   if (name==='show-deferred') { active='queue';filter='deferred';persistPreference({filter,view:active});render();return; }
   if (name==='show-retrying') { active='queue';filter='retrying';persistPreference({filter,view:active});render();return; }
+  if (name==='config-picker') { configFile=undefined; configurationImport();return; }
   if (name==='connection') { connectionGuide(id);return; }
   if (name==='approval-detail') { approvalDetail(id);return; }
   if (name==='reviewer-comments') {
@@ -1382,6 +1407,19 @@ document.addEventListener('click', async event => {
   if (name==='identity-new') { editIdentity('',id); return; }
   button.disabled = true;
   try {
+    if (name==='config-export') {
+      await settingsWrites.catch(()=>{});
+      const file=await request(name,{});
+      const url=URL.createObjectURL(new Blob([JSON.stringify(file,null,2)+'\n'],{type:'application/json'}));
+      const link=document.createElement('a');
+      link.href=url;
+      link.download='reviewer-settings.json';
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+      return;
+    }
     if (name==='review-day-report') {
       await request(name,{});
       await refresh(true);
@@ -1714,6 +1752,24 @@ document.addEventListener('submit',async event => {
   const {form:kind,id,version} = form.dataset;
   button.disabled = true;
   try {
+    if (kind==='config-preview') {
+      const file=data.get('preset');
+      if (file.size>256000) throw Error('配置文件过大');
+      let payload;
+      try { payload=JSON.parse(await file.text()); } catch { throw Error('配置文件的内容或格式无效'); }
+      const preview=await request(kind,payload);
+      if (drawer.open && drawer.contains(form)) configurationImport(file,{format:payload.format,version:payload.version,...preview});
+      return;
+    }
+    if (kind==='config-import') {
+      await settingsWrites.catch(()=>{});
+      const result=await request(kind,configFile);
+      configFile=undefined;
+      drawer.close();
+      await refresh(true);
+      toast(result.modelAvailable?'已导入共享配置':'已导入共享配置，保留本机模型设置');
+      return;
+    }
     if (kind==='reviewer-comments') {
       const query=data.get('query');
       const result=await request(kind,{query,repo:selectedProject});

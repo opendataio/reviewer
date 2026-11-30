@@ -1,4 +1,17 @@
 const phrases = {
+  '共享配置':'Share configuration','导出配置':'Export configuration','导入配置':'Import configuration',
+  '把项目规则、审查设置和画像规则分享给同事。同事在自己的 Reviewer 中导入，再连接自己的账号。':'Share project, review, and profile rules. Your teammate can import them into their Reviewer and connect their own accounts.',
+  '选择 Reviewer JSON 文件':'Choose a Reviewer JSON file','预览配置':'Preview configuration','确认导入':'Confirm import',
+  '同名项目及文件中的设置会更新，其他项目和规则会保留。重复的画像规则只保留一条。':'Update matching projects and the settings in this file. Keep other projects and rules, and add only new profile rules.',
+  '账号连接、自动发布权限和 PR 历史使用本机设置。':'Account connections, publishing permissions, and PR history stay local.',
+  '当前设备没有文件中指定的模型或思考深度，将保留现有模型设置。':'The model or reasoning level in this file is unavailable. Your current model settings will be kept.',
+  '文件中没有指定项目。':'This file contains no named projects.','查看配置内容':'View configuration contents','画像规则':'Profile rules',
+  '选择其他文件':'Choose another file','配置文件过大':'The configuration file is too large.',
+  '配置文件的内容或格式无效':'The configuration file contains invalid data.',
+  '不支持这个配置文件版本':'This configuration file version is unsupported.',
+  '导入后仓库数量不能超过 40 个':'The import would exceed the limit of 40 repositories.',
+  '已导入共享配置':'Shared configuration imported','已导入共享配置，保留本机模型设置':'Configuration imported. Your model settings were kept.',
+
   '每行填一个 GitHub ID、Slack 名称或 Slack ID。名称可以包含空格。':'Enter one GitHub ID, Slack name, or Slack ID per line. Names can contain spaces.',
   '按 Slack ID 匹配':'Match by Slack ID','按账号或 Slack 名称匹配':'Match by account or Slack name',
   '同一个人可以关联多个 GitHub ID、Slack ID 和 Slack 名称。':'Link multiple GitHub IDs, Slack IDs, and Slack names for one person.',

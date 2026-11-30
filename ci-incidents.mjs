@@ -5,7 +5,7 @@ import { repairTrackedCI, reviewRequiredFailures } from './author.mjs';
 import { get, list, log, put, settings, time } from './store.mjs';
 import { projectAllowed, projectDays } from './projects.mjs';
 import { trackingTrigger } from './review-policy.mjs';
-import { repositoryPolicy } from './local-config.mjs';
+import { repositoryPolicy } from './repository-policy.mjs';
 
 const scans=new Map(),actions=new Set();
 const scanAge=6*60000;
