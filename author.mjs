@@ -11,6 +11,7 @@ import { labelPlan, fullConclusion } from './author-policy.mjs';
 import { requiredFailures } from './approval.mjs';
 import { addedBinding, compareBuildkiteFailurePriority, concludeCI, ciSignals, missingBinding } from './author-ci-policy.mjs';
 import { repositoryPolicy } from './repository-policy.mjs';
+import { publicReviewText } from './review-origin.mjs';
 import { runtime } from './local-config.mjs';
 import { get, list, put, record, log, settings, time, stateDir } from './store.mjs';
 import { status, repoQuery, activityFloor } from './review.mjs';
@@ -117,6 +118,13 @@ function reviewedApproval(reviews,head) {
   }
   return [...latest.values()].some(review=>review.state==='APPROVED' && review.commit_id===head);
 }
+export function authorFeedbackText(items) {
+  return items.flatMap(item=>{
+    const body=publicReviewText(item.body);
+    return body?[{...item,body}]:[];
+  });
+}
+
 async function inspect(target, data, force = false) {
   const id = authorKey(target);
   const previous = get('own',id);
@@ -151,7 +159,7 @@ async function inspect(target, data, force = false) {
   ]);
   if (!permission(fields) || remote.head.sha !== fields.head || remote.base.ref !== fields.baseRef || remote.state!=='open') return;
   const current = remote.labels.map(label=>label.name);
-  const feedback = highlights;
+  const reviews = [];
   let approved=fields.decision==='APPROVED' || (!changed && previous?.approved===true);
   if (changed || force) {
     const parts = await conversation(repo,target.number);
@@ -162,10 +170,11 @@ async function inspect(target, data, force = false) {
       if (item.body?.trim() && item.user?.login && !same(item.user.login,status.login) &&
           ['COMMENTED','CHANGES_REQUESTED'].includes(item.state) && item.submitted_at > lastOwner &&
           !get('ownDone',id+':review:'+item.id)) {
-        feedback.push({id:'review:'+item.id,body:item.body,author:item.user.login,url:item.html_url,replyTo:null});
+        reviews.push({id:'review:'+item.id,body:item.body,author:item.user.login,url:item.html_url,replyTo:null});
       }
     }
-  } else feedback.push(...(previous?.feedback || []).filter(x=>x.id.startsWith('review:')&&!get('ownDone',id+':'+x.id)));
+  } else reviews.push(...(previous?.feedback || []).filter(x=>x.id.startsWith('review:')&&!get('ownDone',id+':'+x.id)));
+  const feedback=authorFeedbackText([...highlights,...reviews]);
   const labels = files.length < remote.changed_files ? {add:[],remove:[]} :
     labelPlan({...fields,decision:approved?'APPROVED':fields.decision},files.flatMap(f=>[f.filename,f.previous_filename].filter(Boolean)),current,previous?.managedLabels);
   const last = previous?.head === fields.head ? previous.lastAction : null;
@@ -188,14 +197,16 @@ async function inspect(target, data, force = false) {
   if (!permission(fields)) return;
   const latest={...fields,behind,feedback:feedback.slice(-30),checks:checksFailed};
   const intervention=previous?.intervention?.fingerprint===actionFingerprint(latest)?previous.intervention:null;
+  const outdatedNoFix=previous?.intervention?.kind==='noFix' && !intervention;
   set(id,{...latest,phase,approved,labels:current,labelPlan:labels,full,ciScopeKnown:required!==null,intervention,
     ...(previous?.phase==='working'?{attempt:null}:{}),
+    ...(outdatedNoFix && previous.candidate?.unchanged?{candidate:null}:{}),
     error:changed?'':previous?.error || '',
     conflictFiles:changed?[]:previous?.conflictFiles || [],
     ciDiagnosis:previous?.head===fields.head &&
       checkFingerprint(previous.checks)===checkFingerprint(checksFailed) ? previous.ciDiagnosis : null,
     checksPending:checks.some(check=>['QUEUED','IN_PROGRESS','PENDING','WAITING'].includes(check.status || check.state)),
-    canPush,checked:time(),lastAction:last,pendingPublish:failedPush ? previous.pendingPublish : remotePush,
+    canPush,checked:time(),lastAction:outdatedNoFix?null:last,pendingPublish:failedPush ? previous.pendingPublish : remotePush,
     files:files.map(f=>f.filename).slice(0,400),
     autoCount:previous?.head === fields.head || previous?.autoHead===fields.head ? (previous?.autoCount || 0):0});
 }
