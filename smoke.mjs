@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createServer } from 'node:net';
@@ -60,7 +60,7 @@ updateReviewDayReport({id:finalReport.id,status:'published',url:setupWindow.dest
 assert.equal(queueReviewDayReport(false,'viewer',end+1000).status,'published');
 store.del('reviewDayBoard','window');
 checks.push('explicit Review Day window, daylight saving validation and durable report receipts');
-const {authorAttention,authorFetchFailure,authorFetchRetry,changedFileContext,rebaseConflictEntries}=await import('./author.mjs');
+const {authorAttention,authorEdits,authorFetchFailure,authorFetchRetry,authorPatchStatus,changedFileContext,rebaseConflictEntries}=await import('./author.mjs');
 const unmerged=(path, stages)=>stages.map(stage=>`100644 ${'a'.repeat(40)} ${stage}\t${path}\0`).join('');
 assert.deepEqual(rebaseConflictEntries(unmerged('tests/obsolete test.py',[1,3])+unmerged('src/removal.py',[1,2])+
   unmerged('src/both.py',[1,2,3])+unmerged('src/added.py',[2,3])),[
@@ -74,6 +74,31 @@ assert.ok(excerpt.includes('    line_401'));
 assert.equal(excerpt.includes('line_250'),false);
 assert.equal(excerpt.match(/Unchanged lines omitted/g)?.length,1);
 assert.equal(changedFileContext(source,''),'');
+const editDirectory=await realpath(temporary);
+const editableFile=join(editDirectory,'author-edit.txt');
+const original='line one\nline two\n';
+await writeFile(editableFile,original);
+const editable={files:{'author-edit.txt':original}};
+const firstEdit={path:'author-edit.txt',old:'line one',replacement:'new first line'};
+const outsideContext={...firstEdit,old:'invented text'};
+const answer=edits=>({edits,replies:[],note:''});
+let requests=0;
+const retriedPatch=await authorEdits(editDirectory,editable,async (_,kind,prompt,data)=>{
+  assert.equal(kind,'author');
+  assert.equal(await readFile(editableFile,'utf8'),original);
+  if (++requests===1) return answer([firstEdit,outsideContext]);
+  assert.equal(data.patchRetry.reason,'old_text_not_in_context');
+  assert.equal(data.patchRetry.path,'author-edit.txt');
+  assert.equal(data.patchRetry.index,1);
+  return answer([firstEdit]);
+},()=>true);
+assert.deepEqual(retriedPatch.modified,['author-edit.txt']);
+assert.equal(await readFile(editableFile,'utf8'),'new first line\nline two\n');
+await writeFile(editableFile,original);
+const rejectedPatch=await authorEdits(editDirectory,editable,async ()=>answer([firstEdit,outsideContext]),()=>true);
+assert.match(rejectedPatch.patchError,/author-edit.txt/);
+assert.equal(await readFile(editableFile,'utf8'),original);
+checks.push('invalid author patches retry with precise diagnostics and leave files intact on exhaustion');
 const unresolved={phase:'needs',canPush:true,ciScopeKnown:true,feedback:[],checks:[],
   ciDiagnosis:{checks:[{name:'Required build',logState:'read',conclusion:{origin:'unknown'}}]}};
 assert.equal(authorAttention(unresolved,'auto').kind,'ci');
@@ -91,6 +116,16 @@ assert.equal(authorFetchRetry(oldFetch,'auto'),true);
 assert.equal(authorFetchRetry({...oldFetch,paused:true},'auto'),false);
 assert.equal(authorAttention(oldFetch,'auto'),null);
 assert.equal(authorAttention(oldFetch,'observe').kind,'fetch');
+const oldPatch={...unresolved,phase:'error',error:'补丁超出本次提供的文件内容'};
+assert.deepEqual(authorPatchStatus(oldPatch,'auto'),{retry:true});
+assert.equal(authorAttention(oldPatch,'auto'),null);
+assert.equal(authorPatchStatus({...oldPatch,paused:true},'auto'),null);
+const exhausted={...unresolved,attention:null,ciDiagnosis:null,
+  candidate:{unchanged:true,patchError:'Patch validation failed'},
+  attempt:JSON.stringify([4,null,null,null,false,false,[],'[]'])};
+assert.equal(authorPatchStatus(exhausted,'auto').detail,'Patch validation failed');
+assert.equal(authorAttention(exhausted,'auto'),null);
+assert.equal(authorPatchStatus({...exhausted,head:'new-head'},'auto'),null);
 const fetchTimeout=authorFetchFailure({killed:true},'dev');
 assert.equal(fetchTimeout.message,'dev · Git 拉取超时');
 assert.equal(fetchTimeout.authorKind,'fetch');

@@ -614,13 +614,16 @@ function authorIntervention(pr,showReason=true) {
 function authorStatusText(pr) {
   if (pr.retryingFetch) return 'Git 拉取待重试';
   if (pr.attention) return '需要你介入';
+  if (pr.patchStatus) return pr.patchStatus.retry?'等待自动处理':'自动补丁未通过校验';
   if (pr.phase==='needs' && state.config.authorMode==='auto') return '等待自动处理';
   return phases[pr.phase];
 }
 function authorPhase(pr,showReason=true) {
   if (pr.retryingFetch) return '<span class="chip reviewing">Git 拉取待重试</span>';
   if (pr.attention) return authorIntervention(pr,showReason);
-  if (pr.phase==='needs' && state.config.authorMode==='auto') return '<span class="chip reviewing">等待自动处理</span>';
+  if (pr.patchStatus && !pr.patchStatus.retry) return `<span class="chip checking">自动补丁未通过校验</span>
+    ${showReason?`<div class="description">${escape(pr.patchStatus.detail)}</div>`:''}`;
+  if (pr.patchStatus?.retry || (pr.phase==='needs' && state.config.authorMode==='auto')) return '<span class="chip reviewing">等待自动处理</span>';
   return chip(pr.phase);
 }
 const authorConflict=pr=>pr.conflict ?? pr.merge==='DIRTY';
@@ -692,7 +695,7 @@ function authorDetail(key) {
     ${active && candidate?.head && candidate.source===pr.head && candidate.base===pr.baseSha? action('发布候选补丁','own-publish',key,'primary'):''}</div>
     <p class="description">${escape(pr.headRef)} · ${escape(pr.head?.slice(0,8))}${(pr.approved||pr.decision==='APPROVED')?' · 已批准':''}
     ${authorConflict(pr)?' · 有冲突':(pr.merge==='BEHIND'||pr.behind)?' · 落后基线':''}</p>
-    ${pr.retryingFetch?'<div class="notice">Git 拉取待重试</div>':pr.attention?`<div class="notice">${authorIntervention(pr)}</div>`:pr.error?`<div class="notice">${escape(pr.error)}</div>`:''}
+    ${pr.retryingFetch?'<div class="notice">Git 拉取待重试</div>':pr.attention?`<div class="notice">${authorIntervention(pr)}</div>`:pr.patchStatus?`<div class="notice">${authorPhase(pr)}</div>`:pr.error?`<div class="notice">${escape(pr.error)}</div>`:''}
     ${pr.lastAction?`<p class="description">${escape(pr.lastAction)}</p>`:''}
     ${pr.full?`<p>${external(pr.full.url,fullStatus[pr.full.state] || 'Full Build')}</p>`:''}
     ${list('当前标签',(pr.labels||[]).map(escape))}

@@ -5,7 +5,7 @@ import { get, list, put, record, del, log, settings, time } from './store.mjs';
 import { status, poll, nextReview, nextReviewMaintenance, activeReviews, enqueueManual, regenerate, publish, saveDraft, saveFeedback, confirmHumanComment, learningProposalVisible, learn, onSlack } from './review.mjs';
 import { actorIgnored, cleanVipNames, saveIdentity, removeIdentity, recentSlackProfiles, refreshSlackProfiles } from './identity.mjs';
 import { checkedProject, projectAllowed } from './projects.mjs';
-import { authorStatus, authorAttention, authorFetchRetry, pollAuthor, nextAuthor, pauseOwn, applyLabels, runAuthor } from './author.mjs';
+import { authorStatus, authorAttention, authorFetchRetry, authorPatchStatus, pollAuthor, nextAuthor, pauseOwn, applyLabels, runAuthor } from './author.mjs';
 import { activityFloor, newestTrigger, trackingTrigger, quota, inRange, reviewQueue, setReviewMode } from './review.mjs';
 import { backfillReviewHistory, reviewedRows, changeReviewHistory } from './review-history.mjs';
 import { checkRate, viewer } from './github.mjs';
@@ -84,7 +84,8 @@ function snapshot() {
     const attention=authorStatus.running===pr.id?null:authorAttention({...pr,phase},mode);
     const retryingFetch=authorStatus.running!==pr.id && !['closed','disabled','old','private'].includes(phase) &&
       authorFetchRetry(pr,mode);
-    return {...pr,phase,attention,retryingFetch,candidate:pr.candidate && {...pr.candidate,directory:undefined},workspace:undefined};
+    const patchStatus=authorStatus.running===pr.id?null:authorPatchStatus({...pr,phase},mode);
+    return {...pr,phase,attention,retryingFetch,patchStatus,candidate:pr.candidate && {...pr.candidate,directory:undefined},workspace:undefined};
   });
   const budget=quota();
   const {scheduled,deferred,retrying}=reviewQueue(budget);
