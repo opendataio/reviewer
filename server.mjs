@@ -441,6 +441,11 @@ async function handleRequest(req, res, remote) {
   } catch (error) { return send(res, 400, { error: error.message }); }
 }
 
+async function verifyGitHubLogin() {
+  if (status.login || settings().scan) return;
+  status.login = (await viewer()).login;
+}
+
 if (mobileServe) {
   createServer((req,res)=>void handleRequest(req,res,mobileServe))
     .on('error',error=>console.error('Reviewer private ingress unavailable:',error.message))
@@ -454,6 +459,7 @@ createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', (
   background(slack,onSlack);
   const scanCI=()=>nextRequiredCIScan(activeReviews().map(job=>job.id));
   const jobs=[
+    [verifyGitHubLogin,runtime.intervals.reviewSync,true],
     [poll,runtime.intervals.reviewSync,true],
     [pollAuthor,runtime.intervals.authorSync,true],
     [syncReviewDay,reviewDayPolicy.refreshMs,true],
