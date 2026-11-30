@@ -600,6 +600,11 @@ if (endpoint==='repos/${repo}/actions/runs/81/approve') {
 }
 if (endpoint==='graphql' && process.argv.includes('--input')) {
   const {query,variables}=JSON.parse(readFileSync(0,'utf8'));
+  if (query.includes('p42:pullRequest(number:42)')) {
+    data.graphql={data:{viewer:{login:'viewer'},repository:{p42:{number:42,title:'Slack bulletin',
+      url:'https://github.com/${repo}/pull/42',state:'OPEN',isDraft:false,additions:1,deletions:0,
+      author:{login:'author'},headRefOid:'${maintenanceHead}',mergeable:'MERGEABLE'}}}};
+  }
   if (query.includes('reviewThreads(first:50')) {
     data.graphql={data:{repository:{pullRequest:{headRefOid:'${maintenanceHead}',state:'OPEN',isDraft:false,
       reviewThreads:{pageInfo:{hasNextPage:false},nodes:[${JSON.stringify(thread)}]}}}}};
@@ -640,6 +645,34 @@ await assert.rejects(gh('graphql',{query:'query{viewer{login}}'}),limited);
 `],{cwd:root,env:{...process.env,PATH:temporary+':'+process.env.PATH},encoding:'utf8',timeout:5000});
 assert.equal(rateFixture.status,0,rateFixture.stderr);
 checks.push('GitHub secondary rate limit backs off REST and GraphQL requests');
+const slackBackfillState=await mkdtemp(join(temporary,'review-slack-backfill-'));
+const slackBackfillFixture=spawnSync(process.execPath,['--input-type=module','-e',`
+import assert from 'node:assert/strict';
+import {get,put} from './store.mjs';
+import {saveReviewDayWindow} from './review-day-window.mjs';
+import {importReviewDaySlack,reviewDaySlackConfig,reviewDaySlackOutbox} from './review-day.mjs';
+const source={workspace:'T1234',channel:'C1234'};
+const through='2020-01-02T11:00:00.000Z';
+Date.now=()=>Date.parse(through);
+const window=saveReviewDayWindow({timezone:'UTC',startLocal:'2020-01-02T08:00',endLocal:'2020-01-02T12:00'});
+put('reviewDayBoard','slack',{enabled:true,...source,automaticSince:'2020-01-02T10:00:00.000Z'});
+const cursor=[source.workspace,source.channel,window.id,''].join(':');
+put('reviewDaySlackCursor',cursor,{at:'2020-01-02T10:30:00.000Z'});
+assert.equal(reviewDaySlackConfig().since,'');
+const link=at=>({url:'https://github.com/${repo}/pull/42',channelId:source.channel,ts:(Date.parse(at)/1000).toFixed(6)});
+const first=link(window.windowStart);
+const batch={...source,through,links:[first,first,link('2020-01-02T07:59:59.000Z'),link(window.windowEnd)]};
+await importReviewDaySlack({...batch,complete:false});
+assert.equal(reviewDaySlackConfig().since,'');
+const [work]=reviewDaySlackOutbox();
+assert.deepEqual(reviewDaySlackOutbox(),[{id:work.id,workspace:source.workspace,channelId:source.channel,ts:first.ts,step:'seen',emoji:'eyes'}]);
+put('reviewDaySlackWork',work.id,{...get('reviewDaySlackWork',work.id),seen:true});
+await importReviewDaySlack(batch);
+assert.equal(reviewDaySlackConfig().since,through);
+assert.deepEqual(reviewDaySlackOutbox(),[]);
+`],{cwd:root,env:{...process.env,PATH:temporary+':'+process.env.PATH,REVIEWER_STATE:slackBackfillState},encoding:'utf8',timeout:10000});
+assert.equal(slackBackfillFixture.status,0,slackBackfillFixture.stderr || String(slackBackfillFixture.error));
+checks.push('Slack backfills window messages before activation and preserves acknowledged work on repeated imports');
 const maintenanceState=await mkdtemp(join(temporary,'review-maintenance-'));
 const maintenanceWrites=join(maintenanceState,'writes');
 const maintenanceFixture=spawnSync(process.execPath,['--input-type=module','-e',`

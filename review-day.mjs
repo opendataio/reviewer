@@ -378,10 +378,13 @@ export function reviewDaySlackConfig() {
   const saved=reviewDayWindow();
   const window=saved.id?saved:{...slackWindow(current.startTime,current.endTime,Date.now()),windowActive:false};
   const legacy=!saved.id && current.startTime===defaultSlackTime && current.endTime===defaultSlackTime && get('reviewDaySlackCursor',current.workspace+':'+current.channel)?.at;
-  const lastSync=get('reviewDaySlackCursor',cursorKey({...current,windowId:saved.id}))?.at || legacy || '';
+  const cursor=get('reviewDaySlackCursor',cursorKey({...current,windowId:saved.id}));
+  const lastSync=cursor?.at || legacy || '';
   const {windowStart,windowEnd,windowActive}=window;
+  // Earlier checkpoints may cover board rows that never produced review work.
+  const since=cursor?.coverage==='window' && lastSync>=windowStart && lastSync<=windowEnd ? lastSync : '';
   return {...current,windowStart,windowEnd,windowActive,windowId:saved.id,
-    since:lastSync>=windowStart && lastSync<=windowEnd?lastSync:'',lastSync,
+    since,lastSync,
     workspaceName:localConfig.slackAccounts?.find(account=>account.workspace===current.workspace)?.name || ''};
 }
 export function saveReviewDaySlack({enabled,workspace,channel,startTime,endTime}) {
@@ -393,10 +396,7 @@ export function saveReviewDaySlack({enabled,workspace,channel,startTime,endTime}
   endTime??=current.endTime;
   if (typeof startTime!=='string' || typeof endTime!=='string' || !clockTime.test(startTime) || !clockTime.test(endTime))
     throw Error('请输入有效的 Slack 收录时间');
-  const sameSource=current.enabled && current.workspace===workspace && current.channel===value;
-  put(boardBucket,'slack',{enabled,workspace,channel:value,startTime,endTime,
-    ...(enabled?{automaticSince:sameSource?(current.automaticSince || current.since || time()):time()}:{}),
-  });
+  put(boardBucket,'slack',{enabled,workspace,channel:value,startTime,endTime});
 }
 export async function importReviewDaySlack({workspace,channel,links,through,complete=true}) {
   const config=reviewDaySlackConfig();
@@ -406,7 +406,6 @@ export async function importReviewDaySlack({workspace,channel,links,through,comp
   if (typeof complete!=='boolean' || !Array.isArray(links) || links.length>100 || !Number.isFinite(cutoff) ||
       cutoff>Date.now()+60000 || cutoff<start || cutoff>end) throw Error('Slack PR 来源参数无效');
   const sourceName=localConfig.slackAccounts.find(account=>account.workspace===workspace)?.name;
-  const automaticSince=config.automaticSince || config.since || through;
   const sameWindow=latest=>latest.enabled && latest.windowActive && cursorKey(latest)===cursorKey(config);
   const selected=new Map(projectList().map(repo=>[repo.toLowerCase(),repo]));
   const sources=new Map();
@@ -426,11 +425,9 @@ export async function importReviewDaySlack({workspace,channel,links,through,comp
     const message={...pr,at,ts,channelId:actual,source:{name:sourceName,workspace,channel,at:new Date(at).toISOString(),url:safeLink}};
     if ((sources.get(id)?.at || 0)<at) sources.set(id,message);
     firstShares.set(id,Math.min(at,firstShares.get(id) ?? at));
-    if (at>Date.parse(automaticSince)) {
-      const taskId=['review-day-slack',workspace,actual,ts,id].join(':');
-      if (!requests.has(id)) requests.set(id,new Map());
-      requests.get(id).set(taskId,message);
-    }
+    const taskId=['review-day-slack',workspace,actual,ts,id].join(':');
+    if (!requests.has(id)) requests.set(id,new Map());
+    requests.get(id).set(taskId,message);
   }
   const inspected=[];
   for (const repo of selected.values()) {
@@ -440,7 +437,6 @@ export async function importReviewDaySlack({workspace,channel,links,through,comp
   }
   const latest=reviewDaySlackConfig();
   if (!sameWindow(latest)) return;
-  if (!latest.automaticSince) put(boardBucket,'slack',{enabled:true,workspace,channel,automaticSince,startTime:config.startTime,endTime:config.endTime});
   const rows=savedRows();
   for (const row of inspected) {
     const previous=rows.get(row.id);
@@ -465,7 +461,7 @@ export async function importReviewDaySlack({workspace,channel,links,through,comp
   const existing=get(boardBucket,'current');
   put(boardBucket,'current',{...existing,rows:[...rows.values()]});
   const scope=cursorKey(config);
-  if (complete && (!latest.since || latest.since<through)) put('reviewDaySlackCursor',scope,{at:through});
+  if (complete && (!latest.since || latest.since<through)) put('reviewDaySlackCursor',scope,{at:through,coverage:'window'});
 }
 
 function slackOutcome(task) {
@@ -480,7 +476,7 @@ function slackOutcome(task) {
 }
 
 const activeSlackTask=(task,config)=>config.enabled && task.workspace===config.workspace && task.channel===config.channel &&
-  task.at>config.automaticSince && task.at>=config.windowStart && task.at<config.windowEnd;
+  task.at>=config.windowStart && task.at<config.windowEnd;
 
 export function reviewDaySlackOutbox() {
   const config=reviewDaySlackConfig();
