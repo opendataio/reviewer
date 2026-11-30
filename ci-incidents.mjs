@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { gh, pull, viewer } from './github.mjs';
-import { requiredFailures } from './approval.mjs';
+import { checksFor, requiredFailures } from './approval.mjs';
 import { repairTrackedCI, reviewRequiredFailures } from './author.mjs';
 import { get, list, log, put, settings, time } from './store.mjs';
 import { projectAllowed, projectDays } from './projects.mjs';
@@ -28,7 +28,13 @@ export function ciReminderText(check) {
   const name=clean(check.name).slice(0,90);
   const cause=check.conclusion;
   const path=clean(cause.changedFile).match(/^[A-Za-z0-9_./-]{1,100}$/)?.[0];
-  const lead=name?`The required check ${name} failed.`:'A required CI check failed.';
+  const requirement=check.required===false?'CI':'required CI';
+  const lead=name?`The ${requirement} check ${name} failed.`:`A ${requirement} check failed.`;
+  const missing=check.missingModule?.match(/^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$/)?.[0];
+  const detail=missing?` The test run could not import \`${missing}\`.`:'';
+  const job=check.required===false && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions\/runs\/\d+\/job\/\d+$/.test(check.url)
+    ? ` [CI log](${check.url})`:'';
+
   const hint=cause.action==='retried'?'It looks transient, so I requested a rerun.':
     cause.origin==='transient'?'The log points to a runner or network error.':
     cause.origin==='base'?'The target branch hit the same error, so this may be unrelated.':
@@ -37,9 +43,26 @@ export function ciReminderText(check) {
       'It may be related to this PR. Could you check the failing step?':
       /L2 performance verification FAILED/i.test(check.signature || '')?
         'The L2 performance check failed. I could not confirm whether it is related to this PR.':
+      missing?'Could you check the dependency used by this job? I could not confirm whether the failure is related to this PR.':
       check.signature?'The failing step is in the build log. I could not confirm whether it is related to this PR.':
         'Could you take a look? I could not confirm the cause yet.';
-  return lead+' '+hint;
+  return lead+detail+' '+hint+job;
+}
+
+export function watchedFailures(checks, names, required) {
+  return (checks || []).filter(check=>names.includes(check.name) && check.url &&
+    ['FAILURE','TIMED_OUT','STARTUP_FAILURE'].includes(check.result) &&
+    !required.some(item=>item.url===check.url))
+    .map(check=>({name:check.name,jobName:check.jobName,state:check.result,url:check.url,required:false}));
+}
+
+async function reminderChecks(pr) {
+  const required=await requiredFailures(pr);
+  const names=repositoryPolicy(pr.repo)?.ciTriage?.remindChecks;
+  if (!Array.isArray(names) || !names.length) return required;
+  const all=await checksFor(pr);
+  if (!all) return required;
+  return [...(required || []),...watchedFailures(all,names,required || [])];
 }
 
 async function context(target,checks) {
@@ -47,7 +70,7 @@ async function context(target,checks) {
   const first=await pull(repo,number);
   if (!available(target) || first.state!=='open' || first.draft || first.head.sha!==target.head ||
       (first.base.repo.private && !settings().private)) return null;
-  const currentChecks=checks ?? await requiredFailures(target);
+  const currentChecks=checks ?? await reminderChecks(target);
   if (!currentChecks) throw Error('无法读取必需 CI 状态');
   const [base,files]=currentChecks.length?await Promise.all([
     gh(`repos/${repo}/git/ref/heads/${encodeURIComponent(first.base.ref)}`),
@@ -75,7 +98,7 @@ async function notifyFailure(pr,check) {
   const marker='<!-- local-reviewer-ci:'+id+' -->';
   const endpoint=`repos/${pr.repo}/issues/${pr.number}/comments`;
   const [current,live,account,comments]=await Promise.all([
-    pull(pr.repo,pr.number),requiredFailures(pr),viewer(),gh(endpoint+'?per_page=100',undefined,true),
+    pull(pr.repo,pr.number),reminderChecks(pr),viewer(),gh(endpoint+'?per_page=100',undefined,true),
   ]);
   if (!notifyAllowed(pr) || current.state!=='open' || current.draft || current.head.sha!==pr.head ||
       (current.base.repo.private && !settings().private) || !live?.some(item=>item.url===check.url && item.name===check.name) ||
@@ -96,7 +119,9 @@ export async function scanRequiredCI(target,{notify=true,force=false}={}) {
     const {pr,checks,files}=result;
     const fingerprint=key(pr.head,pr.baseSha,checks);
     const cached=!force && previous?.fingerprint===fingerprint && Date.now()-Date.parse(previous.checked)<30*60000;
-    const findings=cached?previous.findings:await reviewRequiredFailures(pr,checks,files,()=>Boolean(notify && notifyAllowed(pr)));
+    const findings=cached?previous.findings:[...await reviewRequiredFailures(pr,checks.filter(check=>check.required!==false),files,
+      ()=>Boolean(notify && notifyAllowed(pr))),
+      ...await reviewRequiredFailures(pr,checks.filter(check=>check.required===false),files,()=>false)];
     const current=await pull(pr.repo,pr.number);
     if (current.head.sha!==pr.head || current.state!=='open' || current.draft) return [];
     const observedAt=time();
@@ -112,8 +137,10 @@ export async function scanRequiredCI(target,{notify=true,force=false}={}) {
     for (const old of list('ciOccurrence').filter(row=>row.pr===id && row.active && !active.has(row.id)))
       put('ciOccurrence',old.id,{...old,active:false});
     if (notify && findings.length) {
-      const selected=findings.find(item=>item.conclusion.origin==='pr') || findings[0];
-      await notifyFailure(pr,selected);
+      const required=findings.filter(item=>item.required!==false);
+      const selected=required.find(item=>item.conclusion.origin==='pr') || required[0];
+      if (selected) await notifyFailure(pr,selected);
+      for (const check of findings.filter(item=>item.required===false)) await notifyFailure(pr,check);
     }
     return findings;
   })();
@@ -186,7 +213,7 @@ export function ciIncidentSnapshot() {
   const groups=Map.groupBy(rows,row=>row.group);
   return [...groups].map(([id,rows])=>{
     const latest=rows.slice().sort((a,b)=>b.at.localeCompare(a.at))[0];
-    const sharedFix=rows.find(row=>row.active && row.check.conclusion.onCurrentBase && row.check.test && !row.private);
+    const sharedFix=rows.find(row=>row.check.required!==false && row.active && row.check.conclusion.onCurrentBase && row.check.test && !row.private);
     return {id,repo:latest.repo,kind:latest.kind,signature:latest.signature,name:latest.check.name,at:latest.at,rows,
       issue:get('ciTriageReceipt',id+':issue'),jira:get('ciTriageReceipt',id+':jira'),fix:get('ciTriageReceipt',id+':fix'),
       canIssue:rows.every(row=>!row.private),canJira:Boolean(jiraConfigFor(latest.repo)),jiraConfig:jiraConfigFor(latest.repo),
@@ -199,7 +226,7 @@ function ticket(group) {
   const prRows=[...new Map(group.rows.map(row=>[row.pr,row])).values()];
   const tests=[...new Set(group.rows.map(row=>clean(row.check.test || row.check.step).slice(0,150)).filter(Boolean))];
   // Public issues get links and scope, never private logs or raw CI output.
-  const lines=[`Required check: ${clean(group.name)}`,`Classification: ${group.kind}`,...tests.map(test=>'Failing step: '+test),'','Affected pull requests:',
+  const lines=[`${group.rows.some(row=>row.check.required!==false)?'Required check':'CI check'}: ${clean(group.name)}`,`Classification: ${group.kind}`,...tests.map(test=>'Failing step: '+test),'','Affected pull requests:',
     ...prRows.flatMap(row=>[`https://github.com/${row.repo}/pull/${row.number}`,
       /^https:\/\/(?:github\.com|buildkite\.com)\//i.test(row.check.url || '')?row.check.url:'']).filter(Boolean)];
   return {summary:summary.slice(0,150),lines};
@@ -231,7 +258,7 @@ export async function actOnCIIncident(id,kind) {
       put('ciTriageReceipt',receipt,{pending:true});
       return;
     } else if (kind==='fix' && group.canFix) {
-      const row=group.rows.find(row=>row.active && row.check.conclusion.onCurrentBase && row.check.test && !row.private);
+      const row=group.rows.find(row=>row.check.required!==false && row.active && row.check.conclusion.onCurrentBase && row.check.test && !row.private);
       const current=await context(row);
       if (!current?.checks.some(check=>check.url===row.check.url && check.name===row.check.name))
         throw Error('PR 状态已变化，请先同步');

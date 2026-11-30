@@ -163,7 +163,7 @@ const fetchDenied=authorFetchFailure({stderr:'fatal: Authentication failed'},'de
 assert.equal(fetchDenied.retryable,false);
 assert.match(fetchDenied.message,/Authentication failed/);
 checks.push('author attention distinguishes queued work, paused PRs, and decisions requiring the owner');
-const {ciReminderText,incidentIdentity}=await import('./ci-incidents.mjs');
+const {ciReminderText,incidentIdentity,watchedFailures}=await import('./ci-incidents.mjs');
 const {compareBuildkiteFailurePriority}=await import('./author-ci-policy.mjs');
 const prCI={id:repo+'#1',repo,head:'first'};
 const shared={name:'Required build',signature:'TypeError: expected a value',step:'Smoke',url:'first-run',conclusion:{origin:'base'}};
@@ -171,6 +171,14 @@ assert.equal(incidentIdentity(prCI,shared).id,incidentIdentity({...prCI,id:repo+
 assert.notEqual(incidentIdentity(prCI,shared).id,incidentIdentity(prCI,{...shared,step:'Different step'}).id);
 assert.equal(incidentIdentity(prCI,{...shared,signature:'',conclusion:{origin:'transient',reason:'econnreset'}}).kind,'flaky');
 assert.match(ciReminderText({...shared,conclusion:{origin:'pr',changedFile:'src/cache.py'}}),/related to this PR.*src\/cache\.py/);
+const optional={name:'CI / Smoke (3.12, dev)',url:'https://github.com/example/project/actions/runs/1/job/2',result:'FAILURE'};
+assert.equal(watchedFailures([optional],[],[]).length,0);
+assert.equal(watchedFailures([optional],[optional.name],[{url:optional.url}]).length,0);
+assert.equal(watchedFailures([{...optional,result:'SUCCESS'}],[optional.name],[]).length,0);
+const [watched]=watchedFailures([optional],[optional.name],[]);
+assert.equal(watched.required,false);
+assert.match(ciReminderText({...watched,missingModule:'lmcache.logging',conclusion:{origin:'unknown'}}),
+  /^The CI check .* failed\. The test run could not import .*lmcache\.logging.*CI log/);
 assert.match(ciReminderText({...shared,conclusion:{origin:'unknown'}}),/could not confirm/i);
 assert.deepEqual([{state:'broken'},{state:'failed'}].sort(compareBuildkiteFailurePriority).map(job=>job.state),['failed','broken']);
 checks.push('required CI groups by job and signature, with evidence-based author reminders');

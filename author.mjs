@@ -594,7 +594,7 @@ async function compareCI(pr, logs, changedFiles) {
     let samples=[];
     if (signature.length && github && same(github[1],pr.repo)) {
       const key=JSON.stringify([pr.repo,pr.baseRef,pr.baseSha,check.url,check.name]);
-      samples=await ciLookup(key,()=>githubSamples(pr,github,check.name));
+      samples=await ciLookup(key,()=>githubSamples(pr,github,check.jobName || check.name));
     } else if (signature.length && buildkite && token && jobKeys.length) {
       const key=JSON.stringify([pr.repo,pr.baseRef,pr.baseSha,check.url,jobKeys]);
       samples=await ciLookup(key,()=>buildkiteSamples(pr,buildkite,jobKeys,token));
@@ -687,9 +687,11 @@ export async function reviewRequiredFailures(pr, checks, files, authorized) {
   const facts=await requiredCIFacts(pr,checks,files);
   if (authorized()) await retryCI(pr,facts,authorized,(current,snapshot)=>current.state==='open' && !current.draft &&
     same(current.user.login,snapshot.author) && current.head.sha===snapshot.head && current.base.ref===snapshot.baseRef);
-  return facts.map(({name,url,state,logState,conclusion,tail,jobs})=>{
+  return facts.map(({name,url,state,logState,conclusion,tail,jobs,required})=>{
     const signals=ciSignals(tail);
-    return {name,url,state,logState,conclusion,signature:conclusion.signature || signals.deterministic.at(-1),
+    return {name,url,state,logState,conclusion,required,
+      ...(required===false?{missingModule:tail.match(/ModuleNotFoundError: No module named ['"]([\w.]+)['"]/)?.[1]}:{}),
+      signature:conclusion.signature || signals.deterministic.at(-1),
       step:jobs?.[0]?.name,
       test:tail.match(/\btests\/[\w/.-]+\.py::[\w:]+/)?.[0]};
   });

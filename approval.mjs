@@ -27,6 +27,7 @@ export async function checksFor(pr) {
     if (data.headRefOid!==pr.head) throw Error('批准版本已更新');
     return (data.statusCheckRollup || []).map(item=> ({
       name:[item.workflowName,item.name || item.context].filter(Boolean).join(' / '),
+      jobName:item.name || item.context,
       result:item.conclusion || item.state || item.status,
       url:item.detailsUrl || item.targetUrl,
     }));
