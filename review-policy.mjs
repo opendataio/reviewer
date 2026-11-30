@@ -11,9 +11,24 @@ const verified=event=>event?.kind==='mention' && event.verified===true || event?
 export const vipRequest = event => verified(event) && isVipActor(event);
 export const mentionTrigger = pr => verified(pr?.intake) ? pr.intake : pr?.triggers?.find(verified) || null;
 export const trackingTrigger = pr => mentionTrigger(pr) || (['manual','reviewDaySlack'].includes(pr?.intake?.kind) ? pr.intake : null);
+const initiatingRequest = pr => pr?.triggers?.findLast(event=>!['followup','rerequest'].includes(event.kind)) || trackingTrigger(pr);
+const directGitHubMention = event => event?.kind==='mention' && event.verified===true && event.solo===true;
 export function autoReviewRequested(pr) {
-  const request=pr?.triggers?.findLast(event=>!['followup','rerequest'].includes(event.kind)) || trackingTrigger(pr);
-  return ['manual','reviewDaySlack'].includes(request?.kind) || vipRequest(request);
+  const request=initiatingRequest(pr);
+  return ['manual','reviewDaySlack'].includes(request?.kind) || directGitHubMention(request) || vipRequest(request);
+}
+const ordinaryGitHubMention = pr => {
+  const request=initiatingRequest(pr);
+  return directGitHubMention(request) && !vipRequest(request) ? request : null;
+};
+export function manualQuotaRequired(pr) {
+  const request=ordinaryGitHubMention(pr);
+  return Boolean(request?.id && get('reviewQuotaHold',pr.id)?.requestId===request.id);
+}
+export function holdOverQuotaMention(pr, entry=quota()) {
+  const request=ordinaryGitHubMention(pr);
+  if (!request?.id || fitsQuota(pr,entry) || manualQuotaRequired(pr)) return;
+  put('reviewQuotaHold',pr.id,{requestId:request.id});
 }
 export const changedLines = pr => Number.isSafeInteger(pr?.additions) && Number.isSafeInteger(pr.deletions) ? pr.additions+pr.deletions : undefined;
 export const bypassReviewSize = pr => newestTrigger(pr)?.kind==='manual' || vipRequest(newestTrigger(pr));
@@ -88,8 +103,12 @@ export function reviewPriority(pr) {
 }
 export const quotaExempt = pr => reviewPriority(pr)>0;
 export function compareReviewPriority(left,right) {
-  return reviewPriority(right)-reviewPriority(left) ||
-    Number(newestTrigger(right)?.kind==='manual')-Number(newestTrigger(left)?.kind==='manual') ||
+  const priority=reviewPriority(right)-reviewPriority(left) ||
+    Number(newestTrigger(right)?.kind==='manual')-Number(newestTrigger(left)?.kind==='manual');
+  if (priority) return priority;
+  const a=ordinaryGitHubMention(left), b=ordinaryGitHubMention(right);
+  if (a && b) return String(a.at || '').localeCompare(String(b.at || '')) || left.id.localeCompare(right.id);
+  return Number(Boolean(b))-Number(Boolean(a)) ||
     String(right.remoteUpdated || right.updated || '').localeCompare(String(left.remoteUpdated || left.updated || ''));
 }
 export function fitsQuota(pr, entry=quota()) {
@@ -103,8 +122,8 @@ export function claim(pr) {
   return true;
 }
 
-export function quotaPartition(rows,entry=quota()) {
-  let remaining=Math.max(0,entry.limit-entry.used);
+export function quotaPartition(rows,entry=quota(),reserved=0) {
+  let remaining=Math.max(0,entry.limit-entry.used-reserved);
   const scheduled=[],deferred=[];
   for (const row of rows) {
     if (quotaExempt(row) || entry.prs.includes(row.id)) scheduled.push(row);

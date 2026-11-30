@@ -243,7 +243,8 @@ const slackRequest={kind:'slack',slackId:'T1234:U1234',explicit:true,slackSource
 const thirdParty={...blockedByQuota,author:'someone-else',triggers:[slackRequest]};
 assert.ok(policy.fitsQuota(thirdParty));
 assert.ok(policy.autoReviewRequested(thirdParty));
-for (const signal of [normal.triggers[0],{...slackRequest,slackId:'T1234:U8888'}]) {
+for (const signal of [normal.triggers[0],{...normal.triggers[0],solo:false},
+  {...normal.triggers[0],solo:true,verified:false},{...slackRequest,slackId:'T1234:U8888'}]) {
   assert.ok(!policy.autoReviewRequested({triggers:[signal]}));
   assert.ok(!policy.autoReviewRequested({triggers:[signal,{kind:'followup'}]}));
   assert.ok(policy.autoReviewRequested({triggers:[signal,{kind:'manual'},{kind:'followup'}]}));
@@ -306,7 +307,21 @@ store.put('retry',vipId,{after:Date.now()+60000});
 const ordinary={...grouped,id:'manual-fixture-direct',deferGroupedMention:false,solo:true};
 const ordinaryTarget={repo,number:996};
 assert.equal(trigger(ordinaryTarget,ordinary),true);
-assert.equal(policy.autoReviewRequested(store.get('pr',repo+'#996')),false);
+const ordinaryPR=store.get('pr',repo+'#996');
+assert.ok(policy.autoReviewRequested(ordinaryPR));
+assert.ok(!policy.quotaExempt(ordinaryPR));
+const emptyQuota={...policy.quota(),used:0,prs:[]};
+const laterPR={...ordinaryPR,id:repo+'#997',triggers:[{...ordinary,id:'later-direct',at:new Date(Date.parse(ordinary.at)+1000).toISOString()}]};
+assert.deepEqual([laterPR,ordinaryPR].sort(policy.compareReviewPriority).map(pr=>pr.id),[ordinaryPR.id,laterPR.id]);
+assert.deepEqual(policy.quotaPartition([ordinaryPR,laterPR,exempt],emptyQuota).scheduled.map(pr=>pr.id),[ordinaryPR.id,exempt.id]);
+assert.deepEqual(policy.quotaPartition([laterPR,exempt],emptyQuota,1).scheduled.map(pr=>pr.id),[exempt.id]);
+policy.holdOverQuotaMention(ordinaryPR,emptyQuota);
+assert.ok(!policy.manualQuotaRequired(ordinaryPR));
+policy.holdOverQuotaMention(ordinaryPR);
+assert.ok(policy.manualQuotaRequired(ordinaryPR));
+assert.ok(!policy.manualQuotaRequired({...ordinaryPR,triggers:[ordinary,{kind:'manual'}]}));
+assert.ok(!policy.manualQuotaRequired({...ordinaryPR,triggers:[{...ordinary,id:'fresh-direct'}]}));
+store.del('reviewQuotaHold',ordinaryPR.id);
 store.del('event',ordinary.id);
 store.del('pr',repo+'#996');
 const vipEvent={...grouped,id:'vip-fixture-direct',actor:'dragon'};
@@ -328,7 +343,7 @@ assert.deepEqual([
   {...exempt,updated:'2026-11-26T01:00:00Z'},
   {...blockedByQuota,updated:'2026-11-26T04:00:00Z',triggers:[{kind:'manual'}]},
 ].sort(policy.compareReviewPriority).map(x=>x.id),[exempt.id,blockedByQuota.id,normal.id]);
-checks.push('VIP can bypass quota, group deferral and size limits while paused PRs stay paused');
+checks.push('VIP requests bypass quota; ordinary direct GitHub mentions use it in order and overflow needs manual review');
 const day=policy.quota().day;
 store.del('reviewDay',day);
 store.put('config','settings',{...store.settings(),dailyLimit:defaults.dailyLimit});

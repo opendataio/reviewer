@@ -9,8 +9,8 @@ import { ciPlan, fullLabelFor } from './author-policy.mjs';
 import { automatedReviewIds, publicReviewText, reviewMarkers, reviewOrigin } from './review-origin.mjs';
 import { approveWaitingWorkflows } from './review-workflows.mjs';
 import { model } from './model.mjs';
-import { autoReviewRequested, newestTrigger, reviewRequest, trackingTrigger, manualPriority, githubMentions, mentionsMe, hasRecentOtherReview,
-  compareReviewPriority, reviewPriority, claim, quota, quotaPartition, changedLines, outsideReviewScope, bypassReviewSize, vipRequest, focusedChange, reviewScopedDiff } from './review-policy.mjs';
+import { autoReviewRequested, newestTrigger, reviewRequest, trackingTrigger, manualPriority, manualQuotaRequired, holdOverQuotaMention, githubMentions, mentionsMe, hasRecentOtherReview,
+  compareReviewPriority, reviewPriority, claim, quota, quotaExempt, quotaPartition, changedLines, outsideReviewScope, bypassReviewSize, vipRequest, focusedChange, reviewScopedDiff } from './review-policy.mjs';
 import { repositoryPolicy } from './repository-policy.mjs';
 import { localConfig, runtime } from './local-config.mjs';
 export { newestTrigger, trackingTrigger, quota };
@@ -39,6 +39,8 @@ export function inRange(pr) {
     (['manual','mention','slack'].includes(signal?.kind) && signal.at >= activityFloor(pr.repo));
 }
 const runningReviews=new Map();
+// Count evaluation in progress until it either claims quota or exits without using it.
+const pendingQuotaClaims=new Set();
 
 const systemCommentUrls = () => new Set([
   ...['ciReminderReceipt','reviewDayCI','reviewDayConflict'].flatMap(bucket=>list(bucket).map(item=>item.url)),
@@ -651,6 +653,7 @@ async function generate(pr,epoch) {
   if (!bypassReviewSize(sized) && !Number.isSafeInteger(sized.changedLines)) throw Error('GitHub 未返回改动行数');
   put('pr',pr.id,sized);
   if (outsideReviewScope(sized) || settings().reviewEpoch!==epoch || !claim(sized)) return;
+  pendingQuotaClaims.delete(pr.id);
   const [files, parts, checks, failures] = await Promise.all([
     scopedFiles ?? pullFiles(pr.repo,pr.number),
     conversation(pr.repo, pr.number),
@@ -748,9 +751,11 @@ async function generate(pr,epoch) {
   } else if (draft.state==='draft') notifyDraft(pr);
 }
 
+const eligibleReviews = () => list('pr').filter(item=>item.phase==='queued' && !runningReviews.has(item.id) &&
+  processable(item) && !outsideReviewScope(item) && !manualQuotaRequired(item));
+
 export function reviewQueue(budget=quota(), now=Date.now()) {
-  const eligible=list('pr').filter(item=>item.phase==='queued' && !runningReviews.has(item.id) && processable(item) && !outsideReviewScope(item))
-    .sort(compareReviewPriority);
+  const eligible=eligibleReviews().sort(compareReviewPriority);
   const ready=[], retrying=[];
   for (const item of eligible) {
     const after=get('retry',item.id)?.after;
@@ -758,7 +763,8 @@ export function reviewQueue(budget=quota(), now=Date.now()) {
     else ready.push(item);
   }
   retrying.sort((a,b)=>a.after-b.after);
-  return {...quotaPartition(ready,budget),retrying};
+  const reserved=[...pendingQuotaClaims].filter(id=>!budget.prs.includes(id)).length;
+  return {...quotaPartition(ready,budget,reserved),retrying};
 }
 export function setReviewMode(mode) {
   if (!['paused','running'].includes(mode)) throw Error('无效的审查模式');
@@ -807,6 +813,7 @@ async function runReviewJob(task,config) {
         put('draft',draft.id,{...draft,autoSince:config.autoSince,autoAfter:0,autoAttempts:0});
       await autoPublish(current);
     } else {
+      if (!quotaExempt(task.pr)) pendingQuotaClaims.add(task.id);
       await generate(task.pr,config.reviewEpoch);
       del('retry',task.id);
       status.modelError='';
@@ -822,6 +829,7 @@ async function runReviewJob(task,config) {
     put('retry',task.id,{count,after:Date.now()+Math.min(3600000,30000*2**count)});
     log('草稿暂未完成 · '+error.message,task.id);
   } finally {
+    pendingQuotaClaims.delete(task.id);
     runningReviews.delete(task.id);
     status.busy=activeReviews()[0]?.id || '';
     setImmediate(()=>void nextReview());
@@ -831,6 +839,8 @@ async function runReviewJob(task,config) {
 export async function nextReview() {
   const config=settings();
   if (!config.scan || !restReady() || config.reviewMode==='paused') return;
+  const budget=quota();
+  if (budget.used>=budget.limit) for (const pr of eligibleReviews()) holdOverQuotaMention(pr,budget);
   while (runningReviews.size<config.reviewConcurrency) {
     const task=selectReviewJob(config);
     if (!task) return;

@@ -17,7 +17,7 @@ import { analyzeReviewDayCI, askReviewDayRebase, assignedPRSnapshot, importRevie
 import { pendingReviewDayReport, queueReviewDayReport, reviewDayReportActive, reviewDayWindow, saveReviewDayWindow, updateReviewDayReport } from './review-day-window.mjs';
 import { runBackground } from './background.mjs';
 import { actOnCIIncident, ciIncidentSnapshot, jiraConfigFor, nextRequiredCIScan, pendingCIJira, saveCIJira, scanRequiredCI, updateCIJira } from './ci-incidents.mjs';
-import { autoReviewRequested, manualPriority, quotaExempt, reviewPriority, outsideReviewScope } from './review-policy.mjs';
+import { autoReviewRequested, manualPriority, manualQuotaRequired, quotaExempt, reviewPriority, outsideReviewScope } from './review-policy.mjs';
 import { slack, slackStatus, slackConfigured, slackBridgeConfigured, importSlackMentions } from './slack.mjs';
 import { codexModels } from './model-options.mjs';
 import { mobileServe, port, reviewDayPolicy, runtime } from './local-config.mjs';
@@ -73,7 +73,7 @@ function snapshot() {
     if (['merged','closed'].includes(pr.phase)) return pr;
     if (!inRange(pr)) return {...pr,phase:'old'};
     if (actorIgnored(newestTrigger(pr))) return {...pr,phase:'filtered'};
-    if (['checking','queued','ready','reviewer'].includes(pr.phase) && !autoReviewRequested(pr)) return {...pr,phase:'manualReview'};
+    if (['checking','queued','ready','reviewer'].includes(pr.phase) && (!autoReviewRequested(pr) || manualQuotaRequired(pr))) return {...pr,phase:'manualReview'};
     if (['queued','ready'].includes(pr.phase) && outsideReviewScope(pr,config.autoReviewMaxLines)) return {...pr,phase:'oversize'};
     return pr;
   });
