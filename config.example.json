@@ -43,6 +43,7 @@
     "private": false,
     "authorEnabled": false,
     "authorMode": "observe",
+    "authorAutoPushLimit": 10,
     "maintenance": "off",
     "preferences": {
       "language": "en",

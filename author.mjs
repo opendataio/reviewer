@@ -1064,10 +1064,11 @@ async function prepare(pr, options) {
 function actionFingerprint(pr) {
   return JSON.stringify([pr.conflict?5:4,pr.head,pr.baseSha,pr.baseRef,Boolean(pr.conflict),Boolean(pr.behind),(pr.feedback || []).map(x=>x.id).sort(),checkFingerprint(pr.checks)]);
 }
+const authorPushLimitReached = (pr,limit=settings().authorAutoPushLimit) => (pr.autoCount||0)>=limit;
 const authorHold = (pr, kind, detail = '') => ({kind,detail,fingerprint:actionFingerprint(pr)});
 const legacyTestError = pr => /^本机 UT 未通过 · /.test(pr.intervention?.detail || pr.error || pr.lastAction || '');
 export function authorValidationStatus(pr,mode) {
-  if (mode==='auto' && !pr.paused && !pr.protectedIntent && pr.canPush && (pr.autoCount||0)<4 &&
+  if (mode==='auto' && !pr.paused && !pr.protectedIntent && pr.canPush && !authorPushLimitReached(pr) &&
       ['needs','error'].includes(pr.phase) && legacyTestError(pr)) return {status:'retry'};
   const candidate=pr.candidate;
   if (pr.phase!=='prepared' || !candidate?.head || candidate.source!==pr.head || candidate.base!==pr.baseSha ||
@@ -1077,7 +1078,7 @@ export function authorValidationStatus(pr,mode) {
 }
 const legacyModelPatch = pr => (pr.intervention?.detail || pr.error || pr.lastAction)==='补丁超出本次提供的文件内容';
 export function authorPatchStatus(pr,mode) {
-  if (mode!=='auto' || pr.paused || pr.protectedIntent || !pr.canPush || (pr.autoCount||0)>=4 ||
+  if (mode!=='auto' || pr.paused || pr.protectedIntent || !pr.canPush || authorPushLimitReached(pr) ||
       ['paused','old','closed','private','disabled','working'].includes(pr.phase)) return null;
   if (legacyModelPatch(pr)) return {retry:true};
   if (pr.phase==='needs' && pr.candidate?.unchanged && pr.candidate.patchError && pr.attempt===actionFingerprint(pr))
@@ -1086,7 +1087,7 @@ export function authorPatchStatus(pr,mode) {
 }
 const legacyFetch = pr => /^Command failed: git .*\bfetch --no-tags\b/.test(pr.intervention?.detail || pr.error || pr.lastAction || '');
 export function authorFetchRetry(pr,mode) {
-  if (mode!=='auto' || pr.paused || pr.protectedIntent || !pr.canPush || (pr.autoCount||0)>=4) return false;
+  if (mode!=='auto' || pr.paused || pr.protectedIntent || !pr.canPush || authorPushLimitReached(pr)) return false;
   if (legacyFetch(pr)) return true;
   return Boolean(pr.fetchRetry?.fingerprint===actionFingerprint(pr) && pr.nextAttempt);
 }
@@ -1108,7 +1109,10 @@ export function authorAttention(pr,mode) {
   const findings=pr.ciDiagnosis?.checks || [];
   const canRepairCI=findings.some(check=>check.conclusion?.origin==='pr');
   if ((pending || canRepairCI) && pr.canPush===false) return {kind:'branch'};
-  if ((pending || canRepairCI) && (pr.autoCount||0)>=4 && mode==='auto') return {kind:'limit'};
+  if (mode==='auto' && (pending || canRepairCI || pr.phase==='prepared')) {
+    const limit=settings().authorAutoPushLimit;
+    if (authorPushLimitReached(pr,limit)) return {kind:'limit',detail:(pr.autoCount||0)+' / '+limit};
+  }
   if (pr.phase==='prepared' && (pr.candidate?.protectedChange || pr.candidate?.manualPatch)) return {kind:'patchScope'};
   if (pr.phase==='prepared' && mode!=='auto') return {kind:'candidate'};
   if (pr.phase==='needs' && mode!=='auto') return {kind:'manual'};
@@ -1151,7 +1155,7 @@ const pendingAuthorPush = pr => !pr.pushRetry && pr.pendingPublish?.head===pr.ca
   (pr.pendingPublish?.source===pr.candidate?.source ||
     /^推送结果待核对 · /.test(pr.intervention?.detail || pr.error || pr.lastAction || ''));
 export function authorPublishRetry(pr,mode) {
-  if (mode!=='auto' || pr.paused || pr.protectedIntent || !pr.canPush || (pr.autoCount||0)>=4 ||
+  if (mode!=='auto' || pr.paused || pr.protectedIntent || !pr.canPush || authorPushLimitReached(pr) ||
       !['needs','prepared','error'].includes(pr.phase)) return null;
   const candidate=pr.candidate;
   if (!candidate?.head || candidate.manualPatch || candidate.protectedChange ||
@@ -1171,6 +1175,9 @@ const remoteBranchHead = async (directory,url,ref) => {
 
 async function pushCandidate(pr, candidate, automatic) {
   const authorized = () => editablePhase(pr) && (!automatic || settings().authorMode==='auto');
+  const enforcePushLimit=()=>{
+    if (automatic && authorPushLimitReached(pr)) throw pushError('pushLimit','已达本轮自动推送上限');
+  };
   if (!authorized() || !candidate?.head || candidate.source!==pr.head || candidate.base!==pr.baseSha) throw Error('候选补丁已过期或 PR 已暂停');
   if (['failed','baseline'].includes(candidate.validation?.testStatus)) throw Error('候选提交未通过本机单测');
   if (automatic && (candidate.protectedChange || candidate.manualPatch || locallyUnverified(candidate.validation)))
@@ -1199,6 +1206,7 @@ async function pushCandidate(pr, candidate, automatic) {
   const pending={head:candidate.head,source:candidate.source,replies:candidate.replies,at:time()};
   set(pr.id,{pendingPublish:pending});
   const push=async url=>{
+    enforcePushLimit();
     try {
       await git(candidate.directory,['push','--porcelain','--force-with-lease='+ref+':'+pr.head,url,candidate.head+':'+ref]);
       return null;
@@ -1289,6 +1297,8 @@ export async function runAuthor(id, action, automatic = false) {
     if (permission(pr) && error.authorKind==='pushStale') {
       set(id,{phase:'needs',candidate:null,pendingPublish:null,pushRetry:null,attempt:null,
         checked:'',error:'',intervention:null,lastAction:problem});
+    } else if (permission(pr) && error.authorKind==='pushLimit') {
+      set(id,{phase:'prepared',error:'',intervention:null,pushRetry:{head:get('own',id).candidate?.head,attempts:0,at:0}});
     } else if (permission(pr) && ['pushRetry','pushDenied'].includes(error.authorKind)) {
       const head=get('own',id).candidate?.head;
       const attempts=(pr.pushRetry?.head===head ? pr.pushRetry.attempts : 0)+1;
@@ -1331,7 +1341,7 @@ export async function nextAuthor() {
       await runAuthor(publish.id,'publish',true).catch(()=>{});
       return;
     }
-    const eligible=pullRequests.filter(pr=>pr.canPush && pr.checked && (['needs','error'].includes(pr.phase) || legacyFetch(pr)) && (pr.autoCount||0)<4 &&
+    const eligible=pullRequests.filter(pr=>pr.canPush && pr.checked && (['needs','error'].includes(pr.phase) || legacyFetch(pr)) && !authorPushLimitReached(pr) &&
       (legacyFetch(pr) || legacyModelPatch(pr) || legacyTestError(pr) || actionFingerprint(pr)!==pr.attempt || (pr.nextAttempt && pr.nextAttempt<=now) ||
         (pr.nextCIAttempt && pr.nextCIAttempt<=now && pr.checks.length && !pr.behind && !hasConflict(pr))));
     const candidate=eligible.find(hasConflict) ||

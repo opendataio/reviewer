@@ -593,6 +593,8 @@ function settingsPage() {
     <label>思考深度<select name="reasoningEffort">${effortOptions(model,config.reasoningEffort)}</select></label>
     <label>我的 PR
     <select name="authorMode">${[['observe','观察，由我选择操作'],['labels','自动打标签'],['auto','自动 rebase、修复、打标和回复']].map(([key,label])=>`<option value="${key}" ${config.authorMode===key?'selected':''}>${label}</option>`).join('')}</select></label>
+    <label>每个 PR 的自动推送上限 <small>仅用于我自己的 PR。自动 rebase 和修复成功推送后各计一次。</small>
+    <input type="number" name="authorAutoPushLimit" min="1" max="${Number.MAX_SAFE_INTEGER}" required value="${config.authorAutoPushLimit}"></label>
     <label>工作台自维护
     <select name="maintenance">${[['off','关闭'],['recover','收集现场并恢复服务'],['repair','验证后自动部署支持的修复']].map(([key,label])=>`<option value="${key}" ${config.maintenance===key?'selected':''}>${label}</option>`).join('')}</select></label>
     <fieldset>${check('authorEnabled','跟进我自己的 PR',config.authorEnabled)}${check('scan','接收 GitHub / Slack 触发并更新 PR 状态',config.scan)}${check('learn','根据我的反馈和历史评论主动提出规则',config.learn)}
@@ -624,7 +626,7 @@ const authorNeedsAttention=pr=>Boolean(pr.attention);
 const authorAttentionText={
   conflict:'冲突需要你处理',noFix:'需要你判断如何修改',patchScope:'候选改动需要你确认',
   tests:'本机测试环境未就绪',publish:'Git 推送未完成',operation:'自动维护遇到问题',fetch:'Git 拉取失败',branch:'分支无法由 Reviewer 更新',
-  limit:'已达本轮自动修复上限',ci:'CI 需要你核对',ciScope:'无法确认哪些 CI 是必需的',
+  limit:'已达本轮自动推送上限',ci:'CI 需要你核对',ciScope:'无法确认哪些 CI 是必需的',
   candidate:'候选补丁待你发布',manual:'有待你处理的改动',protected:'专项验证需要你处理',
 };
 function authorIntervention(pr,showReason=true) {
@@ -1568,10 +1570,10 @@ document.addEventListener('click', async event => {
   finally { button.disabled=false; }
 });
 const settingsNames=new Set(['repos','ignore','allowedActors','days','dailyLimit','autoReviewMaxLines','reviewConcurrency','mode','provider','scan','learn','notify',
-  'private','authorEnabled','authorMode','maintenance','codexModel','reasoningEffort']);
+  'private','authorEnabled','authorMode','authorAutoPushLimit','maintenance','codexModel','reasoningEffort']);
 const listSettings=new Set(['repos','ignore']);
 const booleanSettings=new Set(['scan','learn','notify','private','authorEnabled']);
-const numericSettings=new Set(['days','dailyLimit','autoReviewMaxLines','reviewConcurrency']);
+const numericSettings=new Set(['days','dailyLimit','autoReviewMaxLines','reviewConcurrency','authorAutoPushLimit']);
 const pendingFields=new WeakMap();
 const fieldTimers=new WeakMap();
 

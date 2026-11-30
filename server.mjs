@@ -215,6 +215,9 @@ async function route(action, input) {
     change.allowedActors = cleanVipNames(input.allowedActors ?? config.allowedActors);
     change.authorEnabled = input.authorEnabled ?? config.authorEnabled;
     if (typeof change.authorEnabled !== 'boolean') throw Error('自己的 PR 开关无效');
+    change.authorAutoPushLimit=Number(input.authorAutoPushLimit ?? config.authorAutoPushLimit);
+    if (!Number.isSafeInteger(change.authorAutoPushLimit) || change.authorAutoPushLimit<1)
+      throw Error('每个 PR 的自动推送上限须为正整数');
     change.authorMode = ['observe','labels','auto'].includes(input.authorMode) ? input.authorMode : config.authorMode;
     if (change.authorMode !== config.authorMode && change.authorMode !== 'observe' && input.confirmAuthor !== true)
       throw Error('请确认自动维护授权');

@@ -7,7 +7,7 @@ import { get, list, put, record, settings, transaction } from './store.mjs';
 
 const format='reviewer-settings';
 export const configTransferLimit=256000;
-const limits={days:365,dailyLimit:100,autoReviewMaxLines:100000,reviewConcurrency:20};
+const limits={days:365,dailyLimit:100,autoReviewMaxLines:100000,reviewConcurrency:20,authorAutoPushLimit:Number.MAX_SAFE_INTEGER};
 const paths=['documentationPattern','packagingPattern','focusedPathPattern','reviewSizeExcludePattern'];
 const fullKeys=['label','workflow','jobs','basePattern','sourcePattern'];
 const skipKeys=['label','overrideLabels','smokePattern','smokeBlockPattern'];
@@ -66,8 +66,10 @@ function checkedConfiguration(file) {
   const {settings:input,projects,rules}=file;
   if (!object(input) || !Array.isArray(projects) || projects.length>40 || !Array.isArray(rules) || rules.length>400) invalid();
   const changes=keys(input,Object.keys(limits));
-  for (const [key,max] of Object.entries(limits))
-    if (!Number.isInteger(changes[key]) || changes[key]<1 || changes[key]>max) invalid();
+  for (const [key,max] of Object.entries(limits)) {
+    if (key==='authorAutoPushLimit' && !Object.hasOwn(changes,key)) continue;
+    if (!Number.isSafeInteger(changes[key]) || changes[key]<1 || changes[key]>max) invalid();
+  }
   if (typeof input.restrictActors!=='boolean' || !Array.isArray(input.ignore) || input.ignore.length>40 ||
       input.ignore.some(login=>typeof login!=='string' || !githubId.test(login)) ||
       !string(input.codexModel,120) || !string(input.reasoningEffort,30)) invalid();

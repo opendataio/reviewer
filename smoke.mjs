@@ -110,6 +110,10 @@ assert.equal(authorAttention({...unresolved,ciDiagnosis:{checks:[{name:'CI',conc
 assert.equal(authorAttention({...unresolved,phase:'prepared',candidate:{validation:{testStatus:'unavailable'}}},'auto').kind,'tests');
 assert.deepEqual(authorAttention({...unresolved,phase:'prepared',candidate:{validation:{testStatus:'unavailable',missingTestImport:'pytest'}}},'auto'),
   {kind:'tests',detail:'候选补丁尚未推送 · 本机 Python 缺少 pytest'});
+const behind={...unresolved,ciDiagnosis:null,behind:true};
+assert.equal(authorAttention({...behind,autoCount:4},'auto'),null);
+assert.equal(authorAttention({...behind,autoCount:9},'auto'),null);
+assert.deepEqual(authorAttention({...behind,autoCount:10},'auto'),{kind:'limit',detail:'10 / 10'});
 const oldFetch={...unresolved,phase:'error',baseRef:'dev',conflict:true,
   intervention:{kind:'conflict',detail:'Command failed: git -c core.hooksPath=/dev/null fetch --no-tags https://github.com/example/project.git refs/heads/dev'}};
 assert.equal(authorFetchRetry(oldFetch,'auto'),true);
@@ -809,6 +813,13 @@ try {
   assert.ok(Array.isArray(result.own));
   const post=(action,data)=>fetch(base+'/api/'+action,{method:'POST',
     headers:{'content-type':'application/json','x-reviewer-token':result.nonce},body:JSON.stringify(data)});
+  assert.equal(result.config.authorAutoPushLimit,10);
+  assert.equal((await post('settings',{authorAutoPushLimit:0})).status,400);
+  assert.equal((await post('settings',{authorAutoPushLimit:2.5})).status,400);
+  assert.equal((await post('settings',{authorAutoPushLimit:14})).status,200);
+  assert.equal((await fetch(base+'/api/state').then(response=>response.json())).config.authorAutoPushLimit,14);
+  assert.equal(authorAttention({...behind,autoCount:10},'auto'),null);
+  assert.deepEqual(authorAttention({...behind,autoCount:14},'auto'),{kind:'limit',detail:'14 / 14'});
   const originalVip=store.settings().allowedActors;
   const mixedVip=['dragon','Dragon Person','小 龙','T1234:U8888'];
   assert.equal((await post('settings',{allowedActors:mixedVip})).status,200);
@@ -895,6 +906,7 @@ try {
   assert.deepEqual({view,assignedGroup,assignedSort,assignedSortReverse,query:queries.assigned},
     {view:'assigned',assignedGroup:'close',assignedSort:'size',assignedSortReverse:true,query:'branch'});
   const exported=await post('config-export',{}).then(response=>response.json());
+  assert.equal(exported.settings.authorAutoPushLimit,14);
   const beforeImport=store.settings();
   const {repositoryPolicy}=await import('./repository-policy.mjs');
   assert.equal(new RegExp(exported.projects[0].policy.reviewSizeExcludePattern).source,
@@ -912,6 +924,10 @@ try {
   assert.deepEqual(store.settings(),beforeImport);
   for (let attempt=0;attempt<2;attempt++) assert.equal((await post('config-import',preset)).status,200);
   assert.equal(store.settings().dailyLimit,19);
+  const legacyPreset=structuredClone(preset);
+  delete legacyPreset.settings.authorAutoPushLimit;
+  assert.equal((await post('config-import',legacyPreset)).status,200);
+  assert.equal(store.settings().authorAutoPushLimit,14);
   assert.equal(store.settings().scan,beforeImport.scan);
   assert.equal(store.settings().authorMode,beforeImport.authorMode);
   assert.equal(store.settings().codexModel,beforeImport.codexModel);

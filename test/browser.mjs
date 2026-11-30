@@ -430,10 +430,17 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   const approvalRows=await evaluate("Array.from(document.querySelectorAll('tbody tr'), row=>row.textContent)");
   assert.ok(approvalRows.some(row=>/Ordinary Slack DM.*Slack direct message.*Fixture workspace/s.test(row)),JSON.stringify(approvalRows));
   await send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:temp});
-  await evaluate("document.querySelector('[data-tab=settings]').click(); document.querySelector('[data-action=config-export]').click()");
+  await evaluate("document.querySelector('[data-tab=settings]').click()");
+  const pushLimitInput='document.querySelector("[name=authorAutoPushLimit]")';
+  assert.equal(await evaluate(pushLimitInput+'.value'),'10');
+  assert.match(await evaluate(pushLimitInput+'.closest("label").textContent'),/Automatic push limit per PR/);
+  await evaluate(`(() => { const input=${pushLimitInput}; input.value='12'; input.dispatchEvent(new Event('change',{bubbles:true})); })()`);
+  await until(async()=>settings().authorAutoPushLimit===12);
+  await evaluate("document.querySelector('[data-action=config-export]').click()");
   const transferPath=join(temp,'reviewer-settings.json');
   const shared=await until(()=>readFile(transferPath,'utf8').then(JSON.parse));
   assert.equal(shared.format,'reviewer-settings');
+  assert.equal(shared.settings.authorAutoPushLimit,12);
   assert.deepEqual(shared.projects.map(project=>project.repo),[repo]);
   assert.equal(Object.hasOwn(shared.settings,'mode'),false);
   assert.equal(Object.hasOwn(shared,'identities'),false);

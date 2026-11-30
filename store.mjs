@@ -45,7 +45,7 @@ export function log(text, pr) {
   for (const entry of list('activity').slice(149)) del('activity', entry.id);
 }
 export const settings=()=>{
-  const config={autoReviewMaxLines:500,...localConfig.defaults,...get('config','settings')};
+  const config={autoReviewMaxLines:500,authorAutoPushLimit:10,...localConfig.defaults,...get('config','settings')};
   delete config.reviewTrial;
   delete config.pilot;
   if (config.reviewMode==='trial') config.reviewMode='running';
