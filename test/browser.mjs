@@ -34,7 +34,7 @@ try {
   config.defaults.repos=[repo];
   config.defaults.preferences={...config.defaults.preferences,view:'assigned',language:'en'};
   await writeFile(process.env.REVIEWER_CONFIG,JSON.stringify(config));
-  const {get,put,settings}=await import('../store.mjs');
+  const {get,list,put,settings}=await import('../store.mjs');
   const {saveIdentity}=await import('../identity.mjs');
   const at='2026-11-27T10:15:00Z';
   const seed=title=>put('assignedPRs','current',{at,login:'viewer',rows:[
@@ -437,16 +437,25 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   await evaluate(`(() => { const input=${pushLimitInput}; input.value='12'; input.dispatchEvent(new Event('change',{bubbles:true})); })()`);
   await until(async()=>settings().authorAutoPushLimit===12);
   await evaluate("document.querySelector('[data-action=config-export]').click()");
+  await until(()=>evaluate("document.querySelector('[data-form=config-download]')?.isConnected"));
+  await evaluate("document.querySelector('[data-action=config-select][data-id=none]').click()");
+  assert.equal(await evaluate("document.querySelector('[data-form=config-download] [type=submit]').disabled"),true);
+  await evaluate(`for (const selector of ['[value=authorAutoPushLimit]','[value=dailyLimit]','[value=codexModel]','[name=project]'])
+    document.querySelector('[data-form=config-download] '+selector).click();
+    document.querySelector('[data-form=config-download] [type=submit]').click()`);
   const transferPath=join(temp,'reviewer-settings.json');
   const shared=await until(()=>readFile(transferPath,'utf8').then(JSON.parse));
   assert.equal(shared.format,'reviewer-settings');
+  assert.deepEqual(Object.keys(shared.settings).sort(),['authorAutoPushLimit','codexModel','dailyLimit','reasoningEffort']);
   assert.equal(shared.settings.authorAutoPushLimit,12);
   assert.deepEqual(shared.projects.map(project=>project.repo),[repo]);
   assert.equal(Object.hasOwn(shared.settings,'mode'),false);
   assert.equal(Object.hasOwn(shared,'identities'),false);
   shared.settings.dailyLimit=17;
   shared.settings.codexModel='unavailable-model';
-  shared.rules=[{category:'Style',text:'Use a short question.'}];
+  shared.settings.authorAutoPushLimit=20;
+  shared.projects[0].days=23;
+  shared.rules=[{category:'Style',text:'Use a short question.'},{category:'Style',text:'Skip this rule.'}];
   shared.projects.push({repo:'example/shared',days:12,review:true,author:false,
     policy:{reviewSizeExcludePattern:'^devices/'}});
   await writeFile(transferPath,JSON.stringify(shared));
@@ -455,12 +464,20 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   const {nodeId}=await send('DOM.querySelector',{nodeId:documentNode.nodeId,selector:'input[name=preset]'});
   await send('DOM.setFileInputFiles',{nodeId,files:[transferPath]});
   await evaluate("document.querySelector('[data-form=config-preview]').requestSubmit()");
-  await until(()=>evaluate("document.querySelector('[data-form=config-import] button')?.textContent==='Confirm import'"));
+  await until(()=>evaluate("document.querySelector('[data-form=config-import] [type=submit]')?.textContent==='Confirm import'"));
   assert.match(await evaluate("document.querySelector('#detail').textContent"),/current model settings will be kept/);
   assert.notEqual(settings().dailyLimit,17);
-  await evaluate("document.querySelector('[data-form=config-import] button').click()");
+  const originalProjectDays=settings().projects[repo.toLowerCase()]?.days;
+  await evaluate(`for (const selector of ['[value=authorAutoPushLimit]','[value=codexModel]','[name=project][value="0"]','[name=rule][value="1"]'])
+    document.querySelector('[data-form=config-import] '+selector).click()`);
+  assert.equal(await evaluate("document.querySelector('[data-config-model-warning]').hidden"),true);
+  await evaluate("document.querySelector('[data-form=config-import] [type=submit]').click()");
   await until(()=>evaluate("document.querySelector('input[name=dailyLimit]')?.value==='17'"));
   assert.equal(settings().projects['example/shared'].days,12);
+  assert.equal(settings().projects[repo.toLowerCase()]?.days,originalProjectDays);
+  assert.equal(settings().authorAutoPushLimit,12);
+  assert.ok(list('profile').some(rule=>rule.text==='Use a short question.'));
+  assert.ok(!list('profile').some(rule=>rule.text==='Skip this rule.'));
   assert.equal(get('repositoryPolicy','example/shared').reviewSizeExcludePattern,'^devices/');
   assert.equal(settings().mode,config.defaults.mode);
   assert.equal(settings().scan,config.defaults.scan);

@@ -53,7 +53,7 @@ Set `runtime.codexCatalogPath` or `models` to populate the Codex model picker. A
 
 ### Share settings with a teammate
 
-Open **Connections & Settings → Share configuration → Export configuration**. Send the JSON file to your teammate. They can choose **Import configuration**, preview the file, and confirm. Named projects and their portable review and CI label rules, review limits, VIP and ignore lists, the Codex model preference, and profile rules are included. Imports update matching projects, retain other projects, and add profile rules without duplicates. An unavailable model or reasoning level leaves the recipient's model selection in place.
+Open **Connections & Settings → Share configuration → Export configuration**. Select the settings, named projects with their review and CI label rules, and individual profile rules to share. Choose **Download selected configuration** to save the JSON file. Your teammate can choose **Import configuration**, preview the file, and select items before confirming. The import leaves unselected items and other projects in place and adds profile rules without duplicates. An unavailable model or reasoning level leaves the recipient's model selection in place.
 
 Each teammate connects their own accounts and enables any automation they want. The file excludes credentials, identity mappings, PR history, personal Review Day and Jira destinations, machine-specific runtime settings, and automation permissions. Profile rules and VIP names are visible in the file, so review it before sharing.
 

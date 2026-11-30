@@ -236,4 +236,6 @@ th[aria-sort] .column-sort span { opacity:1; }
 .reviewer-comment blockquote { margin:8px 0 12px; white-space:pre-wrap; overflow-wrap:anywhere; }
 .reviewer-comment details .form { margin-top:12px; }
 
+.config-selection legend { font-weight:650; margin-bottom:6px; }
+.config-selection .check { overflow-wrap:anywhere; }
 .config-preview { white-space:pre-wrap; overflow-wrap:anywhere; max-height:45vh; overflow:auto; }

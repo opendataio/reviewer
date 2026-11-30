@@ -67,12 +67,23 @@ function checkedConfiguration(file) {
   if (!object(input) || !Array.isArray(projects) || projects.length>40 || !Array.isArray(rules) || rules.length>400) invalid();
   const changes=keys(input,Object.keys(limits));
   for (const [key,max] of Object.entries(limits)) {
-    if (key==='authorAutoPushLimit' && !Object.hasOwn(changes,key)) continue;
+    if (!Object.hasOwn(changes,key)) continue;
     if (!Number.isSafeInteger(changes[key]) || changes[key]<1 || changes[key]>max) invalid();
   }
-  if (typeof input.restrictActors!=='boolean' || !Array.isArray(input.ignore) || input.ignore.length>40 ||
-      input.ignore.some(login=>typeof login!=='string' || !githubId.test(login)) ||
-      !string(input.codexModel,120) || !string(input.reasoningEffort,30)) invalid();
+  if (Object.hasOwn(input,'ignore')) {
+    if (!Array.isArray(input.ignore) || input.ignore.length>40 ||
+        input.ignore.some(login=>typeof login!=='string' || !githubId.test(login))) invalid();
+    changes.ignore=input.ignore;
+  }
+  if (Object.hasOwn(input,'allowedActors') || Object.hasOwn(input,'restrictActors')) {
+    if (typeof input.restrictActors!=='boolean') invalid();
+    changes.allowedActors=cleanVipNames(input.allowedActors);
+    changes.restrictActors=input.restrictActors;
+  }
+  if (Object.hasOwn(input,'codexModel') || Object.hasOwn(input,'reasoningEffort')) {
+    if (!string(input.codexModel,120) || !string(input.reasoningEffort,30)) invalid();
+    Object.assign(changes,keys(input,['codexModel','reasoningEffort']));
+  }
   const normalized=projects.map(item=>{
     if (!object(item) || typeof item.repo!=='string') invalid();
     return {...checkedProject(item),policy:checkedPolicy(item.policy)};
@@ -82,20 +93,20 @@ function checkedConfiguration(file) {
     if (!object(rule) || !string(rule.category,30) || !string(rule.text,500)) invalid();
     return {category:rule.category.trim(),text:rule.text.trim()};
   });
-  return {settings:{...changes,ignore:input.ignore,allowedActors:cleanVipNames(input.allowedActors),
-    restrictActors:input.restrictActors,codexModel:input.codexModel,reasoningEffort:input.reasoningEffort},projects:normalized,rules:profile};
+  if (!Object.keys(changes).length && !normalized.length && !profile.length) throw Error('请至少选择一项配置');
+  return {settings:changes,projects:normalized,rules:profile};
 }
 
 export function importConfiguration(file, apply=false) {
   const preset=checkedConfiguration(file);
   const model=codexModels.find(item=>item.id===preset.settings.codexModel);
-  const modelAvailable=Boolean(model?.efforts.includes(preset.settings.reasoningEffort));
+  const modelAvailable=preset.settings.codexModel===undefined ? undefined : Boolean(model?.efforts.includes(preset.settings.reasoningEffort));
+  if (!apply) return {...preset,modelAvailable};
   return transaction(()=>{
     const current=settings();
     const repos=new Map(current.repos.map(repo=>[repo.toLowerCase(),repo]));
     for (const {repo} of preset.projects) repos.set(repo.toLowerCase(),repo);
     if (repos.size>40) throw Error('导入后仓库数量不能超过 40 个');
-    if (!apply) return {...preset,modelAvailable};
     const {codexModel,reasoningEffort,...changes}=preset.settings;
     if (modelAvailable) {
       Object.assign(changes,{codexModel,reasoningEffort});

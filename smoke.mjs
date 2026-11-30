@@ -934,7 +934,16 @@ try {
   assert.ok(store.settings().repos.includes(repo) && store.settings().repos.includes('shared/project'));
   assert.equal(repositoryPolicy('shared/project').reviewSizeExcludePattern.source,new RegExp('^devices/').source);
   assert.equal(store.list('profile').filter(item=>item.text===rule.text).length,1);
-  checks.push('portable settings preview, validation, project policies and deduplicated profile imports');
+  const beforePartialImport=store.settings();
+  const partial={format:'reviewer-settings',version:1,settings:{authorAutoPushLimit:21},projects:[],rules:[]};
+  assert.equal((await post('config-preview',partial)).status,200);
+  assert.deepEqual(store.settings(),beforePartialImport);
+  assert.equal((await post('config-import',partial)).status,200);
+  assert.deepEqual(store.settings(),{...beforePartialImport,authorAutoPushLimit:21});
+  assert.equal((await post('config-import',{...partial,settings:{}})).status,400);
+  assert.equal((await post('config-import',{...partial,settings:{codexModel:'missing'}})).status,400);
+  assert.deepEqual(store.settings(),{...beforePartialImport,authorAutoPushLimit:21});
+  checks.push('full and partial settings transfers, validation, project policies and deduplicated profile imports');
   const csrf=await fetch(base+'/api/review-control',{method:'POST',body:JSON.stringify({mode:'running'})});
   assert.equal(csrf.status,403);
   const front=await fetch(base+'/').then(x=>x.text());

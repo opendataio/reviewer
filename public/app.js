@@ -601,23 +601,68 @@ function settingsPage() {
     ${check('notify','macOS 通知',config.notify)}${check('private','允许模型审查名单内的私有仓库',config.private)}</fieldset>
     <div class="actions"><span class="description" role="status" data-settings-status>${escape(settingsStatusMessage)}</span><button class="button">保存全部</button></div></form></section>`;
 }
-function configurationImport(file, preview) {
-  const form=`<form class="form" data-form="config-preview">
+const shareableSettings=[
+  ['days','关注时间范围'],['dailyLimit','每日审查上限'],['autoReviewMaxLines','自动审查行数上限'],
+  ['reviewConcurrency','审查并发度'],['authorAutoPushLimit','每个 PR 的自动推送上限'],
+  ['ignore','忽略名单'],['allowedActors','VIP 成员与接收规则','restrictActors'],
+  ['codexModel','Codex 模型与思考深度','reasoningEffort'],
+];
+
+function configurationImport() {
+  openDrawer('导入配置','',`<form class="form" data-form="config-preview">
     <label>选择 Reviewer JSON 文件<input type="file" name="preset" accept=".json,application/json" required></label>
-    <div class="actions"><button class="button primary">预览配置</button></div></form>`;
-  const details=preview ? `
-    <p class="description">同名项目及文件中的设置会更新，其他项目和规则会保留。重复的画像规则只保留一条。</p>
-    <p class="description">账号连接、自动发布权限和 PR 历史使用本机设置。</p>
-    ${preview.modelAvailable?'':'<div class="notice">当前设备没有文件中指定的模型或思考深度，将保留现有模型设置。</div>'}
-    <h3>项目</h3>
-    ${preview.projects.length?`<ul class="details-list">${preview.projects.map(project=>`<li data-no-translate>${escape(project.repo)}</li>`).join('')}</ul>`:'<p class="description">文件中没有指定项目。</p>'}
-    <h3>画像规则 <span class="description">${preview.rules.length}</span></h3>
-    <details><summary>查看配置内容</summary><pre class="config-preview" data-no-translate>${escape(JSON.stringify({settings:preview.settings,projects:preview.projects,rules:preview.rules},null,2))}</pre></details>
-    <form class="form" data-form="config-import"><div class="actions"><button class="button primary">确认导入</button>
-      ${action('选择其他文件','config-picker')}</div></form>` : form;
-  openDrawer(preview?'预览配置':'导入配置',preview?`<p class="description" data-no-translate>${escape(file.name)}</p>`:'',details);
-  if (preview) configFile=preview;
+    <div class="actions"><button class="button primary">预览配置</button></div></form>`);
 }
+
+function configurationChoices(file, importing, fileName='') {
+  const choice=(name,value,label)=>`<label class="check"><input type="checkbox" name="${name}" value="${value}" checked>${label}</label>`;
+  const group=(title,rows)=>rows.length?`<fieldset><legend>${title}</legend>${rows.join('')}</fieldset>`:'';
+  const values=shareableSettings.filter(([key])=>Object.hasOwn(file.settings,key)).map(([key,label])=>{
+    const value=file.settings[key];
+    const detail=Array.isArray(value)?String(value.length):key==='codexModel'?`${value} · ${file.settings.reasoningEffort}`:String(value);
+    return choice('setting',key,`<span>${label} <small data-no-translate>${escape(detail)}</small></span>`);
+  });
+  const projects=file.projects.map(({repo},index)=>choice('project',index,`<span data-no-translate>${escape(repo)}</span>`));
+  const rules=file.rules.map(({category,text},index)=>choice('rule',index,`<span data-no-translate><strong>${escape(category)}</strong> · ${escape(text)}</span>`));
+  openDrawer(importing?'预览配置':'导出配置',fileName?`<p class="description" data-no-translate>${escape(fileName)}</p>`:'',
+    `<form class="form config-selection" data-form="${importing?'config-import':'config-download'}">
+      <p class="description">${importing?'只导入勾选的内容。重复的画像规则只保留一条。':'只导出勾选的内容。'}</p>
+      <div class="actions">${action('全选','config-select','all')}${action('取消全选','config-select','none')}</div>
+      ${group('设置',values)}${group('项目',projects)}${group('画像规则',rules)}
+      ${file.modelAvailable===false?`<div class="notice" data-config-model-warning>当前设备没有文件中指定的模型或思考深度，将保留现有模型设置。</div>`:''}
+      <details><summary>查看全部配置内容</summary><pre class="config-preview" data-no-translate>${escape(JSON.stringify({settings:file.settings,projects:file.projects,rules:file.rules},null,2))}</pre></details>
+      <div class="actions"><button type="submit" class="button primary">${importing?'确认导入':'下载选中的配置'}</button>
+      ${importing?action('选择其他文件','config-picker'):''}</div></form>`);
+  configFile=file;
+  updateConfigurationChoices(drawer.querySelector('.config-selection'));
+}
+
+function updateConfigurationChoices(form) {
+  form.querySelector('[type=submit]').disabled=!form.querySelector('input:checked');
+  const warning=form.querySelector('[data-config-model-warning]');
+  if (warning) warning.hidden=!form.querySelector('[value=codexModel]:checked');
+}
+
+function selectedConfiguration(file, data) {
+  const selected=new Set(data.getAll('setting'));
+  const fields=shareableSettings.filter(([key])=>selected.has(key)).flatMap(([key,,paired])=>paired?[key,paired]:[key]);
+  const settings=Object.fromEntries(fields.filter(key=>Object.hasOwn(file.settings,key)).map(key=>[key,file.settings[key]]));
+  return {format:file.format,version:file.version,settings,
+    projects:data.getAll('project').map(index=>file.projects[index]),
+    rules:data.getAll('rule').map(index=>file.rules[index])};
+}
+
+function downloadConfiguration(file) {
+  const url=URL.createObjectURL(new Blob([JSON.stringify(file,null,2)+'\n'],{type:'application/json'}));
+  const link=document.createElement('a');
+  link.href=url;
+  link.download='reviewer-settings.json';
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+
 let configFile;
 
 const fullStatus = {waiting:'等 Full Build',running:'Full Build 运行中',passed:'Full Build 通过',failed:'Full Build 失败',
@@ -1434,6 +1479,12 @@ document.addEventListener('click', async event => {
   if (name==='show-deferred') { active='queue';filter='deferred';persistPreference({filter,view:active});render();return; }
   if (name==='show-retrying') { active='queue';filter='retrying';persistPreference({filter,view:active});render();return; }
   if (name==='config-picker') { configFile=undefined; configurationImport();return; }
+  if (name==='config-select') {
+    const form=button.closest('.config-selection');
+    for (const input of form.querySelectorAll('input[type=checkbox]')) input.checked=id==='all';
+    updateConfigurationChoices(form);
+    return;
+  }
   if (name==='connection') { connectionGuide(id);return; }
   if (name==='approval-detail') { approvalDetail(id);return; }
   if (name==='reviewer-comments') {
@@ -1448,15 +1499,7 @@ document.addEventListener('click', async event => {
   try {
     if (name==='config-export') {
       await settingsWrites.catch(()=>{});
-      const file=await request(name,{});
-      const url=URL.createObjectURL(new Blob([JSON.stringify(file,null,2)+'\n'],{type:'application/json'}));
-      const link=document.createElement('a');
-      link.href=url;
-      link.download='reviewer-settings.json';
-      document.body.append(link);
-      link.click();
-      link.remove();
-      setTimeout(()=>URL.revokeObjectURL(url),1000);
+      configurationChoices(await request(name,{}),false);
       return;
     }
     if (name==='review-day-report') {
@@ -1646,6 +1689,7 @@ function saveSettings(form,names) {
 
 document.addEventListener('change', event => {
   const field=event.target;
+  if (field.form?.matches('.config-selection')) updateConfigurationChoices(field.form);
   if (field.name==='repo' && field.form?.dataset.form==='ci-jira-settings') {
     const target=state.ciJiraTargets?.[field.value];
     field.form.elements.url.value=target?.url || '';
@@ -1774,7 +1818,7 @@ document.addEventListener('submit',async event => {
   const form = event.target;
   if (!form.dataset.form) return;
   event.preventDefault();
-  const button = event.submitter || form.querySelector('button');
+  const button = event.submitter || form.querySelector('button[type=submit]') || form.querySelector('button');
   if (form.dataset.form==='review-day-slack') {
     if (button) button.disabled=true;
     try {
@@ -1797,16 +1841,22 @@ document.addEventListener('submit',async event => {
       let payload;
       try { payload=JSON.parse(await file.text()); } catch { throw Error('配置文件的内容或格式无效'); }
       const preview=await request(kind,payload);
-      if (drawer.open && drawer.contains(form)) configurationImport(file,{format:payload.format,version:payload.version,...preview});
+      if (drawer.open && drawer.contains(form)) configurationChoices({format:payload.format,version:payload.version,...preview},true,file.name);
+      return;
+    }
+    if (kind==='config-download') {
+      downloadConfiguration(selectedConfiguration(configFile,data));
+      drawer.close();
       return;
     }
     if (kind==='config-import') {
+      const selected=selectedConfiguration(configFile,data);
       await settingsWrites.catch(()=>{});
-      const result=await request(kind,configFile);
+      const result=await request(kind,selected);
       configFile=undefined;
       drawer.close();
       await refresh(true);
-      toast(result.modelAvailable?'已导入共享配置':'已导入共享配置，保留本机模型设置');
+      toast(result.modelAvailable===false?'已导入共享配置，保留本机模型设置':'已导入共享配置');
       return;
     }
     if (kind==='reviewer-comments') {
