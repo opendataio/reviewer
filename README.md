@@ -82,6 +82,8 @@ Start Reviewer normally. The header shows **Administrator mode** and whether the
 
 The execution service picks up settings and pause requests independently of slower review requests, typically within a second. Requests submitted while it is offline remain pending. An interrupted request is not replayed automatically. Both computers need access to the same database. Only the execution service needs GitHub and model credentials. Reviewer stores requests in `reviewer.admin_commands` and execution status in `reviewer.runtime`.
 
+Both modes report their service presence to `reviewer.instances` every five seconds. **Deployments** shows registered and online machines and instances, each instance's role, last heartbeat, start time, and release. After 20 seconds without a heartbeat an instance is marked offline and remains in the list. Services must run this version or later and connect to the same MongoDB deployment to appear together.
+
 ### Share settings with a teammate
 
 Open **Connections & Settings → Share configuration → Export configuration**. Select the settings, named projects with their review and CI label rules, and individual profile rules to share. Choose **Download selected configuration** to save the JSON file. Your teammate can choose **Import configuration**, preview the file, and select items before confirming. The import leaves unselected items and other projects in place and adds profile rules without duplicates. An unavailable model or reasoning level leaves the recipient's model selection in place.

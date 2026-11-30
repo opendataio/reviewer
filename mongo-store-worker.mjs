@@ -6,6 +6,7 @@ let client;
 let records;
 let commands;
 let control;
+let instances;
 let revision=randomUUID();
 
 async function readRecords() {
@@ -26,6 +27,7 @@ async function load() {
   records=database.collection('records');
   commands=database.collection('admin_commands');
   control=database.collection('runtime');
+  instances=database.collection('instances');
   if (!admin) {
     await records.createIndexes([
       {key:{bucket:1, id:1}, name:'bucket_1_id_1', unique:true},
@@ -55,6 +57,19 @@ async function commit(changes) {
 }
 
 async function controlRequest(action,input) {
+  if (action==='instance-heartbeat') {
+    const {id,...identity}=input;
+    await instances.updateOne({_id:id},{$set:identity,$currentDate:{lastHeartbeat:true}},{upsert:true});
+    return {};
+  }
+  if (action==='list-instances') {
+    const documents=await instances.aggregate([
+      {$project:{_id:0,id:'$_id',machineId:1,machine:1,mode:1,port:1,version:1,pid:1,platform:1,
+        startedAt:1,lastHeartbeat:1,online:{$gte:['$lastHeartbeat',{$subtract:['$$NOW',input.offlineAfter]}]}}},
+      {$sort:{online:-1,machine:1,mode:1,port:1}},
+    ]).toArray();
+    return {instances:documents};
+  }
   if (admin) {
     if (action==='refresh') {
       const runtime=await control.findOne({_id:'worker'},{projection:{_id:0}});

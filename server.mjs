@@ -28,10 +28,13 @@ import { backupSettings, saveBackupSettings, saveGitHubBackup, previewGitHubBack
 import { deployedRelease } from './version.mjs';
 import { reviewerComments, correctReviewerComment } from './review.mjs';
 import { adminCommandStatus, adminWorkerOnline, startAdminCommands, submitAdminCommand } from './admin-control.mjs';
+import { instancePresence } from './instance-presence.mjs';
 
 const host = '127.0.0.1:' + port;
 const release = await deployedRelease();
 const version = release?.version ?? null;
+const serviceMode = adminMode?'admin':'reviewer';
+const presence = instancePresence({mode:serviceMode,port,version});
 const nonce = randomBytes(24).toString('hex');
 const background = (task, ...args) => void runBackground(task.name, () => {
   if (!adminMode && !storageFailure() && (task===slack || !trackingPaused())) return task(...args);
@@ -74,7 +77,7 @@ function connectionState() {
     buildkiteConfigured:Boolean(process.env.BUILDKITE_API_TOKEN),slackMembers:process.env.SLACK_USER_IDS || '',
     doubao:Boolean(runtime.doubaoEndpoint && process.env.ARK_API_KEY && process.env.ARK_MODEL)};
 }
-function snapshot() {
+function snapshot(deployments) {
   const config = settings();
   const worker=adminMode?sharedRuntime():null;
   const authorView=worker?.authorStatus ? {...worker.authorStatus,running:adminWorkerOnline()?worker.authorStatus.running:''} : authorStatus;
@@ -108,7 +111,7 @@ function snapshot() {
   const {scheduled,deferred,retrying}=reviewQueue(budget);
   return { nonce, config, configBackup:backupSettings(), codexModels:worker?.codexModels ?? codexModels,
     workspaceTitle:worker?.workspaceTitle ?? runtime.workspaceTitle, quotaTimeZone:worker?.quotaTimeZone ?? runtime.quotaTimeZone,
-    version, storageTarget, mode:adminMode?'admin':'reviewer', trackingPaused:trackingPaused(),
+    version, storageTarget, mode:serviceMode, trackingPaused:trackingPaused(), deployments,
     workerOnline:adminMode?adminWorkerOnline():true,
     updateLog:{history:release?.history || [],repository:release?.repository ?? null}, status:worker?.status ?? status,
     pullRequests, drafts, own, authorStatus:authorView, reviewDay:reviewDaySnapshot(), assigned:assignedPRSnapshot(),
@@ -290,7 +293,7 @@ async function route(action, input, fromAdmin=false) {
     const config=settings();
     const update={...config.preferences};
     for (const [key,values] of Object.entries({language:['zh','en'],theme:['light','dark'],
-      view:['queue','reviewDay','assigned','approvals','author','failedCI','profile','identity','projects','activity','updates','settings'],
+      view:['queue','reviewDay','assigned','approvals','author','failedCI','profile','identity','projects','activity','updates','deployments','settings'],
       filter:['all','automatic','quotaFree','deferred','retrying','manualReview','oversize','reviewed','running','review','author','paused','complete'],
       ownFilter:['all','needs','failedCI','conflict','prepared','paused','history'],reviewedFilter:['all','sent','quiet','removed'],
       reviewDayGroup:['all','small','approved','autoMerge','removed'],reviewDayMerge:['all','ready','clear','conflicting','unknown','ended'],
@@ -446,14 +449,14 @@ async function handleRequest(req, res, remote) {
   if (url?.origin!==origin) return send(res,403,{error:'请求来源无效'});
   const storageError=storageFailure();
   if (req.method === 'GET' && url.pathname === '/health')
-    return send(res,storageError ? 503 : 200,{ok:!storageError,pid:process.pid,version,storage,mode:adminMode?'admin':'reviewer',
+    return send(res,storageError ? 503 : 200,{ok:!storageError,pid:process.pid,version,storage,mode:serviceMode,
       ...(storageError && {error:storageError.message})});
   if (storageError && url.pathname.startsWith('/api/')) return send(res,503,{error:storageError.message});
   if (req.method === 'GET') {
     if (url.pathname === '/api/state') {
       try {
-        await refreshAdminStorage();
-        return send(res,200,snapshot());
+        const [,deployments]=await Promise.all([refreshAdminStorage(),presence.snapshot()]);
+        return send(res,200,snapshot(deployments));
       } catch (error) { return send(res,503,{error:error.message}); }
     }
     if (adminMode && url.pathname.startsWith('/api/')) return send(res,403,{error:'管理员模式不支持此操作'});
@@ -503,6 +506,7 @@ if (mobileServe) {
 
 createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', () => {
   console.log('Reviewer listening http://' + host);
+  presence.start();
   if (adminMode) return;
   if (storage==='mongodb') startAdminCommands((action,input)=>route(action,input,true),()=>({
     defaults:localConfig.defaults, status, authorStatus, activeReviews:activeReviews(), codexModels, budget:quota(),

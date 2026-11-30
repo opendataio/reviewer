@@ -12,7 +12,7 @@ a:hover { text-decoration:underline; }
 .brand { padding-left:9px; display:flex; align-items:center; gap:11px; color:#f7fcfa; font-size:19px; font-weight:730; letter-spacing:-.3px; }
 .brand-mark { display:grid; place-items:center; width:35px; height:35px; border-radius:9px; background:#a4dfc3; color:#163b2d; font-size:21px; }
 .brand small,.sidebar-footer small { display:block; margin-top:4px; color:#a8bfba; font-size:11px; font-weight:500; letter-spacing:.1px; }
-nav { display:grid; gap:6px; margin-top:43px; }
+nav { display:grid; gap:6px; margin-top:43px; min-height:0; overflow:auto; }
 nav button { display:flex; align-items:center; gap:11px; width:100%; border:0; padding:12px 12px; border-radius:8px; background:none; text-align:left; font-size:13px; font-weight:620; color:#c4d4cf; }
 nav button:hover { background:#213a36; }
 nav button.active { background:#2b4941; color:#f4fbf7; }
@@ -26,6 +26,8 @@ main { min-width:0; }
 .workspace-meta:not(:has(> :not([hidden]))) { display:none; }
 .storage-status strong { color:var(--ink); margin-inline-end:5px; }
 .storage-target { overflow-wrap:anywhere; }
+.instance-table th:nth-child(4),.instance-table td:nth-child(4) { width:auto; }
+.instance-table time { white-space:nowrap; font-variant-numeric:tabular-nums; }
 .service-mode { color:var(--ink); }
 [data-reviewer-mode=admin] .service-mode { color:#714b09; background:#fae8bd; border-radius:5px; padding:2px 7px; }
 .admin-banner { color:var(--ink); font-size:12px; line-height:1.5; margin:8px clamp(14px,3vw,33px) 0; }

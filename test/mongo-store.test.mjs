@@ -147,6 +147,13 @@ test('SQLite default and MongoDB persistence, ordering, rollback, and failed wri
     let adminState=await until(()=>stateAt(adminBase));
     assert.equal(adminState.mode,'admin');
     assert.equal(adminState.workerOnline,false);
+    const adminPresence=await until(async()=>{
+      const snapshot=await stateAt(adminBase);
+      return snapshot?.deployments.instances.find(row=>row.id===snapshot.deployments.currentId);
+    });
+    assert.equal(adminPresence.mode,'admin');
+    assert.equal(adminPresence.online,true);
+    assert.ok(Date.parse(adminPresence.lastHeartbeat));
     assert.deepEqual(await records.find().sort({sequence:1}).toArray(),beforeAdmin);
     const commands=client.db('reviewer').collection('admin_commands');
     assert.equal(await commands.countDocuments(),0);
@@ -220,6 +227,15 @@ process.stdin.once('end',()=>console.log(JSON.stringify({
     await completed(rule);
     adminState=await stateAt(adminBase);
     assert.equal(adminState.workerOnline,true);
+    const presence=await until(async()=>{
+      const snapshot=await stateAt(base);
+      return snapshot?.deployments.instances.length===2?snapshot.deployments:false;
+    });
+    assert.equal(presence.machineCount,1);
+    assert.equal(presence.onlineMachineCount,1);
+    assert.equal(presence.onlineInstanceCount,2);
+    assert.deepEqual(presence.instances.map(row=>row.mode).sort(),['admin','reviewer']);
+    assert.equal(presence.instances.find(row=>row.id===presence.currentId).mode,'reviewer');
     assert.deepEqual(adminState.config.repos,['example/project']);
     assert.ok(adminState.profile.some(item=>item.text==='Use a concise question.'));
     assert.ok((await stateAt(base)).profile.some(item=>item.text==='Use a concise question.'));
@@ -242,6 +258,19 @@ process.stdin.once('end',()=>console.log(JSON.stringify({
     await completed(await submit('tracking-control',{paused:false}));
     assert.equal((await stateAt(base)).trackingPaused,false);
     await assert.rejects(readFile(unexpectedGithub),{code:'ENOENT'});
+    await until(async()=>{
+      const snapshot=await stateAt(base);
+      return snapshot?.deployments.instances.some(row=>row.id===adminPresence.id &&
+        Date.parse(row.lastHeartbeat)>Date.parse(adminPresence.lastHeartbeat));
+    });
+    adminApp.kill();
+    await adminExit;
+    await client.db('reviewer').collection('instances').updateOne({_id:adminPresence.id},
+      {$set:{lastHeartbeat:new Date(Date.now()-30_000)}});
+    const afterStop=(await stateAt(base)).deployments;
+    assert.equal(afterStop.onlineInstanceCount,1);
+    assert.equal(afterStop.machineCount,1);
+    assert.equal(afterStop.instances.find(row=>row.id===adminPresence.id).online,false);
     async function changeTheme() {
       return fetch(base+'/api/preferences', {method:'POST', headers:{
         'Content-Type':'application/json', 'X-Reviewer-Token':snapshot.nonce,
