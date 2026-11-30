@@ -39,6 +39,7 @@ const phrases = {
   '评论已变化或无法确认由 Reviewer 发布，请重新查找':'The comment changed or its origin could not be verified. Search again.',
   '恢复自定义顺序':'Restore custom order','恢复队列顺序':'Restore queue order',
   '总结更新时间':'Summary updated','在 GitHub 查看 ↗':'View on GitHub ↗',
+  'Git 推送待重试':'Waiting to retry Git push','Git 推送未完成':'Git push did not complete',
   'Git 拉取失败':'Git fetch failed','Git 拉取待重试':'Waiting to retry Git fetch','Git 拉取超时':'Git fetch timed out',
   '等待重新验证':'Queued for revalidation','本机验证环境未就绪':'Local test environment unavailable',
   '目标分支同样未通过单测':'Same unit test failure on the base branch','候选提交未通过本机单测':'Candidate failed local unit tests',

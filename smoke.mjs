@@ -60,7 +60,7 @@ updateReviewDayReport({id:finalReport.id,status:'published',url:setupWindow.dest
 assert.equal(queueReviewDayReport(false,'viewer',end+1000).status,'published');
 store.del('reviewDayBoard','window');
 checks.push('explicit Review Day window, daylight saving validation and durable report receipts');
-const {authorAttention,authorEdits,authorFetchFailure,authorFetchRetry,authorPatchStatus,authorValidationStatus,changedFileContext,samePytestFailure,rebaseConflictEntries}=await import('./author.mjs');
+const {authorAttention,authorEdits,authorFetchFailure,authorFetchRetry,authorPatchStatus,authorPublishRetry,authorPushFailure,authorValidationStatus,changedFileContext,samePytestFailure,rebaseConflictEntries}=await import('./author.mjs');
 const unmerged=(path, stages)=>stages.map(stage=>`100644 ${'a'.repeat(40)} ${stage}\t${path}\0`).join('');
 assert.deepEqual(rebaseConflictEntries(unmerged('tests/obsolete test.py',[1,3])+unmerged('src/removal.py',[1,2])+
   unmerged('src/both.py',[1,2,3])+unmerged('src/added.py',[2,3])),[
@@ -116,6 +116,23 @@ assert.equal(authorFetchRetry(oldFetch,'auto'),true);
 assert.equal(authorFetchRetry({...oldFetch,paused:true},'auto'),false);
 assert.equal(authorAttention(oldFetch,'auto'),null);
 assert.equal(authorAttention(oldFetch,'observe').kind,'fetch');
+const oldPush={...unresolved,phase:'prepared',head:'source',baseSha:'base',
+  pendingPublish:{head:'candidate'},candidate:{head:'candidate',source:'source',base:'base',validation:{checks:'pre-commit'}},
+  error:'推送结果待核对 · error: failed to push some refs'};
+assert.deepEqual(authorPublishRetry(oldPush,'auto'),{at:0});
+assert.deepEqual(authorPublishRetry({...oldPush,baseSha:'new-base'},'auto'),{at:0,refresh:true});
+assert.equal(authorPublishRetry({...oldPush,paused:true},'auto'),null);
+assert.equal(authorPublishRetry({...oldPush,pushRetry:{head:'candidate',attempts:3,at:null}},'auto'),null);
+assert.equal(authorAttention(oldPush,'auto'),null);
+const workflowPush=authorPushFailure({
+  stdout:"!\tsha:refs/heads/topic\t[remote rejected] (refusing to allow an OAuth App to create or update workflow without workflow scope)",
+  stderr:"error: failed to push some refs to 'https://github.com/example/project.git'",
+});
+assert.equal(workflowPush.kind,'workflow');
+assert.match(workflowPush.detail,/remote rejected/);
+assert.equal(authorPushFailure({stdout:'!\tsha:refs/heads/topic\t[rejected] (stale info)'}).kind,'stale');
+assert.equal(authorPushFailure({stderr:'fatal: unable to access: Connection timed out'}).kind,'transient');
+assert.equal(authorPushFailure({stdout:'!\tsha:refs/heads/topic\t[remote rejected] (repository rule violations)'}).kind,'denied');
 const oldTestError={...unresolved,phase:'needs',error:'本机 UT 未通过 · old collection error'};
 assert.deepEqual(authorValidationStatus(oldTestError,'auto'),{status:'retry'});
 assert.equal(authorAttention(oldTestError,'auto'),null);

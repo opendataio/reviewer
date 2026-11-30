@@ -16,3 +16,5 @@
 ## GitHub diff verification
 
 - When comparing batched GraphQL pull request metadata with REST file lists, match GraphQL `baseRefOid` to REST `base.sha`. GraphQL `baseRef.target.oid` reports the current branch tip and can differ from both.
+
+- Capture Git push porcelain stdout as well as stderr. GitHub's detailed ref rejection, including a missing OAuth `workflow` scope for upstream CI changes included by a rebase, can appear only in stdout. Check the fork ref after a failed push and retain an explicit lease for any retry.

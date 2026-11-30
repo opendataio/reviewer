@@ -1090,7 +1090,7 @@ export function authorFetchRetry(pr,mode) {
 }
 export function authorAttention(pr,mode) {
   if (pr.paused || ['paused','old','closed','private','disabled'].includes(pr.phase)) return null;
-  if (authorFetchRetry(pr,mode) || authorPatchStatus(pr,mode)) return null;
+  if (authorFetchRetry(pr,mode) || authorPatchStatus(pr,mode) || authorPublishRetry(pr,mode)) return null;
   const validation=authorValidationStatus(pr,mode);
   if (validation && (validation.status!=='unavailable' || validation.detail)) return null;
   if (legacyFetch(pr) || (pr.nextAttempt && pr.fetchRetry?.fingerprint===actionFingerprint(pr))) return {kind:'fetch',detail:pr.baseRef};
@@ -1133,6 +1133,40 @@ async function deliverReplies(pr, pending, automatic = false) {
   }
   set(pr.id,{pendingPublish:null});
 }
+export function authorPushFailure(error) {
+  const failed=readOutput(error.stdout).split('\n').find(line=>line.startsWith('!\t'));
+  const stderr=readOutput(error.stderr).trim();
+  const detail=failed?.split('\t').at(-1) || stderr.split('\n').find(line=>
+    /^(?:remote:|fatal:|error:)/i.test(line) && !/^error: failed to push some refs/i.test(line)) || 'Git 未返回拒绝原因';
+  const evidence=[failed,stderr].filter(Boolean).join('\n');
+  const workflow=/refusing to allow .*create or update workflow/i.test(evidence);
+  const stale=/\(stale info\)|cannot lock ref [^\n]+is at [0-9a-f]+ but expected/i.test(evidence);
+  const denied=/permission denied|authentication failed|repository not found|\b(?:401|403)\b|protected branch|repository rule|denied to|pre-receive hook declined|\[remote rejected\]/i.test(evidence);
+  return {kind:workflow?'workflow':stale?'stale':denied?'denied':'transient',detail:detail.slice(0,320)};
+}
+
+const pendingAuthorPush = pr => !pr.pushRetry && pr.pendingPublish?.head===pr.candidate?.head &&
+  (pr.pendingPublish?.source===pr.candidate?.source ||
+    /^推送结果待核对 · /.test(pr.intervention?.detail || pr.error || pr.lastAction || ''));
+export function authorPublishRetry(pr,mode) {
+  if (mode!=='auto' || pr.paused || pr.protectedIntent || !pr.canPush || (pr.autoCount||0)>=4 ||
+      !['needs','prepared','error'].includes(pr.phase)) return null;
+  const candidate=pr.candidate;
+  if (!candidate?.head || candidate.manualPatch || candidate.protectedChange ||
+      locallyUnverified(candidate.validation) || !candidate.validation?.checks) return null;
+  if (pendingAuthorPush(pr))
+    return candidate.source===pr.head && candidate.base===pr.baseSha ? {at:0} : {at:0,refresh:true};
+  if (pr.pushRetry?.head===candidate.head && pr.pushRetry.at!==null &&
+      candidate.source===pr.head && candidate.base===pr.baseSha) return pr.pushRetry;
+  return null;
+}
+
+const pushError = (kind,detail) => Object.assign(Error(detail),{authorKind:kind});
+const remoteBranchHead = async (directory,url,ref) => {
+  const line=await git(directory,['ls-remote',url,ref],30000);
+  return line.split('\t')[0] || '';
+};
+
 async function pushCandidate(pr, candidate, automatic) {
   const authorized = () => editablePhase(pr) && (!automatic || settings().authorMode==='auto');
   if (!authorized() || !candidate?.head || candidate.source!==pr.head || candidate.base!==pr.baseSha) throw Error('候选补丁已过期或 PR 已暂停');
@@ -1143,25 +1177,56 @@ async function pushCandidate(pr, candidate, automatic) {
   await checkCommitted(candidate.directory,candidate.base);
   if (await git(candidate.directory,['rev-parse','HEAD'])!==candidate.head ||
       await git(candidate.directory,['status','--porcelain'])) throw Error('候选工作区发生了变化');
-  const current=await pull(pr.repo,pr.number);
-  if (!authorized() || !owned(current,pr)) throw Error('发布前 GitHub 上的分支状态已变化');
-  const target=await git(candidate.directory,['ls-remote',remoteURL(pr.repo),'refs/heads/'+pr.baseRef],30000);
-  if (target.split('\t')[0]!==candidate.base) throw updatedBase();
-  if (!authorized()) throw Error('PR 已暂停');
   const ref='refs/heads/'+pr.headRef;
-  const pending={head:candidate.head,replies:candidate.replies,at:time()};
+  const https=remoteURL(pr.headRepo);
+  const ensureCurrent=async ()=>{
+    const current=await pull(pr.repo,pr.number).catch(error=>{
+      throw pushError('pushRetry','GitHub 分支待核对 · '+readableNote(error.message));
+    });
+    if (!authorized()) throw Error('PR 已暂停');
+    if (owned(current,{...pr,head:candidate.head})) return false;
+    if (!owned(current,pr)) throw pushError('pushStale','GitHub 分支已更新，将重新同步');
+    const base=await remoteBranchHead(candidate.directory,remoteURL(pr.repo),'refs/heads/'+pr.baseRef).catch(error=>{
+      throw pushError('pushRetry','目标分支待核对 · '+authorPushFailure(error).detail);
+    });
+    if (base!==candidate.base) throw pushError('pushStale','目标分支已更新，将重新生成候选提交');
+    if (!authorized()) throw Error('PR 已暂停');
+    return true;
+  };
+  const shouldPush=await ensureCurrent();
+  const pending={head:candidate.head,source:candidate.source,replies:candidate.replies,at:time()};
   set(pr.id,{pendingPublish:pending});
-  try {
-    await git(candidate.directory,['push','--porcelain','--force-with-lease='+ref+':'+pr.head,remoteURL(pr.headRepo),candidate.head+':'+ref]);
-  } catch(error) {
-    const latest=await pull(pr.repo,pr.number).catch(()=>null);
-    if (!latest || latest.head.sha!==candidate.head) {
-      const reason=readOutput(error.stderr).split('\n').find(line=>/^(?:remote:|fatal:| ! )/.test(line));
-      throw Error('推送结果待核对 · '+(reason || readOutput(error.stderr).trim().slice(-350) || '未确认远端提交'));
+  const push=async url=>{
+    try {
+      await git(candidate.directory,['push','--porcelain','--force-with-lease='+ref+':'+pr.head,url,candidate.head+':'+ref]);
+      return null;
+    } catch (error) {
+      const failure=authorPushFailure(error);
+      const remote=await remoteBranchHead(candidate.directory,https,ref).catch(()=>null);
+      if (remote===candidate.head) return null;
+      if (remote!==null && remote!==pr.head) throw pushError('pushStale','GitHub 分支已更新，将重新同步');
+      return {...failure,remote};
+    }
+  };
+  let failure=shouldPush?await push(https):null;
+  if (failure?.kind==='workflow' && failure.remote===pr.head &&
+      !(await git(candidate.directory,['diff','--name-only',candidate.base,candidate.head,'--','.github/workflows']))) {
+    const protocol=await run('gh',['config','get','git_protocol','--host','github.com'],{env:ghEnv,timeout:10000})
+      .then(result=>result.stdout.trim(),()=>'');
+    if (protocol==='ssh') {
+      const useSSH=await ensureCurrent();
+      if (useSSH) log('HTTPS 无权同步上游 workflow，改用已配置的 GitHub SSH',pr.id);
+      failure=useSSH?await push('git@github.com:'+pr.headRepo+'.git'):null;
     }
   }
+  if (failure) {
+    if (failure.remote===pr.head) set(pr.id,{pendingPublish:null});
+    if (failure.remote===null || failure.kind==='transient' || failure.kind==='stale')
+      throw pushError('pushRetry','Git 推送待重试 · '+failure.detail);
+    throw pushError('pushDenied','GitHub 拒绝推送 · '+failure.detail);
+  }
   const previous=get('own',pr.id);
-  set(pr.id,{head:candidate.head,candidate:null,phase:'running',checked:'',lastAction:'已推送 '+candidate.head.slice(0,8)+(candidate.patchError?' · '+candidate.note:''),
+  set(pr.id,{head:candidate.head,candidate:null,pushRetry:null,phase:'running',checked:'',error:'',lastAction:'已推送 '+candidate.head.slice(0,8)+(candidate.patchError?' · '+candidate.note:''),
     ciDiagnosis:null,nextCIAttempt:0,checks:[],ciScopeKnown:null,intervention:null,checksPending:true,conflict:false,conflictFiles:[],behind:false,merge:'UNKNOWN',
     autoCount:automatic?(previous.autoCount||0)+1:0,autoHead:candidate.head});
   log('自己的 PR 已推送 '+candidate.head.slice(0,8),pr.id);
@@ -1179,6 +1244,7 @@ export async function runAuthor(id, action, automatic = false) {
       return;
     }
     if (action==='publish') {
+      if (authorPublishRetry(pr,'auto')?.refresh) throw pushError('pushStale','目标分支已更新，将重新生成候选提交');
       await pushCandidate(pr,pr.candidate,automatic);
       return;
     }
@@ -1218,7 +1284,17 @@ export async function runAuthor(id, action, automatic = false) {
     const attempts=(pr.fetchRetry?.fingerprint===fingerprint ? pr.fetchRetry.attempts : 0)+1;
     const retryFetch=fetch && error.retryable && automatic && attempts<3;
     const retryOther=!fetch && (error.retryable || /GitHub (?:429|5\d\d|超时|请求失败)|GitHub REST 配额/.test(problem));
-    if (permission(pr)) {
+    if (permission(pr) && error.authorKind==='pushStale') {
+      set(id,{phase:'needs',candidate:null,pendingPublish:null,pushRetry:null,attempt:null,
+        checked:'',error:'',intervention:null,lastAction:problem});
+    } else if (permission(pr) && ['pushRetry','pushDenied'].includes(error.authorKind)) {
+      const head=get('own',id).candidate?.head;
+      const attempts=(pr.pushRetry?.head===head ? pr.pushRetry.attempts : 0)+1;
+      const retry=automatic && error.authorKind==='pushRetry' && attempts<3;
+      set(id,{phase:'prepared',error:retry?'':problem,lastAction:problem,
+        pushRetry:{head,attempts,at:retry?Date.now()+attempts*60000:null,detail:problem},
+        intervention:retry?null:authorHold(pr,'publish',problem)});
+    } else if (permission(pr)) {
       set(id,{phase:'error',error:problem,lastAction:problem,
         intervention:retryFetch?null:authorHold(pr,error.authorKind || 'operation',problem),
         fetchRetry:retryFetch?{fingerprint,attempts}:null,
@@ -1243,6 +1319,14 @@ export async function nextAuthor() {
     if (resume) {
       set(resume.id,{lastReplyAttempt:now});
       await runAuthor(resume.id,'repair',true).catch(()=>{});
+      return;
+    }
+    const publish=pullRequests.find(pr=>{
+      const retry=authorPublishRetry(pr,mode);
+      return retry && retry.at<=now;
+    });
+    if (publish) {
+      await runAuthor(publish.id,'publish',true).catch(()=>{});
       return;
     }
     const eligible=pullRequests.filter(pr=>pr.canPush && pr.checked && (['needs','error'].includes(pr.phase) || legacyFetch(pr)) && (pr.autoCount||0)<4 &&

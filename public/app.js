@@ -599,7 +599,7 @@ const fullStatus = {waiting:'等 Full Build',running:'Full Build 运行中',pass
 const authorNeedsAttention=pr=>Boolean(pr.attention);
 const authorAttentionText={
   conflict:'冲突需要你处理',noFix:'需要你判断如何修改',patchScope:'候选改动需要你确认',
-  tests:'本机测试环境未就绪',operation:'自动维护遇到问题',fetch:'Git 拉取失败',branch:'分支无法由 Reviewer 更新',
+  tests:'本机测试环境未就绪',publish:'Git 推送未完成',operation:'自动维护遇到问题',fetch:'Git 拉取失败',branch:'分支无法由 Reviewer 更新',
   limit:'已达本轮自动修复上限',ci:'CI 需要你核对',ciScope:'无法确认哪些 CI 是必需的',
   candidate:'候选补丁待你发布',manual:'有待你处理的改动',protected:'专项验证需要你处理',
 };
@@ -617,6 +617,7 @@ const authorValidationText={
 };
 function authorStatusText(pr) {
   if (pr.retryingFetch) return 'Git 拉取待重试';
+  if (pr.publishRetry) return 'Git 推送待重试';
   if (pr.attention) return '需要你介入';
   if (pr.validationStatus) return authorValidationText[pr.validationStatus.status];
   if (pr.patchStatus) return pr.patchStatus.retry?'等待自动处理':'自动补丁未通过校验';
@@ -625,6 +626,8 @@ function authorStatusText(pr) {
 }
 function authorPhase(pr,showReason=true) {
   if (pr.retryingFetch) return '<span class="chip reviewing">Git 拉取待重试</span>';
+  if (pr.publishRetry) return `<span class="chip reviewing">Git 推送待重试</span>
+    ${showReason && pr.publishRetry.detail?`<div class="description">${escape(pr.publishRetry.detail)}</div>`:''}`;
   if (pr.attention) return authorIntervention(pr,showReason);
   if (pr.validationStatus) return `<span class="chip checking">${authorValidationText[pr.validationStatus.status]}</span>
     ${showReason && pr.validationStatus.detail?`<div class="description">${escape(pr.validationStatus.detail)}</div>`:''}`;
@@ -702,7 +705,7 @@ function authorDetail(key) {
     ${active && candidate?.head && candidate.source===pr.head && candidate.base===pr.baseSha && !['failed','baseline'].includes(candidate.validation?.testStatus)? action('发布候选补丁','own-publish',key,'primary'):''}</div>
     <p class="description">${escape(pr.headRef)} · ${escape(pr.head?.slice(0,8))}${(pr.approved||pr.decision==='APPROVED')?' · 已批准':''}
     ${authorConflict(pr)?' · 有冲突':(pr.merge==='BEHIND'||pr.behind)?' · 落后基线':''}</p>
-    ${pr.retryingFetch?'<div class="notice">Git 拉取待重试</div>':pr.attention?`<div class="notice">${authorIntervention(pr)}</div>`:(pr.patchStatus||pr.validationStatus)?`<div class="notice">${authorPhase(pr)}</div>`:pr.error?`<div class="notice">${escape(pr.error)}</div>`:''}
+    ${pr.retryingFetch?'<div class="notice">Git 拉取待重试</div>':pr.attention?`<div class="notice">${authorIntervention(pr)}</div>`:(pr.patchStatus||pr.validationStatus||pr.publishRetry)?`<div class="notice">${authorPhase(pr)}</div>`:pr.error?`<div class="notice">${escape(pr.error)}</div>`:''}
     ${pr.lastAction?`<p class="description">${escape(pr.lastAction)}</p>`:''}
     ${pr.full?`<p>${external(pr.full.url,fullStatus[pr.full.state] || 'Full Build')}</p>`:''}
     ${list('当前标签',(pr.labels||[]).map(escape))}
