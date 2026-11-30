@@ -2,6 +2,8 @@
 
 ## Local author validation
 
+- For LMCache checkouts with the gRPC transport protos, run `python3 lmcache/v1/transport/grpc/_proto_gen/_generate.py` with `grpcio-tools` installed before test collection. Fresh candidate and base checkouts both lack generated runtime modules such as `p2p_service_pb2.py`. The generator can also update tracked type stubs, so run it in a disposable checkout.
+
 - Use a canonical path for patch-validation fixtures. On macOS a temporary directory may have an alias such as `/var` for `/private/var`. Resolve the fixture root with `realpath` before testing the check that rejects symlinked edit targets.
 
 - Install test dependencies in an isolated environment and set `runtime.pythonPath` in the local Reviewer configuration to the environment's executable directory. An existing `REVIEWER_PYTHON_PATH` environment variable overrides this setting. Restart the service after changing the local configuration and check `/health`.

@@ -43,6 +43,8 @@ Set `repositoryPolicies[repo].ciTriage.fixHeadRepo` to a fork owned by the authe
 | `models` | Additional selectable models and supported reasoning efforts |
 | `profile` | Initial review profile for a new database |
 | `repositoryPolicies` | Per-repository CI labels, full build requirements, and author validation rules |
+
+Set `repositoryPolicies.<owner/repo>.validation.pytestSetupScript` to a repository-relative Python setup script when tests need generated files. Reviewer runs the script with the configured validation Python in a disposable checkout. The script must be unchanged against the target branch. A non-passing local run can be compared with the same tests on the target branch. GitHub branch updates still require the candidate to pass the applicable local checks.
 | `slackAccounts` | Slack workspaces, target members, and connector references for a local Slack bridge |
 
 Keep credentials in a local `connections.env` with file permissions `600`. UI settings take effect immediately and are stored in local SQLite. They override the defaults in the file. Restart the service after editing the file. The selected language, theme, page, filters, and search terms are saved too.

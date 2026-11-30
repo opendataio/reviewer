@@ -40,6 +40,8 @@ const phrases = {
   '恢复自定义顺序':'Restore custom order','恢复队列顺序':'Restore queue order',
   '总结更新时间':'Summary updated','在 GitHub 查看 ↗':'View on GitHub ↗',
   'Git 拉取失败':'Git fetch failed','Git 拉取待重试':'Waiting to retry Git fetch','Git 拉取超时':'Git fetch timed out',
+  '等待重新验证':'Queued for revalidation','本机验证环境未就绪':'Local test environment unavailable',
+  '目标分支同样未通过单测':'Same unit test failure on the base branch','候选提交未通过本机单测':'Candidate failed local unit tests',
   '自动补丁未通过校验':'Automatic patch rejected','补丁引用了未提供的文件':'Patch references a file outside its context',
   '模型返回的修改内容格式无效':'Model returned an invalid edit','补丁原文与提供的代码片段不匹配':'Patch text does not match the supplied code',
   '补丁无法唯一定位':'Patch location is missing or ambiguous','模型返回的补丁格式无效':'Model returned an invalid patch',

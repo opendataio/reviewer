@@ -3,7 +3,7 @@ import { get as httpsGet } from 'node:https';
 import { createHash } from 'node:crypto';
 import { getCACertificates } from 'node:tls';
 import { promisify } from 'node:util';
-import { mkdtemp, mkdir, readFile, writeFile, stat, realpath } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, stat, realpath, rmdir } from 'node:fs/promises';
 import { join, isAbsolute } from 'node:path';
 import { gh, restReady, viewer, pull, search, pullBatch, conversation } from './github.mjs';
 import { model } from './model.mjs';
@@ -718,7 +718,55 @@ function validatorEnv(directory, changed, policy) {
     ...(process.platform==='darwin' && policy.darwinSkipHooks?.length && !changed.some(path=>/\.rs$|(^|\/)Cargo\.(?:toml|lock)$/i.test(path))
       ? {SKIP:policy.darwinSkipHooks.join(',')} : {})};
 }
-async function validateOwn(pr,directory,changed) {
+function pytestFailure(error, directory) {
+  const output=readOutput([error.stdout,error.stderr].filter(Boolean).join('\n')).replaceAll(directory+'/', '');
+  const summary=output.split('\n').filter(line=>/^(?:FAILED |ERROR |E\s+(?:ImportError|ModuleNotFoundError):)/.test(line)).sort();
+  return {code:error.code,summary,error:summary.join(' · ').slice(0,1400) || output.trim().slice(-1400) || readOutput(error.message)};
+}
+
+export function samePytestFailure(candidate, base) {
+  return candidate.code===base.code && candidate.summary.length>0 &&
+    JSON.stringify(candidate.summary)===JSON.stringify(base.summary);
+}
+
+async function runAuthorTests(directory, revision, base, tests, env, policy) {
+  const work=await mkdtemp(join(directory,'.git','validator-'));
+  const checkout=join(work,'source');
+  await git(directory,['worktree','add','--detach',checkout,revision]);
+  try {
+    const options={cwd:checkout,env:{...env,PYTHONPATH:checkout},timeout:360000,maxBuffer:3*1024*1024};
+    const setup=policy.pytestSetupScript;
+    if (setup) {
+      if (!validPath(setup) || !setup.endsWith('.py') ||
+          await git(directory,['diff','--name-only',base,revision,'--',setup])) {
+        return {testStatus:'unavailable',testDetail:'测试准备脚本未配置正确或在候选提交中发生变更'};
+      }
+      try {
+        if (await realpath(join(checkout,setup))!==join(checkout,setup)) throw Error('Invalid setup path');
+        await run('python3',[setup],options);
+      } catch (error) {
+        return {testStatus:'unavailable',testDetail:'测试环境准备失败 · '+pytestFailure(error,checkout).error};
+      }
+    }
+    const args=['-m','pytest','-q','--tb=line','-r','fE',...(policy.pytestMarker?['-m',policy.pytestMarker]:[]),...tests];
+    try {
+      const {stdout}=await run('python3',args,options);
+      const output=readOutput(stdout);
+      if (!/\b[1-9]\d* passed\b/m.test(output)) return {testStatus:'unavailable',testDetail:'本机没有实际通过的单元测试'};
+      return {testStatus:'passed',output};
+    } catch (error) {
+      const failure=pytestFailure(error,checkout);
+      if (failure.code===5 || error.killed || typeof failure.code!=='number')
+        return {testStatus:'unavailable',testDetail:failure.error};
+      return {testStatus:'failed',testDetail:failure.error,failure};
+    }
+  } finally {
+    await git(directory,['worktree','remove','--force',checkout]);
+    await rmdir(work);
+  }
+}
+
+async function validateOwn(pr,directory,changed,base=pr.baseSha) {
   const policy=repositoryPolicy(pr.repo)?.validation || {};
   const env=validatorEnv(directory,changed,policy);
   await mkdir(env.HOME,{recursive:true,mode:0o700});
@@ -728,26 +776,38 @@ async function validateOwn(pr,directory,changed) {
   await run('pre-commit',['run','--all-files'],options).then(x=>snippets.push(readOutput(x.stdout).slice(-4500))).catch(error=>{
     throw Error('pre-commit 未通过 · '+readOutput(error.stdout || error.stderr || error.message).slice(-1600));
   });
-  let testStatus='none';
-  let missingTestImport;
+  let validation={testStatus:'none'};
   if (tests.length) {
     const imports=(policy.pytestImports || ['pytest']).filter(name=>/^[A-Za-z_]\w*$/.test(name));
-    try { await run('python3',['-c','import '+imports.join(', ')],{...options,timeout:15000}); testStatus='ready'; }
+    try { await run('python3',['-c','import '+imports.join(', ')],{...options,timeout:15000}); }
     catch (error) {
-      testStatus='unavailable';
-      missingTestImport=readOutput(error.stderr).match(/No module named ['"]([\w.]+)['"]/)?.[1];
+      validation={testStatus:'unavailable',
+        missingTestImport:readOutput(error.stderr).match(/No module named ['"]([\w.]+)['"]/)?.[1],
+        testDetail:pytestFailure(error,directory).error};
+    }
+    if (validation.testStatus==='none') {
+      const revision=await git(directory,['rev-parse','HEAD']);
+      const present=(await git(directory,['ls-tree','-r','--name-only',revision,'--',...tests])).split('\n').filter(Boolean);
+      if (present.length) {
+        validation=await runAuthorTests(directory,revision,base,present,env,policy);
+        if (validation.testStatus==='failed' && base) {
+          const upstream=(await git(directory,['ls-tree','-r','--name-only',base,'--',...present])).split('\n').filter(Boolean);
+          if (upstream.length) {
+            const comparison=await runAuthorTests(directory,base,base,upstream,env,policy);
+            if (comparison.failure && samePytestFailure(validation.failure,comparison.failure))
+              validation.testStatus='baseline';
+          }
+        }
+      }
     }
   }
-  if (testStatus==='ready') {
-    const args=['-m','pytest','-q',...(policy.pytestMarker?['-m',policy.pytestMarker]:[]),...tests];
-    await run('python3',args,options).then(x=>snippets.push(readOutput(x.stdout).slice(-4500))).catch(error=>{
-      throw Error('本机 UT 未通过 · '+readOutput(error.stdout || error.stderr || error.message).slice(-1400));
-    });
-    testStatus='passed';
-  }
   if (!editablePhase(pr)) throw Error('PR 已暂停');
-  return {checks:'pre-commit',testStatus,missingTestImport,skip:env.SKIP || '',details:snippets.join('\n').slice(-6000)};
+  const {output,failure,...result}=validation;
+  if (output) snippets.push(output.slice(-4500));
+  return {checks:'pre-commit',...result,skip:env.SKIP || '',details:snippets.join('\n').slice(-6000)};
 }
+
+const locallyUnverified = validation => ['unavailable','baseline','failed'].includes(validation?.testStatus);
 
 async function openSharedCIFix(pr, logs, {authorized=()=>automaticAuthor(pr),verify=remote=>owned(remote,pr),login=status.login}={}) {
   const available=logs.find(check=>['base','shared'].includes(check.conclusion?.origin) &&
@@ -929,6 +989,8 @@ async function prepare(pr, options) {
     }
     set(pr.id,{conflictFiles:[]});
   }
+  const rebasedHead=rebase?await git(directory,['rev-parse','HEAD']):null;
+  const rebaseNeedsConfirmation=manualPatch;
   let replies=[];
   let patchError;
   let note=rebase?'已准备 rebase':'';
@@ -972,10 +1034,27 @@ async function prepare(pr, options) {
         .map(reply=>({...activeFeedback.find(item=>item.id===reply.id),body:reply.body.trim()}));
     }
   }
-  const commit=await git(directory,['rev-parse','HEAD']);
+  let commit=await git(directory,['rev-parse','HEAD']);
   if (commit===pr.head) return {...action,patchError,note:note || '当前证据不足以自动修改',unchanged:true};
-  const changed=await checkCommitted(directory,base);
-  const validation=await validateOwn(pr,directory,changed);
+  let changed=await checkCommitted(directory,base);
+  let validation=await validateOwn(pr,directory,changed,base);
+  if (rebasedHead && commit!==rebasedHead && validation.testStatus==='failed') {
+    const rejectedPatch=validation.testDetail;
+    await git(directory,['checkout','--quiet','--detach',rebasedHead]);
+    const rebaseFiles=await checkCommitted(directory,base);
+    const rebaseValidation=await validateOwn(pr,directory,rebaseFiles,base);
+    if (!locallyUnverified(rebaseValidation)) {
+      commit=rebasedHead;
+      changed=rebaseFiles;
+      validation=rebaseValidation;
+      replies=[];
+      manualPatch=rebaseNeedsConfirmation;
+      patchError=rejectedPatch;
+      note='rebase 已通过验证，追加补丁未通过单测 · '+rejectedPatch;
+    } else {
+      await git(directory,['checkout','--quiet','--detach',commit]);
+    }
+  }
   return {...action,head:commit,replies,patchError,note:note || '已准备修改',validation,changed,manualPatch,
     protectedChange:changed.some(path=>/^\.github\/(?:workflows\/|actions\/)/.test(path) && /permissions|secret/i.test(pr.title))};
 }
@@ -984,6 +1063,16 @@ function actionFingerprint(pr) {
   return JSON.stringify([pr.conflict?5:4,pr.head,pr.baseSha,pr.baseRef,Boolean(pr.conflict),Boolean(pr.behind),(pr.feedback || []).map(x=>x.id).sort(),checkFingerprint(pr.checks)]);
 }
 const authorHold = (pr, kind, detail = '') => ({kind,detail,fingerprint:actionFingerprint(pr)});
+const legacyTestError = pr => /^本机 UT 未通过 · /.test(pr.intervention?.detail || pr.error || pr.lastAction || '');
+export function authorValidationStatus(pr,mode) {
+  if (mode==='auto' && !pr.paused && !pr.protectedIntent && pr.canPush && (pr.autoCount||0)<4 &&
+      ['needs','error'].includes(pr.phase) && legacyTestError(pr)) return {status:'retry'};
+  const candidate=pr.candidate;
+  if (pr.phase!=='prepared' || !candidate?.head || candidate.source!==pr.head || candidate.base!==pr.baseSha ||
+      candidate.manualPatch || candidate.protectedChange || !locallyUnverified(candidate.validation)) return null;
+  const {testStatus,testDetail,missingTestImport}=candidate.validation;
+  return {status:testStatus,detail:testDetail || missingTestImport || ''};
+}
 const legacyModelPatch = pr => (pr.intervention?.detail || pr.error || pr.lastAction)==='补丁超出本次提供的文件内容';
 export function authorPatchStatus(pr,mode) {
   if (mode!=='auto' || pr.paused || pr.protectedIntent || !pr.canPush || (pr.autoCount||0)>=4 ||
@@ -1002,6 +1091,8 @@ export function authorFetchRetry(pr,mode) {
 export function authorAttention(pr,mode) {
   if (pr.paused || ['paused','old','closed','private','disabled'].includes(pr.phase)) return null;
   if (authorFetchRetry(pr,mode) || authorPatchStatus(pr,mode)) return null;
+  const validation=authorValidationStatus(pr,mode);
+  if (validation && (validation.status!=='unavailable' || validation.detail)) return null;
   if (legacyFetch(pr) || (pr.nextAttempt && pr.fetchRetry?.fingerprint===actionFingerprint(pr))) return {kind:'fetch',detail:pr.baseRef};
   if (pr.phase==='prepared' && pr.candidate?.validation?.testStatus==='unavailable') {
     const missing=pr.candidate.validation.missingTestImport;
@@ -1045,7 +1136,8 @@ async function deliverReplies(pr, pending, automatic = false) {
 async function pushCandidate(pr, candidate, automatic) {
   const authorized = () => editablePhase(pr) && (!automatic || settings().authorMode==='auto');
   if (!authorized() || !candidate?.head || candidate.source!==pr.head || candidate.base!==pr.baseSha) throw Error('候选补丁已过期或 PR 已暂停');
-  if (automatic && (candidate.protectedChange || candidate.manualPatch || candidate.validation?.testStatus==='unavailable'))
+  if (['failed','baseline'].includes(candidate.validation?.testStatus)) throw Error('候选提交未通过本机单测');
+  if (automatic && (candidate.protectedChange || candidate.manualPatch || locallyUnverified(candidate.validation)))
     throw Error('候选补丁需要本人审核');
   if (candidate.unchanged || !candidate.validation?.checks) throw Error('候选补丁尚未通过本机验证');
   await checkCommitted(candidate.directory,candidate.base);
@@ -1112,10 +1204,10 @@ export async function runAuthor(id, action, automatic = false) {
     if (!editablePhase(pr)) throw Error('PR 已暂停');
     const kind=candidate.unchanged?(candidate.patchError && automatic?null:hasConflict(pr)?'conflict':'noFix'):
       candidate.protectedChange || candidate.manualPatch?'patchScope':
-      candidate.validation?.testStatus==='unavailable'?'tests':null;
+      locallyUnverified(candidate.validation)?'tests':null;
     set(id,{candidate,phase:candidate.unchanged?'needs':'prepared',lastAction:candidate.note,fetchRetry:null,
       intervention:kind?authorHold(pr,kind,candidate.note):null});
-    log(candidate.unchanged ? '自己的 PR 暂无可自动发布的补丁' : '自己的 PR 候选补丁已验证',id);
+    log(candidate.unchanged || locallyUnverified(candidate.validation) ? '自己的 PR 暂无可自动发布的补丁' : '自己的 PR 候选补丁已验证',id);
     if (automatic && !kind && settings().authorMode==='auto') {
       await pushCandidate(pr,candidate,true);
     }
@@ -1154,7 +1246,7 @@ export async function nextAuthor() {
       return;
     }
     const eligible=pullRequests.filter(pr=>pr.canPush && pr.checked && (['needs','error'].includes(pr.phase) || legacyFetch(pr)) && (pr.autoCount||0)<4 &&
-      (legacyFetch(pr) || legacyModelPatch(pr) || actionFingerprint(pr)!==pr.attempt || (pr.nextAttempt && pr.nextAttempt<=now) ||
+      (legacyFetch(pr) || legacyModelPatch(pr) || legacyTestError(pr) || actionFingerprint(pr)!==pr.attempt || (pr.nextAttempt && pr.nextAttempt<=now) ||
         (pr.nextCIAttempt && pr.nextCIAttempt<=now && pr.checks.length && !pr.behind && !hasConflict(pr))));
     const candidate=eligible.find(hasConflict) ||
       eligible.find(pr=>pr.checks.length || pr.feedback.length || pr.behind);

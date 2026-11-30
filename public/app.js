@@ -611,9 +611,14 @@ function authorIntervention(pr,showReason=true) {
   return `${badge}<div class="description">${authorAttentionText[item.kind]}
     ${item.detail?`<div>${escape(item.detail)}</div>`:''}</div>`;
 }
+const authorValidationText={
+  retry:'等待重新验证',unavailable:'本机验证环境未就绪',
+  baseline:'目标分支同样未通过单测',failed:'候选提交未通过本机单测',
+};
 function authorStatusText(pr) {
   if (pr.retryingFetch) return 'Git 拉取待重试';
   if (pr.attention) return '需要你介入';
+  if (pr.validationStatus) return authorValidationText[pr.validationStatus.status];
   if (pr.patchStatus) return pr.patchStatus.retry?'等待自动处理':'自动补丁未通过校验';
   if (pr.phase==='needs' && state.config.authorMode==='auto') return '等待自动处理';
   return phases[pr.phase];
@@ -621,6 +626,8 @@ function authorStatusText(pr) {
 function authorPhase(pr,showReason=true) {
   if (pr.retryingFetch) return '<span class="chip reviewing">Git 拉取待重试</span>';
   if (pr.attention) return authorIntervention(pr,showReason);
+  if (pr.validationStatus) return `<span class="chip checking">${authorValidationText[pr.validationStatus.status]}</span>
+    ${showReason && pr.validationStatus.detail?`<div class="description">${escape(pr.validationStatus.detail)}</div>`:''}`;
   if (pr.patchStatus && !pr.patchStatus.retry) return `<span class="chip checking">自动补丁未通过校验</span>
     ${showReason?`<div class="description">${escape(pr.patchStatus.detail)}</div>`:''}`;
   if (pr.patchStatus?.retry || (pr.phase==='needs' && state.config.authorMode==='auto')) return '<span class="chip reviewing">等待自动处理</span>';
@@ -692,10 +699,10 @@ function authorDetail(key) {
     <div class="actions">${action(pr.paused?'恢复维护':'暂停维护','own-pause',key)}
     ${active && pr.canPush ? action('准备 rebase','own-rebase',key)+action('准备修复','own-repair',key) : ''}
     ${active && (plan.add.length || plan.remove.length)?action('应用标签','own-labels',key):''}
-    ${active && candidate?.head && candidate.source===pr.head && candidate.base===pr.baseSha? action('发布候选补丁','own-publish',key,'primary'):''}</div>
+    ${active && candidate?.head && candidate.source===pr.head && candidate.base===pr.baseSha && !['failed','baseline'].includes(candidate.validation?.testStatus)? action('发布候选补丁','own-publish',key,'primary'):''}</div>
     <p class="description">${escape(pr.headRef)} · ${escape(pr.head?.slice(0,8))}${(pr.approved||pr.decision==='APPROVED')?' · 已批准':''}
     ${authorConflict(pr)?' · 有冲突':(pr.merge==='BEHIND'||pr.behind)?' · 落后基线':''}</p>
-    ${pr.retryingFetch?'<div class="notice">Git 拉取待重试</div>':pr.attention?`<div class="notice">${authorIntervention(pr)}</div>`:pr.patchStatus?`<div class="notice">${authorPhase(pr)}</div>`:pr.error?`<div class="notice">${escape(pr.error)}</div>`:''}
+    ${pr.retryingFetch?'<div class="notice">Git 拉取待重试</div>':pr.attention?`<div class="notice">${authorIntervention(pr)}</div>`:(pr.patchStatus||pr.validationStatus)?`<div class="notice">${authorPhase(pr)}</div>`:pr.error?`<div class="notice">${escape(pr.error)}</div>`:''}
     ${pr.lastAction?`<p class="description">${escape(pr.lastAction)}</p>`:''}
     ${pr.full?`<p>${external(pr.full.url,fullStatus[pr.full.state] || 'Full Build')}</p>`:''}
     ${list('当前标签',(pr.labels||[]).map(escape))}
@@ -708,7 +715,7 @@ function authorDetail(key) {
     ${list('待处理反馈',(pr.feedback||[]).map(x=>external(x.url,x.author+' · '+x.body.slice(0,160))))}
     ${summaryMarkup(state.approvals.find(x=>x.id===key))}
     ${candidate?.head?`<div><h3>候选提交 ${escape(candidate.head.slice(0,8))}</h3><p class="description">${escape(candidate.note)}</p>
-      <p class="description">pre-commit 通过${candidate.validation.testStatus==='passed'?' · 本机 UT 通过':candidate.validation.testStatus==='unavailable'?' · 本机 UT 依赖未就绪':''}</p>
+      <p class="description">pre-commit 通过${candidate.validation.testStatus==='passed'?' · 本机 UT 通过':authorValidationText[candidate.validation.testStatus]?' · '+authorValidationText[candidate.validation.testStatus]:''}</p>
       ${list('候选文件',(candidate.changed||[]).map(escape))}${list('待发回复',(candidate.replies||[]).map(x=>escape(x.body)))}</div>`:''}
     `,authorPhase(pr,false));
   drawer.dataset.own=key;
