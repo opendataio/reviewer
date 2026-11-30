@@ -1,0 +1,42 @@
+import { MessageChannel, receiveMessageOnPort, Worker } from 'node:worker_threads';
+
+export function openMongoStore(uri) {
+  if (!/^mongodb(?:\+srv)?:\/\//.test(uri ?? ''))
+    throw Error('Set REVIEWER_MONGODB_URI in connections.env to use MongoDB storage');
+
+  // The application store and its transaction callbacks are synchronous. The
+  // driver runs in a worker so it can complete I/O while a write awaits its ack.
+  const {port1, port2} = new MessageChannel();
+  const worker = new Worker(new URL('./mongo-store-worker.mjs', import.meta.url), {
+    workerData:{uri, port:port2}, transferList:[port2], execArgv:[], env:{},
+  });
+  let fault;
+  function fail(message) {
+    fault ??= Error(message);
+    port1.close();
+    void worker.terminate();
+    return fault;
+  }
+  worker.on('error', () => fail('MongoDB storage worker failed. Restart Reviewer to reload state.'));
+  worker.on('exit', () => fail('MongoDB storage worker exited. Restart Reviewer to reload state.'));
+  worker.unref();
+  port1.unref();
+
+  function request(action, changes, timeout) {
+    if (fault) throw fault;
+    const signal = new Int32Array(new SharedArrayBuffer(4));
+    port1.postMessage({action, changes, signal});
+    if (Atomics.wait(signal, 0, 0, timeout) === 'timed-out')
+      throw fail('MongoDB storage timed out. Restart Reviewer to reload state.');
+    const response = receiveMessageOnPort(port1)?.message;
+    if (!response || response.error)
+      throw fail(response?.error ?? 'MongoDB storage response was unavailable.');
+    return response.records;
+  }
+
+  return {
+    load:() => request('load', undefined, 30_000),
+    commit:changes => request('commit', changes, 12_000),
+    failure:() => fault,
+  };
+}

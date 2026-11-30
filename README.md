@@ -15,7 +15,7 @@ npm start
 
 Open [Reviewer](http://127.0.0.1:4317/). Add a repository in **Projects**, then enable GitHub and Slack triggers in **Connections & settings**. The initial installation uses draft mode and keeps background scanning and author maintenance off. Use **Connections & settings** to choose a model, reasoning effort, and publishing mode.
 
-There are no npm dependencies. Run `npm test` for a local smoke test.
+Local SQLite mode runs without installing npm dependencies. Run `npm test` for a local smoke test.
 
 See the [product and architecture audit](docs/reviewer-audit.md) for the redesign plan and browser test instructions.
 
@@ -50,6 +50,23 @@ Set `repositoryPolicies.<owner/repo>.validation.pytestSetupScript` to a reposito
 Keep credentials in a local `connections.env` with file permissions `600`. UI settings take effect immediately and are stored in local SQLite. They override the defaults in the file. Restart the service after editing the file. The selected language, theme, page, filters, and search terms are saved too.
 
 Set `runtime.codexCatalogPath` or `models` to populate the Codex model picker. A new installation uses the Codex CLI default. Set `REVIEWER_CODEX_BIN` to use a specific Codex executable. Use lowercase `owner/repo` keys under `repositoryPolicies`. The optional `focusedPathPattern` applies when every changed path matches. It focuses feedback on concrete regressions and cross-component effects. Use `reviewSizeExcludePattern` to exclude repository-relative paths from the automatic review line limit. For LMCache, `^lmcache/v1/platform/devices/[^/]+/.+$` matches files inside individual device directories. Shared files and renames across the exclusion boundary count toward the limit. Reviewer still includes device changes in the review, subject to its normal diff context limits.
+
+### Optional MongoDB Atlas storage
+
+SQLite is the default. To use an Atlas Free (M0) cluster, install the MongoDB driver with `npm ci` in the deployed checkout, then add these settings to the state directory's `connections.env`:
+
+```dotenv
+REVIEWER_STORAGE=mongodb
+REVIEWER_MONGODB_URI="mongodb+srv://<database-user>:<password>@<cluster-host>/?retryWrites=true&w=majority"
+```
+
+Use the connection string from Atlas and percent-encode special characters in its credentials. Give the database user `readWrite` access to `reviewer`, and allow the Reviewer's host IP in Atlas. Keep the file private (mode `600`). Restart Reviewer and check that `/health` reports `"storage":"mongodb"`.
+
+Reviewer uses `reviewer.records`. It ensures a unique `(bucket, id)` index and a `(bucket, sequence descending)` index. MongoDB holds the durable records and Reviewer loads them into an in-memory view at startup. Use one running Reviewer instance per database and restart it after any offline changes to the collection. Startup requires a reachable MongoDB deployment. If a write cannot be confirmed, Reviewer stops serving state and requires a restart to reload it.
+
+Changing storage selects a separate set of records. Existing SQLite data is not imported. An empty MongoDB collection starts with the usual defaults and any initial profile from `config.json`. To reopen the local database, set `REVIEWER_STORAGE=sqlite` and restart. Credentials, runtime configuration, logs, and local validation workspaces stay on the host.
+
+To test the MongoDB backend, run `REVIEWER_TEST_MONGOD=/path/to/mongod npm run test:mongodb`. The test uses a temporary loopback replica set.
 
 ### Share settings with a teammate
 

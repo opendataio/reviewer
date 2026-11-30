@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { randomBytes, createHash } from 'node:crypto';
-import { get, list, put, record, del, log, settings, time } from './store.mjs';
+import { get, list, put, record, del, log, settings, time, storage, storageFailure } from './store.mjs';
 import { status, poll, nextReview, nextReviewMaintenance, activeReviews, enqueueManual, regenerate, publish, saveDraft, saveFeedback, confirmHumanComment, learningProposalVisible, learn, onSlack } from './review.mjs';
 import { actorIgnored, cleanVipNames, saveIdentity, removeIdentity, recentSlackProfiles, refreshSlackProfiles } from './identity.mjs';
 import { checkedProject, projectAllowed } from './projects.mjs';
@@ -31,7 +31,9 @@ const host = '127.0.0.1:' + port;
 const release = await deployedRelease();
 const version = release?.version ?? null;
 const nonce = randomBytes(24).toString('hex');
-const background = (task, ...args) => void runBackground(task.name, () => task(...args), (name, error) => {
+const background = (task, ...args) => void runBackground(task.name, () => {
+  if (!storageFailure()) return task(...args);
+}, (name, error) => {
   const message=String(error?.message || error).split('\n')[0].slice(0,240)
     .replace(/\b(?:gh[pousr]_|github_pat_|xox[abprs]-|sk-)[\w-]+/g,'[redacted]');
   console.error('Reviewer background job failed:',name,message);
@@ -413,8 +415,12 @@ async function handleRequest(req, res, remote) {
   } else if (req.headers.host!==host) return send(res,403,{error:'仅允许本机入口'});
   const url=URL.parse(req.url,origin);
   if (url?.origin!==origin) return send(res,403,{error:'请求来源无效'});
+  const storageError=storageFailure();
+  if (req.method === 'GET' && url.pathname === '/health')
+    return send(res,storageError ? 503 : 200,{ok:!storageError,pid:process.pid,version,storage,
+      ...(storageError && {error:storageError.message})});
+  if (storageError && url.pathname.startsWith('/api/')) return send(res,503,{error:storageError.message});
   if (req.method === 'GET') {
-    if (url.pathname === '/health') return send(res,200,{ok:true,pid:process.pid,version});
     if (url.pathname === '/api/state') return send(res, 200, snapshot());
     if (url.pathname === '/api/slack-bridge' && !remote)
       return send(res,200,{nonce,slackSeen:recentSlackProfiles(),reviewDay:{slack:reviewDaySlackConfig()}});
@@ -438,7 +444,7 @@ async function handleRequest(req, res, remote) {
     if (remote && ['/api/review-day-report-receipt','/api/ci-jira-receipt','/api/slack-replay'].includes(url.pathname)) return send(res,403,{error:'仅允许本机入口'});
     const output=await route(url.pathname.slice(5), await body(req,['/api/config-preview','/api/config-import','/api/config-backup-save'].includes(url.pathname)?configTransferLimit:undefined));
     return send(res, 200, output ?? { ok: true });
-  } catch (error) { return send(res, 400, { error: error.message }); }
+  } catch (error) { return send(res, storageFailure() ? 503 : 400, { error: error.message }); }
 }
 
 async function verifyGitHubLogin() {
