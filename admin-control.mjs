@@ -1,0 +1,76 @@
+import { randomUUID } from 'node:crypto';
+import { mongoControl, sharedRuntime } from './store.mjs';
+
+const instance=randomUUID();
+const controls=new Set(['settings','pause','own-pause','tracking-control','review-control','project-save','project-delete']);
+const operations=new Set([
+  'track','generate','review-day-queue','assigned-queue','draft-save','feedback','review-history',
+  'rule-save','rule-delete','proposal','reviewer-comments','reviewer-comment-feedback',
+  'human-comment-confirm','human-comment-remove','identity-save','identity-delete',
+  'config-import','review-day-window','review-day-slack-settings','review-day-remove','ci-jira-settings',
+]);
+const allowed = action => controls.has(action) || operations.has(action);
+const workerOnline = runtime => Boolean(runtime && Date.now()-Date.parse(runtime.seenAt)<10_000);
+export const adminWorkerOnline = () => workerOnline(sharedRuntime());
+
+export async function submitAdminCommand(action,input) {
+  if (!allowed(action)) throw Error('管理员模式不支持此操作');
+  const id=randomUUID();
+  await mongoControl('enqueue',{_id:id,source:instance,action,input,priority:controls.has(action)});
+  return {commandId:id};
+}
+
+export async function adminCommandStatus(id) {
+  if (typeof id!=='string' || !/^[\da-f-]{36}$/.test(id)) throw Error('无效的管理员请求');
+  const {command}=await mongoControl('command-status',{id,source:instance});
+  if (!command) throw Error('找不到管理员请求');
+  if (command.status==='running' && adminWorkerOnline() && sharedRuntime().worker!==command.worker &&
+      Date.parse(sharedRuntime().seenAt)>Date.parse(command.startedAt))
+    return {status:'failed',error:'执行服务已重启，请先核对结果'};
+  return {status:command.status,result:command.result,error:command.error};
+}
+
+export function startAdminCommands(execute,runtimeSnapshot,onError) {
+  let heartbeat=Promise.resolve();
+  let periodic=false;
+  const publish=()=>{
+    const sent=heartbeat.catch(()=>{}).then(()=>mongoControl('heartbeat',{worker:instance,...runtimeSnapshot()}));
+    heartbeat=sent;
+    return sent;
+  };
+  async function tickHeartbeat() {
+    if (periodic) return;
+    periodic=true;
+    try { await publish(); } catch (error) { onError(error); }
+    finally { periodic=false; }
+  }
+  function startLane(priority) {
+    let running=false;
+    async function tick() {
+      if (running) return;
+      running=true;
+      try {
+        const {command}=await mongoControl('claim',{priority,worker:instance});
+        if (!command) return;
+        let result, error;
+        try {
+          if (!allowed(command.action) || controls.has(command.action)!==priority)
+            throw Error('管理员模式不支持此操作');
+          result=await execute(command.action,command.input);
+        } catch (cause) {
+          error=String(cause?.message || '执行请求失败')
+            .replace(/mongodb(?:\+srv)?:\/\/\S+/gi,'[redacted]').slice(0,700);
+        }
+        await publish().catch(onError);
+        await mongoControl('finish',{id:command._id,worker:instance,result,error});
+      } catch (error) { onError(error); }
+      finally { running=false; }
+    }
+    void tick();
+    setInterval(()=>void tick(),800);
+  }
+  void tickHeartbeat();
+  setInterval(()=>void tickHeartbeat(),2000);
+  startLane(true);
+  startLane(false);
+}

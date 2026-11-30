@@ -10,6 +10,7 @@ const temporary=await mkdtemp(join(tmpdir(),'reviewer-smoke-'));
 process.env.REVIEWER_STATE=temporary;
 process.env.REVIEWER_CONFIG=join(temporary,'config.json');
 process.env.REVIEWER_STORAGE='sqlite';
+process.env.REVIEWER_MODE='reviewer';
 const repo='example/project';
 const fullJobs=['Build example','Build client'];
 const expensiveSkip='skip-long-jobs';

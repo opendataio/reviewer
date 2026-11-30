@@ -5,7 +5,7 @@ import { changedLines } from './review-policy.mjs';
 import { enqueueManual, nextReview } from './review.mjs';
 import { reviewOrigin } from './review-origin.mjs';
 import { projectAllowed, projectDays, validRepo } from './projects.mjs';
-import { get, list, put, log, settings, time } from './store.mjs';
+import { get, list, put, log, settings, time, trackingPaused, prTrackingPaused } from './store.mjs';
 import { repositoryPolicy } from './repository-policy.mjs';
 import { localConfig, reviewDayPolicy, runtime } from './local-config.mjs';
 import { reviewDayReports, reviewDayWindow } from './review-day-window.mjs';
@@ -150,7 +150,9 @@ async function inspect(repo,numbers,now,assignee,isActive=()=>true) {
   let batchSize=10;
   for (let offset=0;offset<numbers.length;) {
     if (!isActive()) break;
-    const batch=numbers.slice(offset,offset+batchSize);
+    const chunk=numbers.slice(offset,offset+batchSize);
+    const batch=chunk.filter(n=>!prTrackingPaused(repo.toLowerCase()+'#'+n));
+    if (!batch.length) {offset+=chunk.length;continue;}
     const aliases=batch.map(n=>`p${n}:pullRequest(number:${n}){
       number title url state isDraft createdAt updatedAt mergedAt mergedBy{login} additions deletions headRefOid baseRefName mergeable mergeStateStatus
       reviewDecision viewerCanEnableAutoMerge autoMergeRequest{enabledAt} author{login} baseRepository{isPrivate}
@@ -182,7 +184,7 @@ async function inspect(repo,numbers,now,assignee,isActive=()=>true) {
     }
     if (!result.data?.repository || result.errors?.length) throw Error('GitHub 未能读取 PR 状态');
     for (const row of Object.values(result.data.repository)) {
-      if (!row || (row.baseRepository?.isPrivate && !settings().private)) continue;
+      if (!row || prTrackingPaused(key(repo,row.number)) || (row.baseRepository?.isPrivate && !settings().private)) continue;
       if (assignee && (row.state!=='OPEN' || !row.assignees.nodes.some(user=>user.login.toLowerCase()===assignee))) continue;
       const size=changedLines(row);
       const small=size!==undefined && size<=lineLimit && Date.parse(row.createdAt)>=now-windowMs;
@@ -211,7 +213,7 @@ async function inspect(repo,numbers,now,assignee,isActive=()=>true) {
         ...(assignee?{changedFiles:row.changedFiles}:{}),
         labels:row.labels?.nodes?.map(label=>label.name) || []});
     }
-    offset+=batch.length;
+    offset+=chunk.length;
   }
   return rows;
 }
@@ -243,7 +245,7 @@ export function assignedPRSnapshot() {
 
 export async function syncAssignedPRs() {
   const projects=projectList();
-  if (assignedStatus.running || !projects.length) return;
+  if (trackingPaused() || assignedStatus.running || !projects.length) return;
   assignedStatus.running=true;
   try {
     const {login}=await viewer();
@@ -252,19 +254,23 @@ export async function syncAssignedPRs() {
     const rows=[];
     const failures=[];
     for (const repo of projects) {
+      if (trackingPaused()) return;
       try {
         const pages=await gh(`repos/${repo}/issues?state=open&assignee=${encodeURIComponent(login)}&per_page=100`,undefined,true);
         const numbers=[...new Set(pages.flat().filter(issue=>issue.pull_request).map(issue=>issue.number))];
-        rows.push(...await inspect(repo,numbers,Date.now(),assignee));
+        rows.push(...await inspect(repo,numbers,Date.now(),assignee,()=>!trackingPaused()));
+        rows.push(...(previous?.rows || []).filter(row=>row.repo===repo && prTrackingPaused(row.id) && !rows.some(item=>item.id===row.id)));
       } catch (error) {
         failures.push(repo+' · '+error.message);
         if (previous?.login===login) rows.push(...previous.rows.filter(row=>row.repo===repo).map(row=>({...row,stale:true})));
       }
     }
+    if (trackingPaused()) return;
     assignedStatus.error=failures.join(' · ');
     const at=failures.length<projects.length?time():previous?.at || '';
     put('assignedPRs','current',{login,rows,at});
   } catch (error) {
+    if (trackingPaused()) return;
     assignedStatus.error=error.message;
     const previous=get('assignedPRs','current');
     if (previous) put('assignedPRs','current',{...previous,rows:previous.rows.map(row=>({...row,stale:true}))});
@@ -278,10 +284,10 @@ function savedRows() {
 }
 export async function syncReviewDay(manual=false) {
   const window=reviewDayWindow();
-  if (!window.windowActive || status.running) return;
+  if (trackingPaused() || !window.windowActive || status.running) return;
   const currentWindow=()=>{
     const current=reviewDayWindow();
-    return current.windowActive && current.id===window.id;
+    return !trackingPaused() && current.windowActive && current.id===window.id;
   };
   const projects=projectList();
   if (!projects.length) {status.error='';return;}
@@ -307,7 +313,7 @@ export async function syncReviewDay(manual=false) {
           const previous=rows.get(row.id);
           const inWindow=at=>at>=window.windowStart && at<window.windowEnd;
           if (!manual && !previous && !inWindow(row.created) && !row.reviewEvents.some(event=>event.bindingApproval && inWindow(event.at))) continue;
-          if (get('reviewDayRemoved',row.id) || (!previous && (row.draft || row.state!=='OPEN' || (!row.small && !row.approved)))) continue;
+          if (prTrackingPaused(row.id) || get('reviewDayRemoved',row.id) || (!previous && (row.draft || row.state!=='OPEN' || (!row.small && !row.approved)))) continue;
           rows.set(row.id,{...previous,...row,
             githubSource:Boolean(previous?.githubSource || !previous?.slackSource || candidates.includes(row.number)),stale:false});
         }
@@ -480,9 +486,9 @@ const activeSlackTask=(task,config)=>config.enabled && task.workspace===config.w
 
 export function reviewDaySlackOutbox() {
   const config=reviewDaySlackConfig();
-  if (!config.enabled || !config.windowActive) return [];
+  if (trackingPaused() || !config.enabled || !config.windowActive) return [];
   const rows=savedRows();
-  return list('reviewDaySlackWork').filter(task=>activeSlackTask(task,config) && !rows.get(task.pr)?.draft)
+  return list('reviewDaySlackWork').filter(task=>activeSlackTask(task,config) && !prTrackingPaused(task.pr) && !rows.get(task.pr)?.draft)
     .flatMap(task=>{
       const outcome=slackOutcome(task);
       const step=!task.seen?'seen':outcome && !task.replied?'reply':task.replied && !task.reacted?'react':

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { gh, pull, viewer } from './github.mjs';
 import { checksFor, requiredFailures } from './approval.mjs';
 import { repairTrackedCI, reviewRequiredFailures } from './author.mjs';
-import { get, list, log, put, settings, time } from './store.mjs';
+import { get, list, log, put, settings, time, trackingPaused, prTrackingPaused } from './store.mjs';
 import { projectAllowed, projectDays } from './projects.mjs';
 import { trackingTrigger } from './review-policy.mjs';
 import { repositoryPolicy } from './repository-policy.mjs';
@@ -14,7 +14,7 @@ const key=(...parts)=>createHash('sha256').update(JSON.stringify(parts)).digest(
 const clean=value=>String(value || '').replace(/[^\x20-\x7e]|[<>`@;]/g,'').trim();
 const keyFor=pr=>pr.repo.toLowerCase()+'#'+pr.number;
 const available=pr=>projectAllowed(pr.repo,'review') || projectAllowed(pr.repo,'author');
-const currentOpen=pr=>!pr.paused && !['closed','merged','old','draftPR','private','ignored'].includes(pr.phase) &&
+const currentOpen=pr=>!prTrackingPaused(pr.id) && !pr.paused && !['closed','merged','old','draftPR','private','ignored'].includes(pr.phase) &&
   Date.parse(pr.remoteUpdated || pr.updated)>=Date.now()-projectDays(pr.repo)*86400000;
 
 export function incidentIdentity(pr,check) {
@@ -84,7 +84,7 @@ async function context(target,checks) {
 function notifyAllowed(pr) {
   const config=settings();
   const tracked=get('pr',pr.id);
-  return config.scan && config.reviewMode==='running' && config.mode==='auto' &&
+  return !trackingPaused() && !prTrackingPaused(pr.id) && config.scan && config.reviewMode==='running' && config.mode==='auto' &&
     trackingTrigger(tracked) && currentOpen(tracked) && tracked.head===pr.head && projectAllowed(pr.repo,'review') &&
     !config.ignore.some(login=>login.toLowerCase()===pr.author.toLowerCase());
 }
@@ -123,7 +123,7 @@ export async function scanRequiredCI(target,{notify=true,force=false}={}) {
       ()=>Boolean(notify && notifyAllowed(pr))),
       ...await reviewRequiredFailures(pr,checks.filter(check=>check.required===false),files,()=>false)];
     const current=await pull(pr.repo,pr.number);
-    if (current.head.sha!==pr.head || current.state!=='open' || current.draft) return [];
+    if (trackingPaused() || prTrackingPaused(pr.id) || current.head.sha!==pr.head || current.state!=='open' || current.draft) return [];
     const observedAt=time();
     put('ciScan',id,{attempted:observedAt,checked:cached?previous.checked:observedAt,fingerprint,findings,rollup:target.ciRollup,head:pr.head});
     const active=new Set();
@@ -149,7 +149,7 @@ export async function scanRequiredCI(target,{notify=true,force=false}={}) {
 }
 
 export async function nextRequiredCIScan(busy=[]) {
-  if (!settings().scan || scans.size) return;
+  if (trackingPaused() || !settings().scan || scans.size) return;
   const candidates=[...new Map([...list('own').filter(pr=>settings().authorEnabled && projectAllowed(pr.repo,'author')),
     ...list('pr').filter(pr=>trackingTrigger(pr) && projectAllowed(pr.repo,'review'))].map(pr=>[pr.id,pr])).values()]
     .filter(pr=>pr.head && currentOpen(pr) && !busy.includes(pr.id))

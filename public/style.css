@@ -26,6 +26,18 @@ main { min-width:0; }
 .workspace-meta:not(:has(> :not([hidden]))) { display:none; }
 .storage-status strong { color:var(--ink); margin-inline-end:5px; }
 .storage-target { overflow-wrap:anywhere; }
+.service-mode { color:var(--ink); }
+[data-reviewer-mode=admin] .service-mode { color:#714b09; background:#fae8bd; border-radius:5px; padding:2px 7px; }
+.admin-banner { color:var(--ink); font-size:12px; line-height:1.5; margin:8px clamp(14px,3vw,33px) 0; }
+[data-reviewer-mode=admin] :is(
+  [data-action=sync],[data-action=own-sync],[data-action=assigned-sync],[data-action=review-day-sync],
+  [data-action=learn-history],[data-action=learn-feedback],[data-action=connection],
+  [data-action=config-backup-open],[data-action=config-backup-restore],[data-form=config-backup-settings],
+  [data-action=own-repair],[data-action=own-rebase],[data-action=own-labels],[data-action=own-publish],
+  [data-action=approval-review-refresh],[data-action=ci-incident-scan],[data-action=ci-incident-action],
+  [data-action=review-day-report],[data-action=review-day-ci],[data-action=review-day-ci-plan],[data-action=review-day-conflict],
+  [data-form=draft] :is([value=publish],[value=continue]),[data-form=reviewer-comment-feedback] [value=github]
+) { display:none !important; }
 .breadcrumb { color:var(--muted); font-size:13px; white-space:nowrap; }
 .breadcrumb span { display:inline-block; margin:0 7px; color:#8fa29e; }
 .breadcrumb strong { color:var(--ink); }

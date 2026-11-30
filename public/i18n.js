@@ -1,4 +1,11 @@
 const phrases = {
+  '管理员模式':'Administrator mode','执行模式':'Reviewer worker mode','执行服务在线':'Worker online','执行服务离线':'Worker offline',
+  '此界面读取数据库，手动请求交给执行服务处理。':'This workspace reads from the database and sends manual requests to the worker.',
+  '暂停所有自动跟进':'Pause all automatic tracking','恢复所有自动跟进':'Resume all automatic tracking',
+  '已暂停所有自动跟进':'All automatic tracking paused','已恢复所有自动跟进':'All automatic tracking resumed',
+  '请求已保存，等待执行服务处理':'Request saved. Waiting for the worker.',
+  '管理员模式不支持此操作':'This action is unavailable in administrator mode.',
+  '执行服务已重启，请先核对结果':'The worker restarted. Check the result before trying again.',
   '当前存储':'Current storage','本地 SQLite':'Local SQLite','存储状态未确认':'Storage status unverified',
   '存储目标未知':'Storage target unknown',
   'GitHub 私有备份仓库':'Private GitHub backup repository',

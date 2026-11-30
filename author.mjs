@@ -13,7 +13,7 @@ import { addedBinding, compareBuildkiteFailurePriority, concludeCI, ciSignals, m
 import { repositoryPolicy } from './repository-policy.mjs';
 import { publicReviewText } from './review-origin.mjs';
 import { runtime } from './local-config.mjs';
-import { get, list, put, record, log, settings, time, stateDir } from './store.mjs';
+import { get, list, put, record, log, settings, time, stateDir, trackingPaused } from './store.mjs';
 import { status, repoQuery, activityFloor } from './review.mjs';
 import { projectAllowed, projectRepos, discoveryDays } from './projects.mjs';
 const run = promisify(execFile);
@@ -29,7 +29,7 @@ const safeRef = ref => typeof ref==='string' && /^[A-Za-z0-9_][A-Za-z0-9_./-]*$/
 const safeRepo = repo => typeof repo==='string' && /^[\w.-]+\/[\w.-]+$/.test(repo);
 const permission = pr => {
   const row = get('own',pr.id);
-  return settings().authorEnabled && row && !row.paused && projectAllowed(row.repo,'author') && status.login &&
+  return !trackingPaused() && settings().authorEnabled && row && !row.paused && projectAllowed(row.repo,'author') && status.login &&
     row.phase!=='closed' && row.remoteUpdated >= activityFloor(row.repo) && (!row.private || settings().private);
 };
 const editablePhase = pr => pr && permission(pr) && !pr.protectedIntent;
@@ -128,7 +128,7 @@ export function authorFeedbackText(items) {
 async function inspect(target, data, force = false) {
   const id = authorKey(target);
   const previous = get('own',id);
-  if (previous?.paused || !projectAllowed(target.repo,'author')) return;
+  if (trackingPaused() || previous?.paused || !projectAllowed(target.repo,'author')) return;
   if (!data || data.state!=='open') {
     if (previous) set(id,{phase:'closed',approved:data?.decision==='APPROVED' || previous.approved});
     return;
@@ -212,7 +212,7 @@ async function inspect(target, data, force = false) {
 }
 
 export async function pollAuthor(force = false) {
-  if (scanning || !settings().authorEnabled || !projectRepos('author').length) return;
+  if (trackingPaused() || scanning || !settings().authorEnabled || !projectRepos('author').length) return;
   scanning = true;
   try {
     if (!status.login) status.login=(await viewer()).login;
@@ -222,6 +222,7 @@ export async function pollAuthor(force = false) {
     authorStatus.error='';
     for (const group of Map.groupBy(unique.values(),item=>item.repo.toLowerCase()).values()) {
       for (let offset=0;offset<group.length;offset+=15) {
+        if (trackingPaused()) return;
         const chunk=group.slice(offset,offset+15);
         const items=await pullBatch(group[0].repo,chunk.map(x=>x.number));
         for (let i=0;i<chunk.length;i+=3) await Promise.all(chunk.slice(i,i+3).map(async target=>{
@@ -234,6 +235,7 @@ export async function pollAuthor(force = false) {
         }));
       }
     }
+    if (trackingPaused()) return;
     authorStatus.lastPoll=time();
     put('config','authorPoll',{at:authorStatus.lastPoll});
   } catch(error) {authorStatus.error=error.message;}
@@ -1374,7 +1376,7 @@ export async function runAuthor(id, action, automatic = false) {
 
 export async function nextAuthor() {
   const mode=settings().authorMode;
-  if (mode==='observe' || !restReady() || !settings().authorEnabled || authorStatus.running || scanning) return;
+  if (trackingPaused() || mode==='observe' || !restReady() || !settings().authorEnabled || authorStatus.running || scanning) return;
   const pullRequests=list('own').filter(editablePhase).sort((a,b)=>b.remoteUpdated.localeCompare(a.remoteUpdated));
   if (mode==='auto') {
     const now=Date.now();

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { approvalContext, gh, pull } from './github.mjs';
 import { model } from './model.mjs';
-import { list, put, get, log, settings, time } from './store.mjs';
+import { list, put, get, log, settings, time, trackingPaused } from './store.mjs';
 import { projectAllowed } from './projects.mjs';
 import { trackingTrigger } from './review-policy.mjs';
 import { fullLabelFor } from './author-policy.mjs';
@@ -70,7 +70,7 @@ async function ensureFull(pr) {
       update({fullPending:false});
       return;
     }
-    if (remote.draft || !current?.approved || current.paused || !projectAllowed(pr.repo,'review') ||
+    if (trackingPaused() || remote.draft || !current?.approved || current.paused || !projectAllowed(pr.repo,'review') ||
         !config.scan || config.reviewMode!=='running') return;
     if (!remote.labels?.some(item=>item.name===label)) {
       await gh(`repos/${pr.repo}/issues/${pr.number}/labels`,{labels:[label]});
@@ -83,7 +83,7 @@ async function ensureFull(pr) {
   }
 }
 export async function nextApproval(preferredId) {
-  if (busy) return;
+  if (trackingPaused() || busy) return;
   const eligible=candidates().sort((a,b)=>Number(b.id===preferredId)-Number(a.id===preferredId));
   const target=eligible.find(pr=>{
     const prior=get('approval',pr.id);
@@ -99,7 +99,7 @@ export async function nextApproval(preferredId) {
     if (fullTarget) await ensureFull(fullTarget);
     if (!target) return;
     const [remote,checks]=await Promise.all([approvalContext(target.repo,target.number),checksFor(target)]);
-    if (remote?.headRefOid!==target.head || (remote.baseRepository?.isPrivate && !settings().private)) return;
+    if (trackingPaused() || remote?.headRefOid!==target.head || (remote.baseRepository?.isPrivate && !settings().private)) return;
     const counts=count(checks);
     const pending=checks===null || Object.keys(counts).some(x=>['PENDING','QUEUED','IN_PROGRESS','WAITING','REQUESTED'].includes(x));
     const previous=get('approval',target.id);

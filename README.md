@@ -62,11 +62,25 @@ REVIEWER_MONGODB_URI="mongodb+srv://<database-user>:<password>@<cluster-host>/?r
 
 Use the connection string from Atlas and percent-encode special characters in its credentials. Give the database user `readWrite` access to `reviewer`, and allow the Reviewer's host IP in Atlas. Keep the file private (mode `600`). Restart Reviewer and check that `/health` reports `"storage":"mongodb"`.
 
-Reviewer uses `reviewer.records`. It ensures a unique `(bucket, id)` index and a `(bucket, sequence descending)` index. MongoDB holds the durable records and Reviewer loads them into an in-memory view at startup. Use one running Reviewer instance per database and restart it after any offline changes to the collection. Startup requires a reachable MongoDB deployment. If a write cannot be confirmed, Reviewer stops serving state and requires a restart to reload it.
+Reviewer uses `reviewer.records`. It ensures a unique `(bucket, id)` index and a `(bucket, sequence descending)` index. MongoDB holds the durable records and Reviewer loads them into an in-memory view at startup. Use one execution service per database. Startup requires a reachable MongoDB deployment. If a write cannot be confirmed, the execution service stops serving state and requires a restart to reload it.
 
 Changing storage selects a separate set of records. Existing SQLite data is not imported. An empty MongoDB collection starts with the usual defaults and any initial profile from `config.json`. To reopen the local database, set `REVIEWER_STORAGE=sqlite` and restart. Credentials, runtime configuration, logs, and local validation workspaces stay on the host.
 
 To test the MongoDB backend, run `REVIEWER_TEST_MONGOD=/path/to/mongod npm run test:mongodb`. The test uses a temporary loopback replica set.
+
+### Use an administrator workspace on another computer
+
+Keep the machine that discovers PRs and runs reviews in the default `REVIEWER_MODE=reviewer`. On the administrator computer, run setup with a separate local state directory and configure the same MongoDB cluster in its `connections.env`:
+
+```dotenv
+REVIEWER_MODE=admin
+REVIEWER_STORAGE=mongodb
+REVIEWER_MONGODB_URI="mongodb+srv://<database-user>:<password>@<cluster-host>/?retryWrites=true&w=majority"
+```
+
+Start Reviewer normally. The header shows **Administrator mode** and whether the execution service is online. The administrator only reads shared state in the background. It sends explicit requests through MongoDB for adding a PR, requesting a review, editing drafts or profile rules, recording feedback, changing settings, and pausing individual PRs. Explicit review requests generate drafts. Use **Pause all automatic tracking** to stop intake, reviews, and follow-up on the execution service without changing its other settings. Review requests placed while tracking is paused wait in the queue until it resumes.
+
+The execution service picks up settings and pause requests independently of slower review requests, typically within a second. Requests submitted while it is offline remain pending. An interrupted request is not replayed automatically. Both computers need access to the same database. Only the execution service needs GitHub and model credentials. Reviewer stores requests in `reviewer.admin_commands` and execution status in `reviewer.runtime`.
 
 ### Share settings with a teammate
 

@@ -44,6 +44,8 @@ test('SQLite default and MongoDB persistence, ordering, rollback, and failed wri
   let client;
   let app;
   let appExit;
+  let adminApp;
+  let adminExit;
 
   async function inspect(code, env) {
     const {stdout} = await run(process.execPath, ['--input-type=module', '--eval',
@@ -52,7 +54,7 @@ test('SQLite default and MongoDB persistence, ordering, rollback, and failed wri
        assert.equal(process.env.REVIEWER_MONGODB_URI, undefined);
        ${code}`],
     {cwd:root, env:{...process.env, REVIEWER_STATE:state, REVIEWER_CONFIG:config,
-      REVIEWER_STORAGE:undefined, REVIEWER_MONGODB_URI:uri, ...env}, timeout:35_000});
+      REVIEWER_MODE:'reviewer', REVIEWER_STORAGE:undefined, REVIEWER_MONGODB_URI:uri, ...env}, timeout:35_000});
     return stdout;
   }
   const atlas = {REVIEWER_STORAGE:'mongodb'};
@@ -118,11 +120,92 @@ test('SQLite default and MongoDB persistence, ordering, rollback, and failed wri
     assert.equal(await records.countDocuments({bucket:'fixture',id:'partial'}), 0);
     assert.equal(await records.countDocuments({bucket:'rejected'}), 0);
     await assert.rejects(inspect('', {...atlas, REVIEWER_MONGODB_URI:undefined}), /Set REVIEWER_MONGODB_URI/);
+    const adminPort=await availablePort();
+    const adminBase='http://127.0.0.1:'+adminPort;
+    const adminDirectory=join(temporary,'admin');
+    await mkdir(adminDirectory);
+    await cp(config,join(adminDirectory,'config.json'));
+    const unexpectedGithub=join(temporary,'unexpected-admin-github');
+    await writeFile(join(adminDirectory,'gh'),
+      '#!/bin/sh\ntouch "'+unexpectedGithub+'"\nexit 1\n',{mode:0o700});
+    const beforeAdmin=await records.find().sort({sequence:1}).toArray();
+    adminApp=spawn(process.execPath,['start.mjs',adminDirectory],{cwd:root,stdio:'ignore',env:{
+      ...process.env, REVIEWER_MODE:'admin',REVIEWER_STORAGE:'mongodb',REVIEWER_MONGODB_URI:uri,
+      REVIEWER_CONFIG:undefined,REVIEWER_NO_BACKGROUND:undefined,REVIEWER_PORT:String(adminPort),
+      PATH:adminDirectory+':'+process.env.PATH,
+    }});
+    adminExit=once(adminApp,'exit');
+    async function until(check) {
+      for (let attempt=0;attempt<120;attempt++) {
+        const result=await check();
+        if (result) return result;
+        await sleep(100);
+      }
+      throw Error('Reviewer fixture did not reach the expected state');
+    }
+    const stateAt = url => fetch(url+'/api/state').then(response=>response.ok?response.json():null).catch(()=>null);
+    let adminState=await until(()=>stateAt(adminBase));
+    assert.equal(adminState.mode,'admin');
+    assert.equal(adminState.workerOnline,false);
+    assert.deepEqual(await records.find().sort({sequence:1}).toArray(),beforeAdmin);
+    const commands=client.db('reviewer').collection('admin_commands');
+    assert.equal(await commands.countDocuments(),0);
+    const adminRequest=(action,data)=>fetch(adminBase+'/api/'+action,{method:'POST',headers:{
+      'Content-Type':'application/json','X-Reviewer-Token':adminState.nonce,
+    },body:JSON.stringify(data)});
+    async function submit(action,input) {
+      const response=await adminRequest(action,input);
+      assert.equal(response.status,202);
+      return (await response.json()).commandId;
+    }
+    async function completed(id) {
+      return until(async()=>{
+        const response=await adminRequest('admin-command-status',{id});
+        assert.equal(response.status,200);
+        const receipt=await response.json();
+        assert.notEqual(receipt.status,'failed',receipt.error);
+        return receipt.status==='done'?receipt:false;
+      });
+    }
+    assert.equal((await adminRequest('sync',{})).status,400);
+    assert.equal((await adminRequest('publish',{})).status,400);
+    assert.equal((await adminRequest('connection-save',{app:'slack'})).status,400);
+    await adminRequest('diagnostic',{path:'public/app.js',error:'fixture error'});
+    const rule=await submit('rule-save',{category:'Style',text:'Use a concise question.'});
+    assert.equal((await commands.findOne({_id:rule})).status,'pending');
+    assert.deepEqual(await records.find().sort({sequence:1}).toArray(),beforeAdmin);
+    const workerConfig=JSON.parse(await readFile(config,'utf8'));
+    workerConfig.defaults.repos=['example/project'];
+    await writeFile(config,JSON.stringify(workerConfig));
+    await writeFile(join(state,'gh'),`#!${process.execPath}
+const args=process.argv.slice(2);
+if (args.includes('graphql')) console.log(JSON.stringify({data:{viewer:{login:'worker-fixture'}}}));
+else if (args.includes('repos/example/project/pulls/42')) console.log(JSON.stringify({
+  number:42,title:'Manually requested PR',state:'open',draft:false,user:{login:'fixture-author'},
+  base:{ref:'main',repo:{full_name:'example/project',private:false}},head:{sha:'fresh-head'},changed_files:1,
+  html_url:'https://github.com/example/project/pull/42',updated_at:new Date().toISOString(),additions:1,deletions:0,
+}));
+else if (args.includes('repos/example/project/pulls/42/files?per_page=100'))
+  console.log(JSON.stringify([[{filename:'change.js',patch:'@@ -0,0 +1 @@\\n+newCode();'}]]));
+else if (args.includes('repos/example/project/issues/42/comments?per_page=100') ||
+         args.includes('repos/example/project/pulls/42/comments?per_page=100') ||
+         args.includes('repos/example/project/pulls/42/reviews?per_page=100')) console.log('[[]]');
+else if (args[0]==='pr' && args[1]==='view') console.log(JSON.stringify({headRefOid:'fresh-head',statusCheckRollup:[]}));
+else if (args[0]==='pr' && args[1]==='checks') console.log('[]');
+else process.exit(1);
+`,{mode:0o700});
+    await writeFile(join(state,'review-model'),`#!${process.execPath}
+process.stdin.resume();
+process.stdin.once('end',()=>console.log(JSON.stringify({
+  summary:'Could you add a test for the empty input case?',comments:[],decision:'hold',reason:'Missing test coverage.',
+})));
+`,{mode:0o700});
     await writeFile(join(state, 'connections.env'), 'REVIEWER_STORAGE=mongodb\nREVIEWER_MONGODB_URI="'+uri+'"\n');
     const appPort = await availablePort();
     app = spawn(process.execPath, ['start.mjs', state], {cwd:root, stdio:'ignore',
-      env:{...process.env, REVIEWER_STORAGE:undefined, REVIEWER_MONGODB_URI:undefined,
-        REVIEWER_CONFIG:undefined, REVIEWER_PORT:String(appPort), REVIEWER_NO_BACKGROUND:'1'}});
+      env:{...process.env, REVIEWER_MODE:'reviewer', REVIEWER_STORAGE:undefined, REVIEWER_MONGODB_URI:undefined,
+        REVIEWER_CONFIG:undefined, REVIEWER_PORT:String(appPort), REVIEWER_NO_BACKGROUND:'1',
+        REVIEWER_CODEX_BIN:join(state,'review-model'),PATH:state+':'+process.env.PATH}});
     appExit = once(app, 'exit');
     const base = 'http://127.0.0.1:'+appPort;
     let health;
@@ -134,6 +217,31 @@ test('SQLite default and MongoDB persistence, ordering, rollback, and failed wri
     assert.equal(health?.storage,'mongodb');
     const snapshot = await fetch(base+'/api/state').then(response=>response.json());
     assert.deepEqual(snapshot.storageTarget,{engine:'mongodb',target:'reviewer.records',hosts:[host]});
+    await completed(rule);
+    adminState=await stateAt(adminBase);
+    assert.equal(adminState.workerOnline,true);
+    assert.deepEqual(adminState.config.repos,['example/project']);
+    assert.ok(adminState.profile.some(item=>item.text==='Use a concise question.'));
+    assert.ok((await stateAt(base)).profile.some(item=>item.text==='Use a concise question.'));
+    await completed(await submit('settings',{dailyLimit:6}));
+    assert.equal((await stateAt(base)).config.dailyLimit,6);
+    assert.equal((await stateAt(adminBase)).config.dailyLimit,6);
+    await completed(await submit('track',{pr:'example/project#42'}));
+    const id='example/project#42';
+    await completed(await submit('generate',{id,urgent:true}));
+    const generated=await until(async()=>(await stateAt(base))?.drafts[id]);
+    assert.equal(generated.state,'draft');
+    assert.equal(generated.autoBlocked,true);
+    assert.match(generated.summary,/empty input/);
+    await completed(await submit('pause',{id,paused:true}));
+    assert.equal((await stateAt(adminBase)).pullRequests.find(pr=>pr.id===id).phase,'paused');
+    assert.equal((await stateAt(base)).pullRequests.find(pr=>pr.id===id).phase,'paused');
+    await completed(await submit('tracking-control',{paused:true}));
+    assert.equal((await stateAt(base)).trackingPaused,true);
+    assert.equal((await stateAt(adminBase)).trackingPaused,true);
+    await completed(await submit('tracking-control',{paused:false}));
+    assert.equal((await stateAt(base)).trackingPaused,false);
+    await assert.rejects(readFile(unexpectedGithub),{code:'ENOENT'});
     async function changeTheme() {
       return fetch(base+'/api/preferences', {method:'POST', headers:{
         'Content-Type':'application/json', 'X-Reviewer-Token':snapshot.nonce,
@@ -152,6 +260,8 @@ test('SQLite default and MongoDB persistence, ordering, rollback, and failed wri
     }
     throw error;
   } finally {
+    adminApp?.kill();
+    await adminExit;
     app?.kill();
     await appExit;
     await client?.close();

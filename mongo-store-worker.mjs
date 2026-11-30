@@ -1,26 +1,44 @@
 import { workerData } from 'node:worker_threads';
+import { randomUUID } from 'node:crypto';
 
-const {uri, port} = workerData;
+const {uri, admin, port} = workerData;
 let client;
 let records;
+let commands;
+let control;
+let revision=randomUUID();
+
+async function readRecords() {
+  const snapshot = await records.find({}, {projection:{_id:0, bucket:1, id:1, value:1, sequence:1}}).toArray();
+  if (snapshot.some(row => typeof row.bucket !== 'string' || typeof row.id !== 'string' ||
+      typeof row.value !== 'string' || !Number.isSafeInteger(row.sequence) || row.sequence < 1))
+    throw Error('Invalid Reviewer record format');
+  return snapshot;
+}
 
 async function load() {
   const {MongoClient} = await import('mongodb');
   client = new MongoClient(uri, {
-    appName:'Reviewer', maxPoolSize:2, serverSelectionTimeoutMS:6000,
+    appName:admin?'Reviewer admin':'Reviewer', maxPoolSize:4, serverSelectionTimeoutMS:6000,
     timeoutMS:8000, writeConcern:{w:'majority'},
   });
-  records = client.db('reviewer').collection('records');
-  await records.createIndexes([
-    {key:{bucket:1, id:1}, name:'bucket_1_id_1', unique:true},
-    {key:{bucket:1, sequence:-1}, name:'bucket_1_sequence_-1'},
-  ]);
-  const snapshot = await records.find({}, {projection:{_id:0, bucket:1, id:1, value:1, sequence:1}}).toArray();
-  if (snapshot.some(row => typeof row.bucket !== 'string' || typeof row.id !== 'string' ||
-      typeof row.value !== 'string' || !Number.isSafeInteger(row.sequence) || row.sequence < 1))
-    return {error:'MongoDB reviewer.records contains records with an invalid storage format.'};
+  const database=client.db('reviewer');
+  records=database.collection('records');
+  commands=database.collection('admin_commands');
+  control=database.collection('runtime');
+  if (!admin) {
+    await records.createIndexes([
+      {key:{bucket:1, id:1}, name:'bucket_1_id_1', unique:true},
+      {key:{bucket:1, sequence:-1}, name:'bucket_1_sequence_-1'},
+    ]);
+    await commands.createIndexes([
+      {key:{status:1, priority:1, createdAt:1, _id:1}},
+      {key:{expiresAt:1}, expireAfterSeconds:0},
+    ]);
+  }
+  const runtime=admin?await control.findOne({_id:'worker'},{projection:{_id:0}}):null;
   const {srvHost, hosts} = client.options;
-  return {records:snapshot, target:records.namespace, hosts:srvHost ? [srvHost] : hosts.map(String)};
+  return {records:await readRecords(), runtime, target:records.namespace, hosts:srvHost ? [srvHost] : hosts.map(String)};
 }
 
 async function commit(changes) {
@@ -32,7 +50,46 @@ async function commit(changes) {
     () => records.bulkWrite(operations, {session}),
     {timeoutMS:8000, writeConcern:{w:'majority'}},
   ));
+  revision=randomUUID();
   return {};
+}
+
+async function controlRequest(action,input) {
+  if (admin) {
+    if (action==='refresh') {
+      const runtime=await control.findOne({_id:'worker'},{projection:{_id:0}});
+      const records=runtime?.revision!==input.revision || input.force ? await readRecords() : undefined;
+      return {runtime,records};
+    }
+    if (action==='enqueue') {
+      await commands.insertOne({...input,status:'pending',createdAt:new Date()});
+      return {};
+    }
+    if (action==='command-status') {
+      const command=await commands.findOne({_id:input.id,source:input.source},
+        {projection:{status:1,error:1,result:1,worker:1,startedAt:1}});
+      return {command};
+    }
+  } else {
+    if (action==='heartbeat') {
+      await control.updateOne({_id:'worker'},{$set:{...input,revision,seenAt:new Date()}},{upsert:true});
+      return {};
+    }
+    if (action==='claim') {
+      const now=new Date();
+      const command=await commands.findOneAndUpdate({status:'pending',priority:input.priority},
+        {$set:{status:'running',worker:input.worker,startedAt:now,expiresAt:new Date(+now+86_400_000)}},
+        {sort:{createdAt:1,_id:1},returnDocument:'after'});
+      return {command};
+    }
+    if (action==='finish') {
+      await commands.updateOne({_id:input.id,status:'running',worker:input.worker},
+        {$set:{status:input.error?'failed':'done',error:input.error ?? null,result:input.result ?? null},
+         $unset:{input:''}});
+      return {};
+    }
+  }
+  throw Error('Unsupported MongoDB control operation');
 }
 
 function messageFor(action, error) {
@@ -45,13 +102,18 @@ function messageFor(action, error) {
   return 'Could not open MongoDB storage. Check the connection string, Atlas network access, and cluster status.';
 }
 
-port.on('message', async ({action, changes, signal}) => {
+port.on('message', async ({action, changes, signal, reply}) => {
   let response;
   try {
-    response = action === 'load' ? await load() : await commit(changes);
+    response = reply ? await controlRequest(action,changes) : action==='load' ? await load() : await commit(changes);
   } catch (error) {
     // Driver messages can contain connection details, so return only known diagnostics.
     response = {error:messageFor(action, error)};
+  }
+  if (reply) {
+    reply.postMessage(response);
+    reply.close();
+    return;
   }
   port.postMessage(response);
   Atomics.store(signal, 0, 1);
