@@ -517,6 +517,11 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   await evaluate(`(() => {
     const original=window.fetch;
     window.fetch=async (url,options)=>{
+      if(url==='/api/instance-cleanup') {
+        window.cleanedInstances=JSON.parse(options.body).ids;
+        window.fixtureCleaned=true;
+        return new Response(JSON.stringify({deleted:1}));
+      }
       const response=await original(url,options);
       if (url!=='/api/state' || !response.ok) return response;
       const state=await response.json();
@@ -527,6 +532,7 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
           {id:'fixture-worker',machine:'Worker Mac',mode:'reviewer',platform:'darwin',pid:456,port:4317,online:false,
             lastHeartbeat:'2026-11-30T16:30:05Z',startedAt:'2026-11-30T16:00:00Z',version:null},
         ]};
+      if(window.fixtureCleaned) deployments.instances=deployments.instances.filter(row=>row.online);
       return new Response(JSON.stringify({...state,mode:'admin',workerOnline:false,trackingPaused:true,deployments}));
     };
     window.fixtureRefresh();
@@ -549,6 +555,26 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   await until(()=>evaluate("document.querySelector('.queue-table tbody tr')"));
   assert.equal(await evaluate("getComputedStyle(document.querySelector('.queue-table tbody tr')).display"),'grid');
   assert.equal(await evaluate("document.querySelector('#tracking-toggle').getBoundingClientRect().height>=44"),true);
+  await send('Emulation.setDeviceMetricsOverride',{width:1600,height:1000,deviceScaleFactor:1,mobile:false});
+  await evaluate("document.querySelector('[data-tab=deployments]').click()");
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('.instance-columns')).gridTemplateColumns.split(' ').length"),2);
+  assert.equal(await evaluate("document.querySelectorAll('[data-instance-group=online] tbody tr').length"),1);
+  assert.equal(await evaluate("document.querySelectorAll('[data-instance-group=offline] tbody tr').length"),1);
+  assert.equal(await evaluate("document.querySelectorAll('[data-instance-group=online] input[type=checkbox]').length"),0);
+  assert.equal(await evaluate("document.querySelector('[data-action=instances-cleanup]').disabled"),true);
+  await evaluate("document.querySelector('[data-instance-select=fixture-worker]').click()");
+  assert.equal(await evaluate("document.querySelector('[data-action=instances-cleanup]').disabled"),false);
+  await evaluate('fixtureRefresh()');
+  await until(()=>evaluate("document.querySelector('[data-instance-select=fixture-worker]')?.checked"));
+  await evaluate("document.querySelector('[data-action=instances-select-none]').click()");
+  assert.equal(await evaluate("document.querySelector('[data-action=instances-cleanup]').disabled"),true);
+  await evaluate("document.querySelector('[data-action=instances-select-all]').click()");
+  await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('.instance-columns')).gridTemplateColumns.split(' ').length"),1);
+  await evaluate("document.querySelector('[data-action=instances-cleanup]').click()");
+  await until(()=>evaluate("document.querySelectorAll('[data-instance-group=offline] tbody tr').length===0"));
+  assert.deepEqual(await evaluate('window.cleanedInstances'),['fixture-worker']);
+  assert.equal(await evaluate("document.querySelectorAll('[data-instance-group=online] tbody tr').length"),1);
   console.log('PASS: browser filters, PR evidence, review samples, retry queue, Slack request sources, configuration transfer, and update log');
 } finally {
   socket?.close();

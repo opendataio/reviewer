@@ -1,4 +1,9 @@
 const phrases = {
+  '离线实例':'Offline instances','选择实例':'Select instance','全选离线':'Select all offline','清空选择':'Clear selection',
+  '清理所选':'Clean selected','已清理离线记录':'Offline records removed',
+  '离线记录仅保留最近 2 天。清理只移除记录，不停止任何服务。':'Offline records are retained for 2 days. Cleanup removes records without stopping services.',
+  '当前没有在线实例。':'No instances are currently online.','最近两天没有离线实例。':'No offline instances in the past 2 days.',
+
   '必需 CI 失败':'Required CI failed',
   '必需 CI 进行中':'Required CI pending',
   '必需 CI 已通过':'Required CI passed',

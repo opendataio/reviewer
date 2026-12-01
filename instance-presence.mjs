@@ -1,3 +1,4 @@
+import { instanceCleanupIDs } from './instance-policy.mjs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync } from 'node:fs';
@@ -5,7 +6,6 @@ import { hostname } from 'node:os';
 import { mongoControl, stateDir, storage, storageFailure } from './store.mjs';
 
 const heartbeatInterval=5000;
-const offlineAfter=20_000;
 const hash=value=>createHash('sha256').update(value).digest('hex');
 
 function machineIdentity(name) {
@@ -26,7 +26,7 @@ function machineIdentity(name) {
 
 export function instancePresence({mode,port,version}) {
   const unavailable={available:false,instances:[],machineCount:0,onlineMachineCount:0,onlineInstanceCount:0};
-  if (storage!=='mongodb') return {start(){},snapshot:async()=>({...unavailable,reason:'sqlite'})};
+  if (storage!=='mongodb') return {start(){},cleanup:async()=>{throw Error('实例清理需要 MongoDB');},snapshot:async()=>({...unavailable,reason:'sqlite'})};
 
   const machine=hostname();
   const machineId=hash(process.platform+'\0'+machineIdentity(machine));
@@ -51,9 +51,12 @@ export function instancePresence({mode,port,version}) {
       void beat();
       setInterval(()=>void beat(),heartbeatInterval).unref();
     },
+    async cleanup(ids) {
+      return mongoControl('cleanup-instances',{ids:instanceCleanupIDs(ids),currentId:id});
+    },
     async snapshot() {
       try {
-        const {instances}=await mongoControl('list-instances',{offlineAfter});
+        const {instances}=await mongoControl('list-instances',{});
         const online=instances.filter(row=>row.online);
         return {available:true,currentId:id,instances,
           machineCount:new Set(instances.map(row=>row.machineId)).size,

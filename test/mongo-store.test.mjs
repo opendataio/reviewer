@@ -178,6 +178,29 @@ test('SQLite default and MongoDB persistence, ordering, rollback, and failed wri
     assert.equal((await adminRequest('publish',{})).status,400);
     assert.equal((await adminRequest('connection-save',{app:'slack'})).status,400);
     await adminRequest('diagnostic',{path:'public/app.js',error:'fixture error'});
+    const registry=client.db('reviewer').collection('instances');
+    const expiredId='a'.repeat(64),offlineId='b'.repeat(64),revivedId='c'.repeat(64);
+    const sample={machine:'Offline fixture',machineId:'fixture-machine',mode:'reviewer',platform:'darwin',port:1234,pid:1};
+    await registry.insertMany([
+      {_id:expiredId,...sample,lastHeartbeat:new Date(Date.now()-49*3600000)},
+      {_id:offlineId,...sample,lastHeartbeat:new Date(Date.now()-24*3600000)},
+      {_id:revivedId,...sample,lastHeartbeat:new Date(Date.now()-30000)},
+    ]);
+    const retained=(await stateAt(adminBase)).deployments.instances;
+    assert.ok(!retained.some(row=>row.id===expiredId));
+    assert.equal(await registry.countDocuments({_id:expiredId}),0);
+    assert.ok(retained.some(row=>row.id===offlineId && !row.online));
+    assert.equal((await adminRequest('instance-cleanup',{ids:['invalid']})).status,400);
+    assert.equal((await adminRequest('instance-cleanup',{ids:[]})).status,400);
+    // A stale selected row has recovered since it was shown. Server time wins.
+    await registry.updateOne({_id:revivedId},{$currentDate:{lastHeartbeat:true}});
+    const cleaned=await adminRequest('instance-cleanup',{ids:[offlineId,revivedId,adminPresence.id]});
+    assert.equal(cleaned.status,200);
+    assert.equal((await cleaned.json()).deleted,1);
+    assert.equal(await registry.countDocuments({_id:offlineId}),0);
+    assert.equal(await registry.countDocuments({_id:revivedId}),1);
+    assert.equal(await registry.countDocuments({_id:adminPresence.id}),1);
+    await registry.deleteOne({_id:revivedId});
     const rule=await submit('rule-save',{category:'Style',text:'Use a concise question.'});
     assert.equal((await commands.findOne({_id:rule})).status,'pending');
     assert.deepEqual(await records.find().sort({sequence:1}).toArray(),beforeAdmin);

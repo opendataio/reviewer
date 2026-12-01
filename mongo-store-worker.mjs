@@ -1,3 +1,4 @@
+import { instanceOfflineAfter, instanceRetention, instanceCleanupIDs } from './instance-policy.mjs';
 import { workerData } from 'node:worker_threads';
 import { randomUUID } from 'node:crypto';
 
@@ -62,10 +63,16 @@ async function controlRequest(action,input) {
     await instances.updateOne({_id:id},{$set:identity,$currentDate:{lastHeartbeat:true}},{upsert:true});
     return {};
   }
+  if (action==='cleanup-instances') {
+    const ids=instanceCleanupIDs(input.ids).filter(id=>id!==input.currentId);
+    const result=await instances.deleteMany({_id:{$in:ids},$expr:{$lt:['$lastHeartbeat',{$subtract:['$$NOW',instanceOfflineAfter]}]}});
+    return {deleted:result.deletedCount};
+  }
   if (action==='list-instances') {
+    await instances.deleteMany({$expr:{$lt:['$lastHeartbeat',{$subtract:['$$NOW',instanceRetention]}]}});
     const documents=await instances.aggregate([
       {$project:{_id:0,id:'$_id',machineId:1,machine:1,mode:1,port:1,version:1,pid:1,platform:1,
-        startedAt:1,lastHeartbeat:1,online:{$gte:['$lastHeartbeat',{$subtract:['$$NOW',input.offlineAfter]}]}}},
+        startedAt:1,lastHeartbeat:1,online:{$gte:['$lastHeartbeat',{$subtract:['$$NOW',instanceOfflineAfter]}]}}},
       {$sort:{online:-1,machine:1,mode:1,port:1}},
     ]).toArray();
     return {instances:documents};

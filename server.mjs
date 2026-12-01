@@ -494,6 +494,7 @@ async function handleRequest(req, res, remote) {
     if (remote && ['/api/review-day-report-receipt','/api/ci-jira-receipt','/api/slack-replay'].includes(url.pathname)) return send(res,403,{error:'仅允许本机入口'});
     const action=url.pathname.slice(5);
     const input=await body(req,['config-preview','config-import','config-backup-save'].includes(action)?configTransferLimit:undefined);
+    if (action==='instance-cleanup') return send(res,200,await presence.cleanup(input.ids));
     if (adminMode) {
       if (action==='diagnostic' || action==='preferences') return send(res,200,{ok:true});
       if (action==='admin-command-status') return send(res,200,await adminCommandStatus(input.id));

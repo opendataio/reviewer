@@ -596,6 +596,7 @@ function updatesPage() {
     <section class="panel"><div class="panel-heading"><h2>最近提交</h2></div>
     ${rows?`<ol class="timeline update-log">${rows}</ol>`:'<p class="empty">当前部署没有提交记录。</p>'}</section>`;
 }
+const selectedInstances=new Set();
 function deploymentsPage() {
   const info=state.deployments;
   const heading=hero('部署实例','显示连接同一 MongoDB 的 Reviewer 服务。每 5 秒上报一次心跳，超过 20 秒未上报即视为离线。');
@@ -606,11 +607,14 @@ function deploymentsPage() {
   const heartbeatTime=value=>value && Number.isFinite(Date.parse(value))?
     `<time datetime="${escape(value)}" data-no-translate>${escape(commitTime(value))}</time>`:'—';
   const platform={darwin:'macOS',linux:'Linux',win32:'Windows'};
-  const rows=info.instances.map(row=>{
+  const offline=info.instances.filter(row=>!row.online);
+  const allowed=new Set(offline.map(row=>row.id));
+  for (const id of selectedInstances) if (!allowed.has(id)) selectedInstances.delete(id);
+  const rows=items=>items.map(row=>{
     const current=row.id===info.currentId;
     const isAdmin=row.mode==='admin';
     return `<tr data-instance-id="${escape(row.id)}">
-      <td><strong data-no-translate>${escape(row.machine)}</strong>${current?' <span class="chip watching">当前实例</span>':''}
+      <td>${!row.online?`<label class="check"><input type="checkbox" data-instance-select="${escape(row.id)}" ${selectedInstances.has(row.id)?'checked':''} aria-label="${escape(translate('选择实例')+' '+row.machine+' PID '+row.pid)}"></label>`:''}<strong data-no-translate>${escape(row.machine)}</strong>${current?' <span class="chip watching">当前实例</span>':''}
         <div class="pr-meta">${escape(platform[row.platform] || row.platform)} · PID ${escape(row.pid)} · ${escape(row.port)}</div></td>
       <td><span class="chip ${isAdmin?'queued':'watching'}">${isAdmin?'管理员':'执行端'}</span></td>
       <td><span class="chip ${row.online?'watching':'paused'}">${row.online?'在线':'离线'}</span></td>
@@ -624,12 +628,19 @@ function deploymentsPage() {
     ['在线实例',info.onlineInstanceCount],['已登记实例',info.instances.length],
   ];
   return heading+`<div class="metrics">${counts.map(([label,value])=>`<div class="metric"><span>${label}</span><strong>${value}</strong></div>`).join('')}</div>
-    <section class="panel"><div class="panel-heading"><h2>实例列表</h2></div>
-      ${rows?`<div class="table-wrap"><table class="instance-table"><thead><tr>
-        <th scope="col">机器</th><th scope="col">角色</th><th scope="col">状态</th>
-        <th scope="col">上次心跳</th><th scope="col">启动时间</th><th scope="col">版本</th>
-      </tr></thead><tbody>${rows}</tbody></table></div>`:'<p class="empty">还没有收到实例心跳。</p>'}
-    </section>`;
+    <div class="instance-columns">${[true,false].map(online=>{
+      const items=info.instances.filter(row=>row.online===online);
+      return `<section class="panel" data-instance-group="${online?'online':'offline'}"><div class="panel-heading"><h2>${online?'在线实例':'离线实例'} · ${items.length}</h2></div>
+        ${online?'':`<p class="description">离线记录仅保留最近 2 天。清理只移除记录，不停止任何服务。</p>
+          <div class="actions">${action('全选离线','instances-select-all')}${action('清空选择','instances-select-none')}
+          <button class="button" data-action="instances-cleanup" ${selectedInstances.size?'':'disabled'}>${translate('清理所选')} (${selectedInstances.size})</button></div>`}
+        ${items.length?`<div class="table-wrap"><table class="instance-table"><thead><tr>
+          <th scope="col">机器</th><th scope="col">角色</th><th scope="col">状态</th>
+          <th scope="col">上次心跳</th><th scope="col">启动时间</th><th scope="col">版本</th>
+        </tr></thead><tbody>${rows(items)}</tbody></table></div>`:`<p class="empty">${online?'当前没有在线实例。':'最近两天没有离线实例。'}</p>`}
+      </section>`;
+    }).join('')}</div>`;
+
 }
 function activity() {
   const intake=state.intake.map(item=>`<li><time>${when(item.at)}</time><div>${escape(item.repo+'#'+item.number+' · '+item.label+' · '+item.reason)}${item.actor?' · @'+escape(item.actor):''}</div></li>`).join('');
@@ -1537,6 +1548,18 @@ document.addEventListener('click', async event => {
   }
   if (chosen) { leaveLinkedSearch();filter=chosen; persistPreference({filter}); render(); return; }
   if (!name) return;
+  if (name==='instances-select-all' || name==='instances-select-none') {
+    selectedInstances.clear();
+    if (name==='instances-select-all') for (const row of state.deployments.instances.filter(row=>!row.online).slice(0,200)) selectedInstances.add(row.id);
+    render();return;
+  }
+  if (name==='instances-cleanup') {
+    const ids=[...selectedInstances].slice(0,200);
+    if (!ids.length) return;
+    const result=await request('instance-cleanup',{ids});
+    selectedInstances.clear();await refresh();
+    toast(translate('已清理离线记录')+' · '+result.deleted);return;
+  }
   if (name==='theme') { theme=theme==='dark'?'light':'dark';persistPreference({theme});display();return; }
   if (name==='language') { language=language==='en'?'zh':'en';persistPreference({language});display();return; }
   if (name==='project-edit') { editProject(id);return; }
@@ -1823,6 +1846,10 @@ function saveSettings(form,names) {
 
 document.addEventListener('change', event => {
   const field=event.target;
+  if (field.dataset.instanceSelect) {
+    if (field.checked && selectedInstances.size<200) selectedInstances.add(field.dataset.instanceSelect);else selectedInstances.delete(field.dataset.instanceSelect);
+    render();return;
+  }
   if (field.form?.matches('.config-selection')) updateConfigurationChoices(field.form);
   if (field.name==='repo' && field.form?.dataset.form==='ci-jira-settings') {
     const target=state.ciJiraTargets?.[field.value];
