@@ -291,3 +291,6 @@ th[aria-sort] .column-sort span { opacity:1; }
   .instance-label { display:none; }
 }
 [data-reviewer-mode=reviewer] .instance-label { display:none; }
+
+.pr-status { display:flex; flex-wrap:wrap; align-items:center; gap:5px; margin-top:5px; }
+.pr-status .pr-meta { flex-basis:100%; overflow-wrap:anywhere; }

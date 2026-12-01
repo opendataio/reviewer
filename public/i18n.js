@@ -1,4 +1,10 @@
 const phrases = {
+  '必需 CI 失败':'Required CI failed',
+  '必需 CI 进行中':'Required CI pending',
+  '必需 CI 已通过':'Required CI passed',
+  '无必需 CI':'No required CI',
+  '必需 CI 待核对':'Required CI unknown',
+
   '连接与登录':'Connection & sign-in',
   '部署实例':'Deployments','实例列表':'Instances','当前实例':'Current instance',
   '显示连接同一 MongoDB 的 Reviewer 服务。每 5 秒上报一次心跳，超过 20 秒未上报即视为离线。':'Reviewer services sharing this MongoDB database report every 5 seconds. An instance is offline after 20 seconds without a heartbeat.',

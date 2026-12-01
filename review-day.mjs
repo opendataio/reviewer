@@ -1,3 +1,5 @@
+import { requiredReviewDayCI } from './pr-status.mjs';
+export { requiredReviewDayCI } from './pr-status.mjs';
 import { createHash } from 'node:crypto';
 import { gh, parsePR, pull, viewer } from './github.mjs';
 import { ciPlan, fullLabelFor } from './author-policy.mjs';
@@ -14,8 +16,6 @@ const {days,lineLimit}=reviewDayPolicy;
 const windowMs = days * 86400000;
 const reviewerWindowMs = 7 * 86400000;
 const boardBucket = 'reviewDayBoard';
-const ciFailuresSet=new Set(['FAILURE','ERROR','TIMED_OUT','ACTION_REQUIRED','STARTUP_FAILURE','CANCELLED','STALE']);
-const ciPassingSet=new Set(['SUCCESS','NEUTRAL','SKIPPED']);
 const inFlight = new Set();
 const status = { running: false, discovering:false, error: '' };
 const assignedStatus = { running:false,error:'' };
@@ -61,15 +61,6 @@ export function authorFollowup(row, login) {
   return pending;
 }
 
-export function requiredReviewDayCI(rollup) {
-  const contexts=rollup?.contexts;
-  const required=(contexts?.nodes || []).filter(check=>check?.isRequired===true);
-  const result=check=>check.conclusion || check.state;
-  const failed=required.filter(check=>ciFailuresSet.has(result(check)));
-  const ci=failed.length?'failed':!contexts || contexts.pageInfo?.hasNextPage?'unknown':!required.length?'none':
-    required.some(check=>!ciPassingSet.has(result(check)))?'pending':'passed';
-  return {ci,ciFailures:[...new Set(failed.map(check=>check.name || check.context).filter(Boolean))]};
-}
 
 function localReviewTime(id) {
   const draft=get('draft',id);

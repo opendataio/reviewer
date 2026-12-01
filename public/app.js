@@ -74,6 +74,17 @@ const github = link => /^https:\/\/github\.com\//i.test(link || '') ? escape(lin
 const when = value => value ? new Date(value).toLocaleString(language==='en'?'en-US':'zh-CN',
   { timeZone:state?.quotaTimeZone,month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23' }) : '—';
 const chip = phase => `<span class="chip ${phase}">${phases[phase] || '读取中'}</span>`;
+function prStatusMarkup(pr) {
+  if (!pr || ['merged','closed'].includes(pr.phase)) return '';
+  const ci=pr.ciStatusHead===pr.head?pr.requiredCI?.ci:'unknown';
+  const labels={failed:['error','必需 CI 失败'],pending:['checking','必需 CI 进行中'],passed:['approved','必需 CI 已通过'],
+    none:['watching','无必需 CI'],unknown:['checking','必需 CI 待核对']};
+  const [kind,text]=labels[ci] || labels.unknown;
+  const failures=ci==='failed'?(pr.requiredCI?.ciFailures || []):[];
+  return `<div class="pr-status"><span class="chip ${kind}">${text}</span>${pr.autoMergeEnabled===true?
+    '<span class="chip watching">已开启自动合并</span>':''}${failures.length?`<div class="pr-meta">${failures.map(escape).join(' · ')}</div>`:''}</div>`;
+}
+
 const label = pr => pr.repo + '#' + pr.number;
 const ciPlanText={skip:'可跳过昂贵 CI',smoke:'保留 smoke',full:'需要完整验证',standard:'保留默认 CI'};
 function ciPlanMarkup(plan) {
@@ -444,7 +455,7 @@ function reviewHistory() {
     return `<tr data-review-id="${escape(item.id)}" ${searchAttributes({...current,...item})} class="review-history-row">
       <td><button class="link-button pr-title" data-action="detail" data-id="${escape(item.id)}">${escape(item.title || label(item))}</button>
       <div class="pr-meta">${escape(label(item))}</div>${requestSourceMarkup(item.id,'GitHub')}</td>
-      <td>${chip(item.phase)}</td>
+      <td>${chip(item.phase)}${prStatusMarkup(current)}</td>
       <td><div class="review-outcome"><span class="chip ${item.result==='draft'?'reviewer':item.result}">${results[item.result] || '已审查'}</span>
         ${item.approvalUrl && github(item.approvalUrl)?`<a href="${github(item.approvalUrl)}" target="_blank" rel="noreferrer">${item.approvalOrigin==='account-unmarked'?'看已有批准 ↗':'看批准 ↗'}</a>`:''}
         ${item.sentAt?action('查看 Reviewer 评论','reviewer-comments',item.id,'ghost'):''}
@@ -514,7 +525,7 @@ function queue() {
       extra:[slackSignal?.slackSource?.workspaceName,slackSignal?.slackSource?.channelName].filter(Boolean),
       ...(pr.phase==='draftPR'?{draft:true}:{})})}><td><button class="link-button pr-title" data-action="detail" data-id="${escape(pr.id)}">${escape(pr.title || label(pr))}</button>
       <div class="pr-meta">${escape(label(pr))}${pr.author ? ' · @'+escape(pr.author):''}</div></td>
-      <td>${retryAt || deferred.has(pr.id) || positions.has(pr.id)?`<span class="chip queued">${retryAt?filters.retrying:deferred.has(pr.id)?filters.deferred:'等待自动审查'}</span>`:chip(job?job.stage==='publish'?'publishing':'reviewing':pr.phase)}
+      <td>${retryAt || deferred.has(pr.id) || positions.has(pr.id)?`<span class="chip queued">${retryAt?filters.retrying:deferred.has(pr.id)?filters.deferred:'等待自动审查'}</span>`:chip(job?job.stage==='publish'?'publishing':'reviewing':pr.phase)}${prStatusMarkup(pr)}
       ${job?`<div class="pr-meta">开始于 ${when(job.startedAt)}</div>`:retryAt?`<div class="description">最早重试时间 · ${when(retryAt)}</div>`:pr.phase==='oversize'?`<div class="pr-meta">${pr.reviewScope?.lines ?? pr.changedLines} / ${state.config.autoReviewMaxLines} 行</div>`:''}</td><td>${escape(signal?.label || '—')}${slackSignal && slackSignal!==signal?`<div class="description">${escape(slackSignal.label)}</div>`:''}${slackRequestSource(slackSignal)}${quotaFree.has(pr.id)?`<div class="description">${priority}</div>`:''}</td><td>${when(pr.updated)}</td>
       <td><div class="row-actions">${action(hasDraft ? '查看草稿':'详情','detail',pr.id,'ghost')}${!job && ['queued','oversize','manualReview'].includes(pr.phase) && !state.manualPriority.includes(pr.id)?action('立即审查','generate-urgent',pr.id,'ghost'):''}${!['closed','merged','ignored','own','filtered','old'].includes(pr.phase) ? action(pr.paused?'恢复':'暂停','pause',pr.id) : ''}</div></td></tr>`;
   }).join('');
@@ -1185,10 +1196,10 @@ function approvalsPage() {
   const items=state.approvals.filter(matchesProject);
   sortTable(items,'approvals',{pr:item=>item.title || label(item),updated:item=>item.checked});
   const rows=items.map(item=>`<tr><td><button class="link-button pr-title" data-action="approval-detail" data-id="${escape(item.id)}">${escape(item.title || label(item))}</button>
-    <div class="pr-meta">${escape(label(item))}</div>${requestSourceMarkup(item.id,'GitHub')}</td><td>${when(item.checked)}</td><td>${action('查看双语总结','approval-detail',item.id)}</td></tr>`).join('');
+    <div class="pr-meta">${escape(label(item))}</div>${requestSourceMarkup(item.id,'GitHub')}</td><td>${prStatusMarkup(state.pullRequests.find(pr=>pr.id===item.id) || {...item,phase:'approved'})}</td><td>${when(item.checked)}</td><td>${action('查看双语总结','approval-detail',item.id)}</td></tr>`).join('');
   return hero('批准总结','批准后自动整理背景、修改方式和验证证据。')+
     `<section class="panel"><div class="panel-heading"><h2>已生成的总结</h2></div>
-    ${rows?`<div class="table-wrap"><table><thead><tr>${tableHeader('approvals','pr','Pull request')}${tableHeader('approvals','updated','总结更新时间')}<th scope="col">操作</th></tr></thead>
+    ${rows?`<div class="table-wrap"><table><thead><tr>${tableHeader('approvals','pr','Pull request')}<th scope="col">当前状态</th>${tableHeader('approvals','updated','总结更新时间')}<th scope="col">操作</th></tr></thead>
     <tbody>${rows}</tbody></table></div>`:'<p class="empty">批准后会自动生成总结。</p>'}</section>`;
 }
 const incidentKinds={all:'全部',flaky:'疑似 Flaky',failure:'测试或构建失败',unknown:'原因待确认'};
@@ -1329,7 +1340,7 @@ function approvalDetail(id) {
   if (!item) return;
   const link=github(item.url);
   openDrawer(item.title,(link?`<a href="${link}" target="_blank" rel="noreferrer">${escape(label(item))} ↗</a>`:'')+
-    requestSourceMarkup(id,'GitHub'),summaryMarkup(item),chip('approved'));
+    requestSourceMarkup(id,'GitHub'),summaryMarkup(item),chip('approved')+prStatusMarkup(state.pullRequests.find(pr=>pr.id===id) || {...item,phase:'approved'}));
   if (Object.hasOwn(item,'reviewEvidence')) void updateApprovalReviewDrawer(id).catch(error=>toast(error.message));
 }
 function connectionGuide(name) {
@@ -1459,7 +1470,7 @@ function detail(key) {
     ${slackRequestSource(pr.triggers.findLast(signal=>signal.kind==='slack') || pr.intake)}
     ${Number.isSafeInteger(pr.changedLines)?`<p class="description">改动行数 ${pr.changedLines}${pr.reviewScope && pr.reviewScope.lines!==pr.changedLines?` · 计入自动审查范围 ${pr.reviewScope.lines}`:''} · 自动审查上限 ${state.config.autoReviewMaxLines}</p>`:''}
     ${reviewed?publishedCommentsSection('Reviewer 已发布的评论'):''}
-    ${form}${summaryMarkup(state.approvals.find(x=>x.id===key))}`,chip(pr.phase));
+    ${form}${summaryMarkup(state.approvals.find(x=>x.id===key))}`,chip(pr.phase)+prStatusMarkup(pr));
   if (reviewed) loadPublishedComments(key);
 }
 function publishedCommentsSection(title) {

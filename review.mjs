@@ -346,7 +346,15 @@ async function refresh(target, notices = [], discover = false, metadata) {
   if (trackingPaused() || old()?.paused || !allowed(target.repo)) return;
   const info = { title: data.title, author, repo: data.base.repo.full_name, number: data.number,
     url: data.html_url, head: data.head.sha, private: data.base.repo.private, githubState:data.state,merged:data.merged===true,
-    changedLines:changedLines(data),reviewScope:null,baseTip:data.baseTip,ciRollup:data.ciRollup };
+    changedLines:changedLines(data),reviewScope:null,baseTip:data.baseTip,ciRollup:data.ciRollup,
+    requiredCI:data.requiredCI,ciStatusHead:data.head.sha,
+    autoMergeEnabled:data.autoMergeEnabled ?? (Object.hasOwn(data,'auto_merge')?Boolean(data.auto_merge):undefined) };
+  if (!info.requiredCI && data.state==='open' && trackingTrigger(before)) {
+    const required=await requiredCheckState({...target,head:info.head});
+    info.requiredCI={ci:required?required.checks.some(check=>['fail','cancel'].includes(check.bucket))?'failed':
+      required.state==='ready'?(required.checks.length?'passed':'none'):'pending':'unknown',
+      ciFailures:required?.checks.filter(check=>['fail','cancel'].includes(check.bucket)).map(check=>check.name) || []};
+  }
   let phase = blocked(author) ? 'ignored' : data.state !== 'open' ? (data.merged?'merged':'closed') :
     data.draft ? 'draftPR' : data.base.repo.private && !settings().private ? 'private' : '';
   if (same(author, status.login)) phase = 'own';
@@ -368,9 +376,12 @@ async function refresh(target, notices = [], discover = false, metadata) {
     if (source?.paused || !allowed(target.repo)) return;
   }
   if (source?.head===info.head && (source.changedLines!==info.changedLines || source.baseTip!==info.baseTip ||
-      source.ciRollup!==info.ciRollup || JSON.stringify(source.reviewScope ?? null)!==JSON.stringify(info.reviewScope))) {
+      source.ciRollup!==info.ciRollup || source.autoMergeEnabled!==info.autoMergeEnabled ||
+      JSON.stringify(source.requiredCI)!==JSON.stringify(info.requiredCI) || source.ciStatusHead!==info.ciStatusHead ||
+      JSON.stringify(source.reviewScope ?? null)!==JSON.stringify(info.reviewScope))) {
     put('pr',key,{...source,changedLines:info.changedLines ?? source.changedLines,reviewScope:info.reviewScope,
-      baseTip:info.baseTip ?? source.baseTip,ciRollup:info.ciRollup});
+      baseTip:info.baseTip ?? source.baseTip,ciRollup:info.ciRollup,requiredCI:info.requiredCI,
+      ciStatusHead:info.ciStatusHead,autoMergeEnabled:info.autoMergeEnabled});
   }
   if (await resumeCIReview(source,info)) { void nextReview(); return; }
   const externalMention = discover || notices.length > 0 || get('groupMentionWait',key);

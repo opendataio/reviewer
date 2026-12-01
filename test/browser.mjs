@@ -492,6 +492,28 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   assert.equal(settings().mode,config.defaults.mode);
   assert.equal(settings().scan,config.defaults.scan);
   assert.equal(settings().codexModel,config.defaults.codexModel);
+  const statusId=queuePR(6362,'Approved with required CI failure',0);
+  put('pr',statusId,{...get('pr',statusId),phase:'approved',approved:true,head:'current-head',ciStatusHead:'current-head',
+    requiredCI:{ci:'failed',ciFailures:['buildkite/k3-multiprocess-test']},autoMergeEnabled:true});
+  put('reviewHistory',statusId,{id:statusId,repo,number:6362,title:'Approved with required CI failure',reviewedAt:at,result:'approved'});
+  await evaluate("fixtureRefresh(); document.querySelector('[data-tab=queue]').click()");
+  await evaluate("document.querySelector('[data-filter=all]').click(); const search=document.querySelector('#queue-search'); search.value=''; search.dispatchEvent(new Event('input',{bubbles:true}))");
+  const statusRow=()=>evaluate("Array.from(document.querySelectorAll('tbody tr')).find(row=>row.textContent.includes('Approved with required CI failure'))?.textContent");
+  await until(()=>statusRow().then(text=>text?.includes('Required CI failed')));
+  assert.match(await statusRow(),/Approved[\s\S]*Required CI failed[\s\S]*Auto-merge enabled[\s\S]*buildkite\/k3-multiprocess-test/);
+  await evaluate(`document.querySelector('[data-action=detail][data-id="${statusId}"]').click()`);
+  assert.match(await evaluate("document.querySelector('#detail').textContent"),/Required CI failed[\s\S]*Auto-merge enabled/);
+  await evaluate("document.querySelector('#detail').close(); document.querySelector('nav [data-action=show-reviewed]').click()");
+  await until(()=>statusRow().then(text=>text?.includes('Required CI failed')));
+  assert.match(await statusRow(),/Auto-merge enabled/);
+  put('pr',statusId,{...get('pr',statusId),requiredCI:{ci:'passed',ciFailures:[]},autoMergeEnabled:false});
+  await evaluate('fixtureRefresh()');
+  await until(()=>statusRow().then(text=>text?.includes('Required CI passed')));
+  assert.doesNotMatch(await statusRow(),/Required CI failed|Auto-merge enabled/);
+  put('pr',statusId,{...get('pr',statusId),head:'new-head'});
+  await evaluate('fixtureRefresh()');
+  await until(()=>statusRow().then(text=>text?.includes('Required CI unknown')));
+  assert.doesNotMatch(await statusRow(),/Required CI passed/);
   await evaluate(`(() => {
     const original=window.fetch;
     window.fetch=async (url,options)=>{
