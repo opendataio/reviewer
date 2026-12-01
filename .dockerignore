@@ -1,0 +1,11 @@
+**
+# Only runtime source and assets enter the image, including when secrets use a custom directory.
+!*.mjs
+!package.json
+!package-lock.json
+!config.example.json
+!public/
+!public/**
+!schemas/
+!schemas/**
+!.reviewer-version.json

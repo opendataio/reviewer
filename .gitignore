@@ -11,4 +11,8 @@ connections.env
 *.db-*
 *.log
 node_modules/
+cloud-secrets/
+cloud.env
+data/
+.reviewer-cloud/
 .DS_Store

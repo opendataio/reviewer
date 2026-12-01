@@ -99,6 +99,12 @@ async function request(path, data) {
     headers:{'Content-Type':'application/json','x-reviewer-token':state.nonce},body:JSON.stringify(data)};
   const response = await fetch('/api/' + path, options);
   const result = await response.json();
+  const cloudLink=document.querySelector('#cloud-account');
+  if (cloudLink && response.headers.get('x-reviewer-cloud')==='1') cloudLink.hidden=false;
+  if (result.loginRequired || result.databaseSetup) {
+    location.replace('/admin/');
+    throw Error(result.error);
+  }
   if (!response.ok) throw Error(result.error);
   if (response.status===202 && result.commandId) {
     for (let attempt=0;attempt<24;attempt++) {

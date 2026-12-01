@@ -1,0 +1,41 @@
+services:
+  admin:
+    build:
+      context: .
+      dockerfile: Dockerfile.cloud
+    init: true
+    restart: unless-stopped
+    environment:
+      REVIEWER_PUBLIC_ORIGIN: https://${REVIEWER_DOMAIN:?Set REVIEWER_DOMAIN in cloud.env}
+      REVIEWER_ADMIN_USERNAME: ${REVIEWER_ADMIN_USERNAME:-admin}
+      REVIEWER_ADMIN_PASSWORD_HASH_FILE: /run/reviewer-secrets/password-hash
+      REVIEWER_CLOUD_KEY_FILE: /run/reviewer-secrets/encryption-key
+    volumes:
+      - ./data:/data
+      - ./cloud-secrets:/run/reviewer-secrets:ro
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # Only Caddy can reach the cloud entry point; the administrator child binds loopback.
+    expose:
+      - "8080"
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    environment:
+      REVIEWER_DOMAIN: ${REVIEWER_DOMAIN:?Set REVIEWER_DOMAIN in cloud.env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile.cloud:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+volumes:
+  caddy_data:
+  caddy_config:
