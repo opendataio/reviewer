@@ -519,6 +519,14 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   assert.match(await evaluate("document.querySelector('[data-instance-id=fixture-admin]').innerText"),/Admin Mac.*Current instance[\s\S]*Administrator[\s\S]*Online/);
   assert.match(await evaluate("document.querySelector('[data-instance-id=fixture-worker]').innerText"),/Worker Mac[\s\S]*Worker[\s\S]*Offline/);
   assert.match(await evaluate("document.querySelector('[data-instance-id=fixture-admin] time').textContent"),/00:32:10.*GMT\+8/);
+  await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('.instance-table tbody tr')).display"),'grid');
+  assert.equal(await evaluate("document.querySelector('[data-instance-id=fixture-admin] .instance-label').innerText"),'Last heartbeat');
+  assert.equal(await evaluate("document.documentElement.scrollWidth<=innerWidth"),true);
+  await evaluate("document.querySelector('[data-tab=queue]').click()");
+  await until(()=>evaluate("document.querySelector('.queue-table tbody tr')"));
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('.queue-table tbody tr')).display"),'grid');
+  assert.equal(await evaluate("document.querySelector('#tracking-toggle').getBoundingClientRect().height>=44"),true);
   console.log('PASS: browser filters, PR evidence, review samples, retry queue, Slack request sources, configuration transfer, and update log');
 } finally {
   socket?.close();

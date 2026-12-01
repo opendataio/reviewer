@@ -113,3 +113,8 @@ With a compatible `mongod` on `PATH`, OpenSSL supporting `-addext`, Node 24+, an
 ```
 
 If using MongoDB 8.0 in Docker, first check the container's kernel with `docker run --rm --entrypoint uname mongo:8.0 -r`. On Docker Desktop with Linux `7.0.12-linuxkit`, MongoDB 8.0.38 refuses to start because of the [MongoDB kernel compatibility issue](https://www.mongodb.com/docs/manual/release-notes/8.0/). Use a compatible test host, a native macOS MongoDB build, or a supported MongoDB/kernel combination; do not disable TLS or mistake a database startup failure for an application failure.
+
+
+### Install on Android
+
+Open the administrator HTTPS address in Chrome and sign in. In Chrome's menu, choose **Install app** or **Install and create shortcut** to add Reviewer to your home screen. The installed app opens the existing workspace and uses the same session and MongoDB connection. PR queue and deployment rows show as cards on narrow screens.

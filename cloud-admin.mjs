@@ -6,9 +6,12 @@ import {credentialStore, loginLimiter, passwordVerifier, sessions} from './cloud
 import {databaseController, validateMongoURI} from './cloud-runtime.mjs';
 
 const assets=new Map([
-  ['/admin/',['cloud-admin.html','text/html']],
-  ['/admin/app.js',['cloud-admin.js','text/javascript']],
-  ['/admin/style.css',['cloud-admin.css','text/css']],
+  ['/admin/',['cloud-admin.html','text/html; charset=utf-8']],
+  ['/admin/app.js',['cloud-admin.js','text/javascript; charset=utf-8']],
+  ['/admin/style.css',['cloud-admin.css','text/css; charset=utf-8']],
+  ['/admin/manifest.webmanifest',['cloud-admin.webmanifest','application/manifest+json']],
+  ['/admin/icon-192.png',['cloud-admin-192.png','image/png']],
+  ['/admin/icon-512.png',['cloud-admin-512.png','image/png']],
 ]);
 const json=(res,code,value)=>{res.writeHead(code,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(value));};
 const redirect=(res,path)=>{res.writeHead(303,{Location:path});res.end();};
@@ -83,7 +86,7 @@ export function createCloudServer({publicOrigin,username,verify,database,session
     }
     if (assets.has(url.pathname) && req.method==='GET') {
       const [name,type]=assets.get(url.pathname);
-      res.writeHead(200,{'Content-Type':type+'; charset=utf-8'});
+      res.writeHead(200,{'Content-Type':type});
       return res.end(await readFile(new URL('public/'+name,import.meta.url)));
     }
     if (url.pathname==='/admin' && req.method==='GET') return redirect(res,'/admin/');

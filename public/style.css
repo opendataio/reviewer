@@ -257,3 +257,37 @@ th[aria-sort] .column-sort span { opacity:1; }
 .config-selection legend { font-weight:650; margin-bottom:6px; }
 .config-selection .check { overflow-wrap:anywhere; }
 .config-preview { white-space:pre-wrap; overflow-wrap:anywhere; max-height:45vh; overflow:auto; }
+
+@media (max-width:725px) {
+  [data-reviewer-mode=admin] nav button { min-height:44px; padding-inline:12px; }
+  [data-reviewer-mode=admin] nav :is([data-tab=queue],[data-tab=profile],[data-tab=deployments],[data-tab=settings]) { order:-1; }
+  [data-reviewer-mode=admin] .top { flex-wrap:wrap; }
+  [data-reviewer-mode=admin] .button { min-height:44px; }
+  [data-reviewer-mode=admin] :is(input:not([type=checkbox]),textarea,select) { font-size:16px; min-height:44px; }
+  [data-reviewer-mode=admin] .workspace-meta .service-mode { order:-1; padding:5px 9px; font-size:13px; }
+  [data-reviewer-mode=admin] .hero { align-items:start; flex-wrap:wrap; }
+  [data-reviewer-mode=admin] .hero h1 { font-size:26px; }
+  [data-reviewer-mode=admin] :is(.queue-table,.instance-table) { display:block; min-width:0; }
+  [data-reviewer-mode=admin] :is(.queue-table,.instance-table) :is(tbody,thead) { display:block; }
+  [data-reviewer-mode=admin] :is(.queue-table,.instance-table) tbody tr {
+    display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 12px;
+    padding:14px; border-top:1px solid var(--line);
+  }
+  [data-reviewer-mode=admin] :is(.queue-table,.instance-table) :is(th,td) {
+    width:auto; padding:0; border:0; overflow-wrap:anywhere;
+  }
+  [data-reviewer-mode=admin] :is(.queue-table,.instance-table) td:first-child,
+  [data-reviewer-mode=admin] .queue-table td:last-child { grid-column:1 / -1; }
+  [data-reviewer-mode=admin] .queue-table thead tr { display:flex; flex-wrap:wrap; gap:0 10px; padding:0 14px; }
+  [data-reviewer-mode=admin] .queue-table th { background:none; }
+  [data-reviewer-mode=admin] .queue-table th:last-child { display:none; }
+  [data-reviewer-mode=admin] .queue-table th button { min-height:44px; }
+  [data-reviewer-mode=admin] .instance-table thead { position:absolute; overflow:hidden; clip-path:inset(50%); width:1px; height:1px; }
+  [data-reviewer-mode=admin] .instance-table time { white-space:normal; }
+  [data-reviewer-mode=admin] .instance-table td .instance-label { display:block; color:var(--muted); font-size:11px; margin-bottom:3px; }
+}
+
+@media (min-width:726px) {
+  .instance-label { display:none; }
+}
+[data-reviewer-mode=reviewer] .instance-label { display:none; }

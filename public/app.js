@@ -100,7 +100,13 @@ async function request(path, data) {
   const response = await fetch('/api/' + path, options);
   const result = await response.json();
   const cloudLink=document.querySelector('#cloud-account');
-  if (cloudLink && response.headers.get('x-reviewer-cloud')==='1') cloudLink.hidden=false;
+  if (cloudLink?.hidden && response.headers.get('x-reviewer-cloud')==='1') {
+    cloudLink.hidden=false;
+    const manifest=document.createElement('link');
+    manifest.rel='manifest';
+    manifest.href='/admin/manifest.webmanifest';
+    document.head.append(manifest);
+  }
   if (result.loginRequired || result.databaseSetup) {
     location.replace('/admin/');
     throw Error(result.error);
@@ -526,7 +532,7 @@ function queue() {
     (status.githubError || status.modelError ? `<div class="notice">${escape([status.githubError,status.modelError].filter(Boolean).join(' · '))}</div>`:'') +
     `<section class="panel"><div class="panel-heading"><h2>${filter==='all'?'跟进列表':filters[filter]}</h2><div class="queue-tools">${tableSorts.queue?.key?action('恢复队列顺序','table-sort-reset','queue'):''}${toolsMarkup()}<select id="filter" aria-label="筛选状态">
     ${Object.entries(filters).map(([key,name])=>`<option value="${key}" ${key===filter?'selected':''}>${name}</option>`).join('')}</select></div></div>
-    ${rows ? `<div class="table-wrap"><table><thead><tr>${tableHeader('queue','pr','Pull request')}${tableHeader('queue','status','状态')}${tableHeader('queue','trigger','最近触发')}${tableHeader('queue','updated','入队时间')}<th scope="col">操作</th></tr></thead><tbody>${rows}</tbody></table></div>` :
+    ${rows ? `<div class="table-wrap"><table class="queue-table"><thead><tr>${tableHeader('queue','pr','Pull request')}${tableHeader('queue','status','状态')}${tableHeader('queue','trigger','最近触发')}${tableHeader('queue','updated','入队时间')}<th scope="col">操作</th></tr></thead><tbody>${rows}</tbody></table></div>` :
     '<p class="empty">这个筛选下还没有 PR。</p>'}</section>
     <p class="sync-note">${config.scan ? 'GitHub 同步 · '+when(status.lastPoll) : '后台跟进已暂停'}</p>`;
 }
@@ -597,7 +603,8 @@ function deploymentsPage() {
         <div class="pr-meta">${escape(platform[row.platform] || row.platform)} · PID ${escape(row.pid)} · ${escape(row.port)}</div></td>
       <td><span class="chip ${isAdmin?'queued':'watching'}">${isAdmin?'管理员':'执行端'}</span></td>
       <td><span class="chip ${row.online?'watching':'paused'}">${row.online?'在线':'离线'}</span></td>
-      <td>${heartbeatTime(row.lastHeartbeat)}</td><td>${heartbeatTime(row.startedAt)}</td>
+      <td><span class="instance-label" aria-hidden="true">上次心跳</span>${heartbeatTime(row.lastHeartbeat)}</td>
+      <td><span class="instance-label" aria-hidden="true">启动时间</span>${heartbeatTime(row.startedAt)}</td>
       <td>${row.version?.commit?`<code title="${escape(row.version.commit)}">${escape(row.version.commit.slice(0,12))}</code>`:'—'}</td>
     </tr>`;
   }).join('');

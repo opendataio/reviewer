@@ -63,6 +63,19 @@ try {
   await send('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
   await send('Page.navigate',{url:base+'/'});
   await until(()=>visible('#login'));
+  const manifestURL=await evaluate("document.querySelector('link[rel=manifest]').href");
+  const response=await fetch(manifestURL);
+  assert.equal(response.headers.get('content-type'),'application/manifest+json');
+  const manifest=await response.json();
+  assert.equal(manifest.display,'standalone');
+  assert.equal(manifest.start_url,'/');
+  for (const icon of manifest.icons) {
+    const image=await fetch(base+icon.src);
+    assert.equal(image.headers.get('content-type'),'image/png');
+    const bytes=Buffer.from(await image.arrayBuffer());
+    assert.equal(bytes.readUint32BE(16),Number(icon.sizes.split('x')[0]));
+    assert.equal(bytes.readUint32BE(20),Number(icon.sizes.split('x')[1]));
+  }
   await evaluate("localStorage.setItem('reviewer-cloud-language','en');location.reload()");
   await until(()=>evaluate("document.querySelector('#title')?.textContent==='Sign in to your workspace'"));
   assert.equal(await evaluate("document.querySelector('#password').type"),'password');
