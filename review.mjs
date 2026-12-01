@@ -649,7 +649,7 @@ async function generate(pr,epoch) {
   const signal = newestTrigger(pr);
   const request = reviewRequest(pr);
   const adminReview=signal?.adminReview===true;
-  const opts = adminReview?{...settings(),mode:'draft'}:settings();
+  const opts = settings();
   const activeProfile = profile();
   const head=await pull(pr.repo,pr.number);
   if (head.head.sha!==pr.head || head.state!=='open' || head.draft || !processable(statusFor(pr))) return;
@@ -740,7 +740,7 @@ async function generate(pr,epoch) {
   const resolutions=proposedResolutions(assessment,candidateThreads);
   const draft = { id: pr.id, version: crypto.randomUUID(), head: pr.head, trigger: signal.id, replyTo: blocker?null:request.replyTo,
     ...clean, approve, reason, resolutions, state: hasFeedback || approve || resolutions.length ? 'draft' : 'quiet', limited,
-    mergeConflict,failedRequired:required,at:time(),...(adminReview && {autoBlocked:true}),
+    mergeConflict,failedRequired:required,at:time(),
     ciValidation:files.length===head.changed_files ? ciPlan({...pr,baseRef:head.base.ref},
       files.flatMap(file=>[file.filename,file.previous_filename].filter(Boolean)),head.labels?.map(label=>label.name) || []) : null,
     reviewModel: opts.provider==='doubao' ? {id:process.env.ARK_MODEL} : {id:opts.codexModel,effort:opts.reasoningEffort} };
