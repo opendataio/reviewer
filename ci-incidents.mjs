@@ -81,6 +81,13 @@ async function context(target,checks) {
   return {pr,checks:currentChecks,files};
 }
 
+function retryAllowed(pr) {
+  const config=settings(),tracked=get('pr',pr.id);
+  return !trackingPaused() && !prTrackingPaused(pr.id) && config.scan && config.reviewMode==='running' && config.mode==='auto' &&
+    trackingTrigger(tracked) && currentOpen(tracked) && tracked.head===pr.head && projectAllowed(pr.repo,'review') &&
+    !config.ignore.some(login=>login.toLowerCase()===pr.author.toLowerCase());
+}
+
 export async function scanRequiredCI(target,{notify=true,force=false}={}) {
   const id=keyFor(target);
   if (scans.has(id)) return scans.get(id);
@@ -91,10 +98,10 @@ export async function scanRequiredCI(target,{notify=true,force=false}={}) {
     if (!result) return [];
     const {pr,checks,files}=result;
     const fingerprint=key(pr.head,pr.baseSha,checks);
-    const cached=!force && previous?.fingerprint===fingerprint && Date.now()-Date.parse(previous.checked)<30*60000;
+    const cached=!force && !previous?.findings?.some(item=>['retry','awaitRetry'].includes(item.conclusion?.action)) && previous?.fingerprint===fingerprint && Date.now()-Date.parse(previous.checked)<30*60000;
     const findings=cached?previous.findings:[...await reviewRequiredFailures(pr,checks.filter(check=>check.required!==false),files,
-      ()=>false),
-      ...await reviewRequiredFailures(pr,checks.filter(check=>check.required===false),files,()=>false)];
+      ()=>Boolean(notify && retryAllowed(pr))),
+      ...await reviewRequiredFailures(pr,checks.filter(check=>check.required===false),files,()=>Boolean(notify && retryAllowed(pr)))];
     const current=await pull(pr.repo,pr.number);
     if (trackingPaused() || prTrackingPaused(pr.id) || current.head.sha!==pr.head || current.state!=='open' || current.draft) return [];
     const observedAt=time();

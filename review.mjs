@@ -738,7 +738,7 @@ async function generate(pr,epoch) {
   if (!currentJob()) return;
   const mergeConflict=hasMergeConflict(head);
   const required=failures?.length ? await reviewRequiredFailures({...pr,baseRef:head.base.ref,baseSha:pr.baseTip || head.base.sha,
-    files:files.map(file=>file.filename)},failures,files,()=>false) : [];
+    files:files.map(file=>file.filename)},failures,files,()=>Boolean(currentJob()) && settings().mode==='auto' && settings().scan && settings().reviewMode==='running') : [];
   const blocker=blockerSummary(mergeConflict,required);
   context.pull.mergeConflict=mergeConflict;
   context.requiredFailures=required;
