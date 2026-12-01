@@ -186,7 +186,11 @@ test('SQLite default and MongoDB persistence, ordering, rollback, and failed wri
     await writeFile(config,JSON.stringify(workerConfig));
     await writeFile(join(state,'gh'),`#!${process.execPath}
 const args=process.argv.slice(2);
-if (args.includes('graphql')) console.log(JSON.stringify({data:{viewer:{login:'worker-fixture'}}}));
+if (args.includes('user')) console.log(JSON.stringify({login:'worker-fixture'}));
+else if (args.includes('repos/example/project/pulls/42/reviews'))
+  console.log(JSON.stringify({html_url:'https://github.com/example/project/pull/42#pullrequestreview-1',
+    state:'COMMENTED',commit_id:'fresh-head',submitted_at:new Date().toISOString()}));
+else if (args.includes('graphql')) console.log(JSON.stringify({data:{viewer:{login:'worker-fixture'}}}));
 else if (args.includes('repos/example/project/pulls/42')) console.log(JSON.stringify({
   number:42,title:'Manually requested PR',state:'open',draft:false,user:{login:'fixture-author'},
   base:{ref:'main',repo:{full_name:'example/project',private:false}},head:{sha:'fresh-head'},changed_files:1,
@@ -247,8 +251,26 @@ process.stdin.once('end',()=>console.log(JSON.stringify({
     await completed(await submit('generate',{id,urgent:true}));
     const generated=await until(async()=>(await stateAt(base))?.drafts[id]);
     assert.equal(generated.state,'draft');
-    assert.equal(generated.autoBlocked,true);
+    assert.notEqual(generated.autoBlocked,true);
     assert.match(generated.summary,/empty input/);
+    // Automatic mode cannot publish while scanning is disabled.
+    await completed(await submit('settings',{mode:'auto',confirmAuto:true,scan:false}));
+    await completed(await submit('generate',{id,urgent:true}));
+    const held=await until(async()=>{
+      const draft=(await stateAt(base))?.drafts[id];
+      return draft?.version!==generated.version && draft?.state==='draft'?draft:false;
+    });
+    assert.notEqual(held.autoBlocked,true);
+    await completed(await submit('settings',{scan:true}));
+    await until(async()=>(await stateAt(base))?.drafts[id]?.state==='sent');
+    // An explicit admin review must also publish its newly generated result.
+    await completed(await submit('generate',{id,urgent:true}));
+    const published=await until(async()=>{
+      const draft=(await stateAt(base))?.drafts[id];
+      return draft?.version!==held.version && draft?.state==='sent'?draft:false;
+    });
+    assert.match(published.commentUrl,/#pullrequestreview-1$/);
+    assert.notEqual(published.autoBlocked,true);
     await completed(await submit('pause',{id,paused:true}));
     assert.equal((await stateAt(adminBase)).pullRequests.find(pr=>pr.id===id).phase,'paused');
     assert.equal((await stateAt(base)).pullRequests.find(pr=>pr.id===id).phase,'paused');
