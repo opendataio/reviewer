@@ -19,6 +19,8 @@ Local SQLite mode runs without installing npm dependencies. Run `npm test` for a
 
 See the [product and architecture audit](docs/reviewer-audit.md) for the redesign plan and browser test instructions.
 
+For a hosted administrator console with browser sign-in, encrypted MongoDB configuration, and computer/phone access, see [Cloud administrator deployment](docs/cloud-admin.md). The cloud entry point is separate from local startup and never runs the execution service.
+
 **Assigned to me** tracks open pull requests assigned to your GitHub account in review-enabled projects. The table shows merge and close recommendations with their evidence. **Review now** requests priority review without using the daily quota. Merge and close decisions stay with you on GitHub.
 
 The PR lists accept filters such as `is:open ci:failed -is:draft` and `assignee:@me label:"needs review"`. Separate conditions with spaces to require all of them. The filter applies to the currently selected list and the metadata already available to that view.

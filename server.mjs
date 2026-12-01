@@ -34,6 +34,11 @@ const host = '127.0.0.1:' + port;
 const release = await deployedRelease();
 const version = release?.version ?? null;
 const serviceMode = adminMode?'admin':'reviewer';
+// A cloud gateway authenticates its private child even against other local processes.
+const internalToken=process.env.REVIEWER_INTERNAL_TOKEN;
+delete process.env.REVIEWER_INTERNAL_TOKEN;
+if (internalToken && (!adminMode || !/^[a-f0-9]{64}$/.test(internalToken)))
+  throw Error('Invalid private administrator configuration');
 const presence = instancePresence({mode:serviceMode,port,version});
 const nonce = randomBytes(24).toString('hex');
 const background = (task, ...args) => void runBackground(task.name, () => {
@@ -433,6 +438,8 @@ async function route(action, input, fromAdmin=false) {
 }
 
 async function handleRequest(req, res, remote) {
+  if (internalToken && req.headers['x-reviewer-internal-token']!==internalToken)
+    return send(res,403,{error:'Private administrator entry point'});
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
@@ -448,9 +455,14 @@ async function handleRequest(req, res, remote) {
   const url=URL.parse(req.url,origin);
   if (url?.origin!==origin) return send(res,403,{error:'请求来源无效'});
   const storageError=storageFailure();
-  if (req.method === 'GET' && url.pathname === '/health')
+  if (req.method === 'GET' && url.pathname === '/health') {
+    if (internalToken && url.searchParams.get('database')==='1') {
+      try {await refreshAdminStorage();}
+      catch {return send(res,503,{ok:false,error:'Database unavailable'});}
+    }
     return send(res,storageError ? 503 : 200,{ok:!storageError,pid:process.pid,version,storage,mode:serviceMode,
       ...(storageError && {error:storageError.message})});
+  }
   if (storageError && url.pathname.startsWith('/api/')) return send(res,503,{error:storageError.message});
   if (req.method === 'GET') {
     if (url.pathname === '/api/state') {
