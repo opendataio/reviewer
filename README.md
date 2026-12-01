@@ -194,3 +194,5 @@ On macOS, set `runtime.launchJob` to the service's LaunchAgent label if you want
 For private phone access with Tailscale Serve, configure `runtime.mobileServe` with the private HTTPS `origin`, authorized Tailscale `login`, and a separate loopback `port`. Point Serve at that proxy port. Both Reviewer listeners bind to loopback. Mobile write requests must come from the configured HTTPS origin. Keep the primary port local and use private Serve access.
 
 Reviewer waits for another person to reply before posting another comment in the same PR conversation or inline thread. New commits, CI changes, bot messages, and activity in other inline threads do not reset that turn. Empty approvals and resolving addressed threads can still proceed. Existing publication receipts are preserved when recovering an interrupted publication.
+
+Required CI failures and pending checks stay internal. Once the required checks pass, tracked CI-held reviews resume automatically on the same head, without another author message or daily quota charge. A final approval rechecks required CI; a regression returns to silent waiting. Older CI-only sent reviews are eligible for the same recovery.

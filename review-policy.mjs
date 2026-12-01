@@ -94,6 +94,7 @@ export function quota(date=new Date()) {
   return {...entry,limit:settings().dailyLimit,used:entry.prs.length};
 }
 export function reviewPriority(pr) {
+  if (pr?.ciResume && pr.ciResume.head===pr.head && pr.ciResume.version===get('draft',pr.id)?.version) return 1;
   if (manualPriority(pr)) return 3;
   const author=pr.author?.toLowerCase();
   const event=reviewRequest(pr);

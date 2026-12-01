@@ -1,10 +1,11 @@
+import { canResumeCI, waitingForCI } from './ci-review.mjs';
 import { awaitingReply, withConversationTurn } from './conversation-turn.mjs';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { gh, viewer, search, pull, pullBatch, pullFiles, conversation, recentConversation, reviewThreadsFor, resolveReviewThread,
   latestReviewRequest, restReady, lines, parsePR } from './github.mjs';
 import { noteReview } from './review-history.mjs';
-import { checksFor, requiredFailures, nextApproval } from './approval.mjs';
+import { checksFor, requiredFailures, requiredCheckState, nextApproval } from './approval.mjs';
 import { reviewRequiredFailures } from './author.mjs';
 import { ciPlan, fullLabelFor } from './author-policy.mjs';
 import { automatedReviewIds, publicReviewText, reviewMarkers, reviewOrigin } from './review-origin.mjs';
@@ -313,6 +314,28 @@ export async function onSlack(payload, message, {direct=false,group=false,channe
   if (accepted) void poll(true);
 }
 
+export async function resumeCIReview(source,info) {
+  if (!source || !processable({...source,...info})) return false;
+  const key=source.id;
+  const old=()=>get('pr',key);
+  const pendingDraft=get('draft',key);
+  if (autoReviewRequested(source) && pendingDraft?.head===info.head && waitingForCI(pendingDraft) &&
+      !runningReviews.has(key) && !publishing.has(key)) {
+    const required=await requiredCheckState({...source,...info});
+    const current=old();
+    if (!trackingPaused() && settings().scan && settings().reviewMode==='running' && !current?.paused &&
+        current?.head===info.head && get('draft',key)?.version===pendingDraft.version &&
+        canResumeCI({...current,...info},pendingDraft,required)) {
+      const resumed=current.ciResume?.version===pendingDraft.version;
+      put('pr',key,{...current,...info,phase:'queued',checked:time(),remoteUpdated:info.remoteUpdated || current.remoteUpdated,
+        ciResume:{head:info.head,version:pendingDraft.version}});
+      if (!resumed) log('必需 CI 已通过，静默继续审查',key);
+      return true;
+    }
+  }
+  return false;
+}
+
 async function refresh(target, notices = [], discover = false, metadata) {
   const key = keyFor(target);
   const before = get('pr', key);
@@ -349,6 +372,7 @@ async function refresh(target, notices = [], discover = false, metadata) {
     put('pr',key,{...source,changedLines:info.changedLines ?? source.changedLines,reviewScope:info.reviewScope,
       baseTip:info.baseTip ?? source.baseTip,ciRollup:info.ciRollup});
   }
+  if (await resumeCIReview(source,info)) { void nextReview(); return; }
   const externalMention = discover || notices.length > 0 || get('groupMentionWait',key);
   if (!trackingTrigger(source) && !externalMention) return;
   const seen=get('mentionScan',key);
@@ -540,7 +564,7 @@ Write only in short, plain English. Omit severity labels, semicolons, greetings,
 Use the editable profile as review preferences and the corrections as style guidance. Do not copy their unrelated facts or phrases.
 Keep most comments to one or two sentences. Avoid artificial grammatical errors. Inspect changed behavior, concrete caller impact, boundaries, scope, and prior discussion. Skip resolved, repeated, or speculative observations. Ask a short question when appropriate. Never invent a bug to have something to say. For security issues, describe the defensive fix without exploit steps.
 When pull.focusedComponent is true, focus on concrete regressions and risks to users or other components. Skip style nits, optional refactors, speculative edge cases and broad requests for more tests. The same correctness and CI checks still apply.
-The service reports merge conflicts and failed required checks separately. Do not repeat these statuses as inline comments. Treat any CI attribution as tentative. Only flag a code issue tied to CI when the patch supports it.
+CI status is internal evidence. Never publish CI progress, failure reminders, requests to fix or rerun checks, or recaps of CI discussions in summaries or inline comments. When CI is the only remaining blocker, leave summary and comments empty and explain the hold only in reason. Treat any CI attribution as tentative. Only flag a code issue tied to CI when the patch supports it.
 Every comment should add a concrete finding, a question the author can act on, or an answer to the author's actual question. Do not post a receipt, generic praise, a recap of the PR description, or a question the author already answered. When CI matters, distinguish an observed failure from a check that is still running.
 Write at most 4 inline comments, at most 55 words each, with the exact file path and RIGHT-side line number in a supplied patch. Use summary only for an important cross-file observation or a direct response to the triggering message with no appropriate inline location. For a trigger linked to an existing inline thread, put the direct response in summary if the evidence warrants a response there.
 Set decision to approve when you reviewed the complete diff and believe the changes are ready. Approval must have an empty summary and no comments. Set decision to hold when there is actionable feedback, the diff is incomplete, or a relevant unresolved validation issue prevents a confident approval. Unrelated checks or checks that will run only after approval do not by themselves preclude a code review approval. Treat passing checks as evidence, not as proof of correctness. If you cannot confidently approve and have no useful message for the author, leave summary and comments empty. In reason give a specific, concise rationale for the dashboard, including relevant evidence or uncertainty. Reason is never posted.
@@ -662,12 +686,14 @@ async function generate(pr,epoch) {
   put('pr',pr.id,sized);
   if (outsideReviewScope(sized) || settings().reviewEpoch!==epoch || !claim(sized)) return;
   pendingQuotaClaims.delete(pr.id);
-  const [files, parts, checks, failures] = await Promise.all([
+  const [files, parts, checks, requiredState] = await Promise.all([
     scopedFiles ?? pullFiles(pr.repo,pr.number),
     conversation(pr.repo, pr.number),
     checksFor(pr),
-    requiredFailures(pr),
+    requiredCheckState(pr),
   ]);
+  const failures=requiredState?.checks.filter(check=>['fail','cancel'].includes(check.bucket))
+    .map(({name,state,workflow,link})=>({name,state,workflow,url:link})) ?? null;
   if (head.head.sha !== pr.head || head.state !== 'open' || head.draft || !processable(statusFor(pr))) return;
   const {patches,limited}=patchContext(files,head.changed_files);
   const candidateThreads=new Map();
@@ -712,7 +738,7 @@ async function generate(pr,epoch) {
   if (!currentJob()) return;
   const mergeConflict=hasMergeConflict(head);
   const required=failures?.length ? await reviewRequiredFailures({...pr,baseRef:head.base.ref,baseSha:pr.baseTip || head.base.sha,
-    files:files.map(file=>file.filename)},failures,files,()=>Boolean(currentJob()) && settings().mode==='auto') : [];
+    files:files.map(file=>file.filename)},failures,files,()=>false) : [];
   const blocker=blockerSummary(mergeConflict,required);
   context.pull.mergeConflict=mergeConflict;
   context.requiredFailures=required;
@@ -733,14 +759,15 @@ async function generate(pr,epoch) {
   }
   const ready=currentJob();
   if (!ready) return;
-  if (blocker) clean.summary=blocker;
+  // CI blockers stay internal; they never become author reminders.
+  const ciWait=requiredState?.state!=='ready';
   const hasFeedback=Boolean(clean.comments.length || clean.summary);
   const reason=acceptedText(assessment.reason) ? assessment.reason.trim() : '';
   const approve=assessment.decision==='approve' && Boolean(reason) && !limited && patches.length>0 && !hasFeedback &&
     !assessment.summary.trim() && assessment.comments.length===0;
   const resolutions=proposedResolutions(assessment,candidateThreads);
   const draft = { id: pr.id, version: crypto.randomUUID(), head: pr.head, trigger: signal.id, replyTo: blocker?null:request.replyTo,
-    ...clean, approve, reason, resolutions, state: hasFeedback || approve || resolutions.length ? 'draft' : 'quiet', limited,
+    ...clean, approve:approve && !ciWait, reason, resolutions, state:ciWait?'quiet':hasFeedback || approve || resolutions.length ? 'draft' : 'quiet', limited, ciWait,
     mergeConflict,failedRequired:required,at:time(),
     ciValidation:files.length===head.changed_files ? ciPlan({...pr,baseRef:head.base.ref},
       files.flatMap(file=>[file.filename,file.previous_filename].filter(Boolean)),head.labels?.map(label=>label.name) || []) : null,
@@ -749,7 +776,7 @@ async function generate(pr,epoch) {
   noteReview(ready,draft);
   put('pr', pr.id, { ...ready, phase: draft.state === 'draft' ? 'ready' : 'quiet',
     urgentReview:ready.urgentReview===true && draft.state==='draft' && opts.mode==='auto' });
-  log(draft.state === 'draft' ? '草稿已生成' : '已审查，暂无可反馈的问题', pr.id);
+  log(ciWait?'等待必需 CI，暂不发布评论':draft.state === 'draft' ? '草稿已生成' : '已审查，暂无可反馈的问题', pr.id);
   if (draft.state==='draft' && opts.mode==='auto' && opts.reviewMode==='running' && opts.scan &&
       settings().mode==='auto' && settings().reviewMode==='running' && settings().autoSince===opts.autoSince &&
       JSON.stringify(activeProfile)===JSON.stringify(profile())) {
@@ -971,11 +998,11 @@ async function publishTurn(key, version, edited, autoSince) {
   let attempted = false;
   try {
     const current=await pull(pr.repo, pr.number);
-    const [parts, files, user, failures] = await Promise.all([
+    const [parts, files, user, requiredState] = await Promise.all([
       conversation(pr.repo, pr.number),
       pullFiles(pr.repo,pr.number),
       gh('user'),
-      draft.approve ? requiredFailures(pr) : null,
+      draft.approve ? requiredCheckState(pr) : null,
     ]);
     if (current.head.sha===draft.head) {
       const {size}=autoSince?await measureReviewScope(pr,current,undefined,files):
@@ -991,11 +1018,14 @@ async function publishTurn(key, version, edited, autoSince) {
     if (!fresh() || !same(user.login, status.login) || current.state !== 'open' || current.draft ||
         current.head.sha !== draft.head || blocked(current.user.login)) throw Error('GitHub 上的 PR 状态已变化');
     const text = validate(edited || (draft.state==='draft' && draft.saved) || draft, lines(files));
-    const blocker=draft.approve ? blockerSummary(hasMergeConflict(current),failures || []) : '';
-    if (blocker && !text.summary) {
-      text.summary=blocker;
-      draft={...draft,replyTo:null};
+    if (draft.approve && requiredState?.state!=='ready') {
+      const waiting=put('draft',key,{...draft,approve:false,state:'quiet',ciWait:true});
+      noteReview(statusFor(pr),waiting);
+      put('pr',key,{...statusFor(pr),phase:'quiet',urgentReview:false});
+      log('等待必需 CI，暂不发布批准或评论',key);
+      return;
     }
+    if (draft.approve && hasMergeConflict(current)) throw Error('PR 存在合并冲突，暂不批准');
     const approve=draft.approve===true && !draft.limited && !text.comments.length && !text.summary;
     if (!approve && !text.comments.length && !text.summary && !draft.resolutions?.length) throw Error('请输入评论');
     if (edited && JSON.stringify(text) !== JSON.stringify({ summary: draft.summary, comments: draft.comments })) {

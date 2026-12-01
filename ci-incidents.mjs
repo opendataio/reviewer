@@ -1,6 +1,5 @@
-import { awaitingReply, withConversationTurn } from './conversation-turn.mjs';
 import { createHash } from 'node:crypto';
-import { gh, pull, viewer, conversation } from './github.mjs';
+import { gh, pull } from './github.mjs';
 import { checksFor, requiredFailures } from './approval.mjs';
 import { repairTrackedCI, reviewRequiredFailures } from './author.mjs';
 import { get, list, log, put, settings, time, trackingPaused, prTrackingPaused } from './store.mjs';
@@ -82,35 +81,6 @@ async function context(target,checks) {
   return {pr,checks:currentChecks,files};
 }
 
-function notifyAllowed(pr) {
-  const config=settings();
-  const tracked=get('pr',pr.id);
-  return !trackingPaused() && !prTrackingPaused(pr.id) && config.scan && config.reviewMode==='running' && config.mode==='auto' &&
-    trackingTrigger(tracked) && currentOpen(tracked) && tracked.head===pr.head && projectAllowed(pr.repo,'review') &&
-    !config.ignore.some(login=>login.toLowerCase()===pr.author.toLowerCase());
-}
-
-const notifyFailure = (pr,check) => withConversationTurn(pr.id,()=>notifyFailureTurn(pr,check));
-async function notifyFailureTurn(pr,check) {
-  if (!notifyAllowed(pr)) return;
-  const id=key(pr.id,pr.head,check.name,check.url);
-  if (get('ciReminderReceipt',id)?.url) return;
-  const draft=get('draft',pr.id);
-  if (draft?.head===pr.head && draft.state==='sent' && draft.failedRequired?.some(item=>item.url===check.url && item.name===check.name)) return;
-  const marker='<!-- local-reviewer-ci:'+id+' -->';
-  const endpoint=`repos/${pr.repo}/issues/${pr.number}/comments`;
-  const [current,live,account,comments]=await Promise.all([
-    pull(pr.repo,pr.number),reminderChecks(pr),viewer(),gh(endpoint+'?per_page=100',undefined,true),
-  ]);
-  if (!notifyAllowed(pr) || current.state!=='open' || current.draft || current.head.sha!==pr.head ||
-      (current.base.repo.private && !settings().private) || !live?.some(item=>item.url===check.url && item.name===check.name) ||
-      account.login.toLowerCase()===current.user.login.toLowerCase()) return;
-  const existing=comments.flat().find(comment=>comment.user?.login?.toLowerCase()===account.login.toLowerCase() && comment.body?.includes(marker));
-  if (!existing && awaitingReply(await conversation(pr.repo,pr.number),account.login)) return;
-  const sent=existing || await gh(endpoint,{body:ciReminderText(check)+'\n\n'+marker});
-  if (sent?.html_url) put('ciReminderReceipt',id,{url:sent.html_url,at:time()});
-}
-
 export async function scanRequiredCI(target,{notify=true,force=false}={}) {
   const id=keyFor(target);
   if (scans.has(id)) return scans.get(id);
@@ -123,7 +93,7 @@ export async function scanRequiredCI(target,{notify=true,force=false}={}) {
     const fingerprint=key(pr.head,pr.baseSha,checks);
     const cached=!force && previous?.fingerprint===fingerprint && Date.now()-Date.parse(previous.checked)<30*60000;
     const findings=cached?previous.findings:[...await reviewRequiredFailures(pr,checks.filter(check=>check.required!==false),files,
-      ()=>Boolean(notify && notifyAllowed(pr))),
+      ()=>false),
       ...await reviewRequiredFailures(pr,checks.filter(check=>check.required===false),files,()=>false)];
     const current=await pull(pr.repo,pr.number);
     if (trackingPaused() || prTrackingPaused(pr.id) || current.head.sha!==pr.head || current.state!=='open' || current.draft) return [];
@@ -139,12 +109,7 @@ export async function scanRequiredCI(target,{notify=true,force=false}={}) {
     }
     for (const old of list('ciOccurrence').filter(row=>row.pr===id && row.active && !active.has(row.id)))
       put('ciOccurrence',old.id,{...old,active:false});
-    if (notify && findings.length) {
-      const required=findings.filter(item=>item.required!==false);
-      const selected=required.find(item=>item.conclusion.origin==='pr') || required[0];
-      if (selected) await notifyFailure(pr,selected);
-      for (const check of findings.filter(item=>item.required===false)) await notifyFailure(pr,check);
-    }
+
     return findings;
   })();
   scans.set(id,task);

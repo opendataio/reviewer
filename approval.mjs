@@ -36,7 +36,7 @@ export async function checksFor(pr) {
     return null;
   }
 }
-export async function requiredFailures(pr) {
+export async function requiredCheckState(pr) {
   const flags=['pr','checks',String(pr.number),'--repo',pr.repo,'--required','--json','name,bucket,state,workflow,link'];
   const options={timeout:30000,maxBuffer:3*1024*1024,env:{...process.env,GH_HOST:'github.com',GH_PROMPT_DISABLED:'1'}};
   const stdout=await run('gh',flags,options).then(result=>result.stdout).catch(error=>
@@ -44,9 +44,13 @@ export async function requiredFailures(pr) {
   if (stdout===null) return null;
   try {
     const checks=JSON.parse(stdout);
-    return Array.isArray(checks)?checks.filter(check=>check.bucket==='fail' || check.bucket==='cancel').map(({name,state,workflow,link})=>
-      ({name,state,workflow,url:link})):null;
+    return Array.isArray(checks)?{checks,state:checks.every(check=>['pass','skipping'].includes(check.bucket))?'ready':'waiting'}:null;
   } catch {return null;}
+}
+export async function requiredFailures(pr) {
+  const snapshot=await requiredCheckState(pr);
+  return snapshot?.checks.filter(check=>check.bucket==='fail' || check.bucket==='cancel')
+    .map(({name,state,workflow,link})=>({name,state,workflow,url:link})) ?? null;
 }
 const count = status=>status?.reduce((a,x)=>{a[x.result]=(a[x.result] || 0)+1;return a;},{}) || {};
 const fullDue = pr => {

@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {canResumeCI,waitingForCI} from '../ci-review.mjs';
+const run=promisify(execFile);
+const root=new URL('../',import.meta.url);
+const pr={head:'head',phase:'author'};
+const draft={head:'head',state:'sent',approve:false,comments:[],reason:'The k3 test is pending.'};
+test('legacy and new CI waits resume only for the same eligible head with passing required checks',()=>{
+  assert.equal(waitingForCI(draft),true);
+  assert.equal(canResumeCI(pr,draft,{state:'ready'}),true);
+  for(const checks of [null,{state:'waiting'}]) assert.equal(canResumeCI(pr,draft,checks),false);
+  for(const patch of [{head:'new-head'},{paused:true},{approved:true},{phase:'merged'}])
+    assert.equal(canResumeCI({...pr,...patch},draft,{state:'ready'}),false);
+  assert.equal(waitingForCI({...draft,reason:'A caller still passes the wrong type.'}),false);
+  assert.equal(waitingForCI({...draft,ciWait:false}),false);
+  assert.equal(waitingForCI({...draft,state:'uncertain',ciWait:true}),false);
+  assert.equal(waitingForCI({...draft,state:'quiet',ciWait:true}),true);
+});
+test('CI recovery bypasses unchanged conversation and exhausted quota, persists its queue, and respects pauses',async()=>{
+  const state=await mkdtemp(join(tmpdir(),'reviewer-ci-resume-'));
+  try {
+    const config=JSON.parse(await readFile(new URL('config.example.json',root),'utf8'));
+    Object.assign(config.defaults,{repos:['example/project'],mode:'auto',scan:true,reviewMode:'running',dailyLimit:1});
+    await writeFile(join(state,'config.json'),JSON.stringify(config));
+    await writeFile(join(state,'checks.json'),JSON.stringify([{name:'required',bucket:'pending',state:'PENDING'}]));
+    await writeFile(join(state,'gh'),`#!${process.execPath}
+const fs=require('node:fs'),args=process.argv.slice(2);
+if(args[0]==='pr' && args[1]==='checks') console.log(fs.readFileSync(${JSON.stringify(join(state,'checks.json'))},'utf8'));
+else if(args.includes('user')) console.log(JSON.stringify({login:'reviewer'}));
+else if(args.includes('repos/example/project/pulls/42')) console.log(JSON.stringify({state:'open',draft:false,head:{sha:'head'},
+  user:{login:'author'},base:{ref:'main'},additions:1,deletions:0,labels:[]}));
+else if(args.includes('repos/example/project/pulls/42/files?per_page=100')) console.log(JSON.stringify([[{filename:'change.js',patch:'@@ -0,0 +1 @@\\n+newCode();'}]]));
+else if(args.includes('--paginate')) console.log('[[]]');
+else if(args.includes('repos/example/project/pulls/42/reviews')) {
+ fs.appendFileSync(${JSON.stringify(join(state,'writes'))},'review\\n');
+ console.log(JSON.stringify({state:'APPROVED',commit_id:'head',html_url:'https://github.com/example/project/pull/42#pullrequestreview-1'}));
+} else console.log('{}');
+`,{mode:0o700});
+    await run(process.execPath,['--input-type=module','-e',`
+      import assert from 'node:assert/strict';
+      import {writeFileSync,existsSync,readFileSync} from 'node:fs';
+      import {put,get,settings} from './store.mjs';
+      import {resumeCIReview,publish,status} from './review.mjs';
+      import {quota,quotaExempt} from './review-policy.mjs';
+      status.login='reviewer';
+      const id='example/project#42';
+      const pr={id,repo:'example/project',number:42,head:'head',phase:'author',githubState:'open',author:'author',
+        intake:{kind:'manual'},triggers:[{id:'request',kind:'manual'}]};
+      const draft={id,version:'wait',trigger:'request',head:'head',state:'sent',approve:false,comments:[],reason:'The k3 test is pending.'};
+      put('pr',id,pr);put('draft',id,draft);
+      put('reviewDay',quota().day,{day:quota().day,prs:['other']});
+      assert.equal(await resumeCIReview(pr,pr),false);
+      writeFileSync(process.env.REVIEWER_STATE+'/checks.json',JSON.stringify([{name:'required',bucket:'pass',state:'SUCCESS'}]));
+      put('config','trackingPaused',{paused:true});
+      assert.equal(await resumeCIReview(pr,pr),false);
+      put('config','trackingPaused',{paused:false});
+      put('config','settings',{...settings(),reviewMode:'paused'});
+      assert.equal(await resumeCIReview(pr,pr),false);
+      put('config','settings',{...settings(),reviewMode:'running'});
+      assert.equal(await resumeCIReview(pr,pr),true);
+      assert.equal(get('pr',id).phase,'queued');
+      assert.equal(quotaExempt(get('pr',id)),true);
+      assert.deepEqual(get('draft',id),draft);
+      assert.equal(await resumeCIReview(get('pr',id),pr),true);
+      put('draft',id,{...draft,version:'reviewed',state:'quiet',ciWait:false});
+      assert.equal(await resumeCIReview(get('pr',id),pr),false);
+      // Required CI regresses after an approval was generated: no public reminder.
+      put('draft',id,{...draft,state:'draft',approve:true,summary:'',version:'approval'});
+      writeFileSync(process.env.REVIEWER_STATE+'/checks.json',JSON.stringify([{name:'required',bucket:'pending',state:'PENDING'}]));
+      await publish(id,'approval',null);
+      assert.equal(get('draft',id).ciWait,true);
+      assert.equal(get('draft',id).state,'quiet');
+      assert.equal(existsSync(process.env.REVIEWER_STATE+'/writes'),false);
+      // Ready approval still posts without an intervening author message.
+      writeFileSync(process.env.REVIEWER_STATE+'/checks.json',JSON.stringify([{name:'required',bucket:'pass',state:'SUCCESS'}]));
+      put('draft',id,{...draft,state:'draft',approve:true,summary:'',version:'approval-ready'});
+      await publish(id,'approval-ready',null);
+      assert.equal(get('draft',id).state,'approved');
+      assert.equal(readFileSync(process.env.REVIEWER_STATE+'/writes','utf8').trim(),'review');
+      process.exit(0);
+    `],{cwd:root,env:{...process.env,REVIEWER_STATE:state,REVIEWER_CONFIG:join(state,'config.json'),
+      REVIEWER_MODE:'reviewer',REVIEWER_STORAGE:'sqlite',PATH:state+':'+process.env.PATH},timeout:15000});
+  } finally {await rm(state,{recursive:true,force:true});}
+});
