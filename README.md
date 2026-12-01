@@ -192,3 +192,5 @@ The workspace header and `/health` report the running deployment's Git commit an
 On macOS, set `runtime.launchJob` to the service's LaunchAgent label if you want the app to reconnect or recover it through LaunchAgent. An optional external watchdog can check `/health`. The maintenance script supports candidate syntax checks and a smoke test, with rollback if deployment fails.
 
 For private phone access with Tailscale Serve, configure `runtime.mobileServe` with the private HTTPS `origin`, authorized Tailscale `login`, and a separate loopback `port`. Point Serve at that proxy port. Both Reviewer listeners bind to loopback. Mobile write requests must come from the configured HTTPS origin. Keep the primary port local and use private Serve access.
+
+Reviewer waits for another person to reply before posting another comment in the same PR conversation or inline thread. New commits, CI changes, bot messages, and activity in other inline threads do not reset that turn. Empty approvals and resolving addressed threads can still proceed. Existing publication receipts are preserved when recovering an interrupted publication.

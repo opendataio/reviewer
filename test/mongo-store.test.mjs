@@ -186,6 +186,9 @@ test('SQLite default and MongoDB persistence, ordering, rollback, and failed wri
     await writeFile(config,JSON.stringify(workerConfig));
     await writeFile(join(state,'gh'),`#!${process.execPath}
 const args=process.argv.slice(2);
+const {readFileSync,existsSync}=require('node:fs');
+const turnPath=${JSON.stringify(join(state,'turn.json'))};
+const turn=existsSync(turnPath)?JSON.parse(readFileSync(turnPath,'utf8')):{comments:[],reviews:[]};
 if (args.includes('user')) console.log(JSON.stringify({login:'worker-fixture'}));
 else if (args.includes('repos/example/project/pulls/42/reviews'))
   console.log(JSON.stringify({html_url:'https://github.com/example/project/pull/42#pullrequestreview-1',
@@ -198,9 +201,9 @@ else if (args.includes('repos/example/project/pulls/42')) console.log(JSON.strin
 }));
 else if (args.includes('repos/example/project/pulls/42/files?per_page=100'))
   console.log(JSON.stringify([[{filename:'change.js',patch:'@@ -0,0 +1 @@\\n+newCode();'}]]));
-else if (args.includes('repos/example/project/issues/42/comments?per_page=100') ||
-         args.includes('repos/example/project/pulls/42/comments?per_page=100') ||
-         args.includes('repos/example/project/pulls/42/reviews?per_page=100')) console.log('[[]]');
+else if (args.includes('repos/example/project/issues/42/comments?per_page=100')) console.log(JSON.stringify([turn.comments]));
+else if (args.includes('repos/example/project/pulls/42/reviews?per_page=100')) console.log(JSON.stringify([turn.reviews]));
+else if (args.includes('repos/example/project/pulls/42/comments?per_page=100')) console.log('[[]]');
 else if (args[0]==='pr' && args[1]==='view') console.log(JSON.stringify({headRefOid:'fresh-head',statusCheckRollup:[]}));
 else if (args[0]==='pr' && args[1]==='checks') console.log('[]');
 else process.exit(1);
@@ -271,6 +274,24 @@ process.stdin.once('end',()=>console.log(JSON.stringify({
     });
     assert.match(published.commentUrl,/#pullrequestreview-1$/);
     assert.notEqual(published.autoBlocked,true);
+    const previousReview={id:1,user:{login:'worker-fixture'},body:'Please check the test failure.',
+      state:'COMMENTED',commit_id:'older-head',submitted_at:'2026-01-01T00:00:00Z'};
+    await writeFile(join(state,'turn.json'),JSON.stringify({reviews:[previousReview],comments:[]}));
+    await completed(await submit('generate',{id,urgent:true}));
+    const waiting=await until(async()=>{
+      const draft=(await stateAt(base))?.drafts[id];
+      return draft?.version!==published.version && draft?.state==='quiet'?draft:false;
+    });
+    assert.equal(waiting.suppressed,'awaiting-reply');
+    assert.equal(waiting.commentUrl,undefined);
+    await writeFile(join(state,'turn.json'),JSON.stringify({reviews:[previousReview],comments:[{
+      id:2,user:{login:'fixture-author'},body:'The issue is now fixed.',created_at:'2026-01-02T00:00:00Z',
+    }]}));
+    await completed(await submit('generate',{id,urgent:true}));
+    await until(async()=>{
+      const draft=(await stateAt(base))?.drafts[id];
+      return draft?.version!==waiting.version && draft?.state==='sent';
+    });
     await completed(await submit('pause',{id,paused:true}));
     assert.equal((await stateAt(adminBase)).pullRequests.find(pr=>pr.id===id).phase,'paused');
     assert.equal((await stateAt(base)).pullRequests.find(pr=>pr.id===id).phase,'paused');

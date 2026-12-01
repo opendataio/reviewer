@@ -1,5 +1,6 @@
+import { awaitingReply, withConversationTurn } from './conversation-turn.mjs';
 import { createHash } from 'node:crypto';
-import { gh, pull, viewer } from './github.mjs';
+import { gh, pull, viewer, conversation } from './github.mjs';
 import { checksFor, requiredFailures } from './approval.mjs';
 import { repairTrackedCI, reviewRequiredFailures } from './author.mjs';
 import { get, list, log, put, settings, time, trackingPaused, prTrackingPaused } from './store.mjs';
@@ -89,7 +90,8 @@ function notifyAllowed(pr) {
     !config.ignore.some(login=>login.toLowerCase()===pr.author.toLowerCase());
 }
 
-async function notifyFailure(pr,check) {
+const notifyFailure = (pr,check) => withConversationTurn(pr.id,()=>notifyFailureTurn(pr,check));
+async function notifyFailureTurn(pr,check) {
   if (!notifyAllowed(pr)) return;
   const id=key(pr.id,pr.head,check.name,check.url);
   if (get('ciReminderReceipt',id)?.url) return;
@@ -104,6 +106,7 @@ async function notifyFailure(pr,check) {
       (current.base.repo.private && !settings().private) || !live?.some(item=>item.url===check.url && item.name===check.name) ||
       account.login.toLowerCase()===current.user.login.toLowerCase()) return;
   const existing=comments.flat().find(comment=>comment.user?.login?.toLowerCase()===account.login.toLowerCase() && comment.body?.includes(marker));
+  if (!existing && awaitingReply(await conversation(pr.repo,pr.number),account.login)) return;
   const sent=existing || await gh(endpoint,{body:ciReminderText(check)+'\n\n'+marker});
   if (sent?.html_url) put('ciReminderReceipt',id,{url:sent.html_url,at:time()});
 }

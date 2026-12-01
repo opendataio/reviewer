@@ -1,3 +1,4 @@
+import { awaitingReply, withConversationTurn } from './conversation-turn.mjs';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { gh, viewer, search, pull, pullBatch, pullFiles, conversation, recentConversation, reviewThreadsFor, resolveReviewThread,
@@ -955,7 +956,10 @@ export async function nextReviewMaintenance() {
   }
 }
 
-export async function publish(key, version, edited, autoSince = null) {
+export const publish = (key, version, edited, autoSince = null) =>
+  withConversationTurn(key,()=>publishTurn(key,version,edited,autoSince));
+
+async function publishTurn(key, version, edited, autoSince) {
   const pr = get('pr', key);
   let draft = get('draft', key);
   if (!processable(pr) || !draft || draft.head !== pr.head || draft.version !== version ||
@@ -1008,6 +1012,20 @@ export async function publish(key, version, edited, autoSince = null) {
       : mine.find(item=>item.body?.includes(marker(draft,'review')));
     let replyReceipt=mine.find(item=>item.body?.includes(marker(draft,'reply')));
     let submittedApproval=false;
+    const newReviewText=review && !reviewReceipt && !approve;
+    const newReply=inlineReply && !replyReceipt;
+    if (newReviewText || newReply) {
+      const liveParts=await conversation(pr.repo,pr.number);
+      if (!fresh()) throw Error('发布已暂停');
+      if ((newReviewText && awaitingReply(liveParts,user.login)) ||
+          (newReply && awaitingReply(liveParts,user.login,draft.replyTo))) {
+        const quiet=put('draft',key,{...draft,state:'quiet',suppressed:'awaiting-reply'});
+        noteReview(statusFor(pr),quiet);
+        put('pr',key,{...statusFor(pr),phase:'quiet',urgentReview:false});
+        log('等待他人回复，未连续发布评论',key);
+        return;
+      }
+    }
     if (review && !reviewReceipt) {
       if (!fresh()) throw Error('发布已暂停');
       attempted = true;
