@@ -28,6 +28,7 @@ try {
   process.env.REVIEWER_STATE=temp;
   process.env.REVIEWER_CONFIG=join(temp,'config.json');
   process.env.REVIEWER_STORAGE='sqlite';
+  process.env.REVIEWER_MODE='reviewer';
   const config=JSON.parse(await readFile(new URL('../config.example.json',import.meta.url),'utf8'));
   const repo='example/project';
   config.runtime.port=port;
@@ -109,6 +110,8 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   await send('Emulation.setTimezoneOverride',{timezoneId:'America/Los_Angeles'});
   await send('Page.navigate',{url:base});
   await until(()=>evaluate("document.querySelector('.assigned-table .pr-title')?.textContent"));
+  assert.match(await evaluate("document.querySelector('#storage-status').innerText"), /Current storage.*Local SQLite · reviewer\.sqlite/);
+  assert.equal(await evaluate("document.querySelector('#service-mode').textContent"),'Reviewer worker mode');
   const versionText=await evaluate("document.querySelector('#app-version').textContent");
   if (health.version) {
     assert.match(versionText,new RegExp('^Commit '+health.version.commit.slice(0,12)+' .*GMT\\+8$'));
@@ -432,6 +435,7 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   assert.ok(approvalRows.some(row=>/Ordinary Slack DM.*Slack direct message.*Fixture workspace/s.test(row)),JSON.stringify(approvalRows));
   await send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:temp});
   await evaluate("document.querySelector('[data-tab=settings]').click()");
+  await until(()=>evaluate("document.querySelector('.storage-target')?.textContent==='Local SQLite · reviewer.sqlite'"));
   const pushLimitInput='document.querySelector("[name=authorAutoPushLimit]")';
   assert.equal(await evaluate(pushLimitInput+'.value'),'10');
   assert.match(await evaluate(pushLimitInput+'.closest("label").textContent'),/Automatic push limit per PR/);
@@ -488,6 +492,89 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   assert.equal(settings().mode,config.defaults.mode);
   assert.equal(settings().scan,config.defaults.scan);
   assert.equal(settings().codexModel,config.defaults.codexModel);
+  const statusId=queuePR(6362,'Approved with required CI failure',0);
+  put('pr',statusId,{...get('pr',statusId),phase:'approved',approved:true,head:'current-head',ciStatusHead:'current-head',
+    requiredCI:{ci:'failed',ciFailures:['buildkite/k3-multiprocess-test']},autoMergeEnabled:true});
+  put('reviewHistory',statusId,{id:statusId,repo,number:6362,title:'Approved with required CI failure',reviewedAt:at,result:'approved'});
+  await evaluate("fixtureRefresh(); document.querySelector('[data-tab=queue]').click()");
+  await evaluate("document.querySelector('[data-filter=all]').click(); const search=document.querySelector('#queue-search'); search.value=''; search.dispatchEvent(new Event('input',{bubbles:true}))");
+  const statusRow=()=>evaluate("Array.from(document.querySelectorAll('tbody tr')).find(row=>row.textContent.includes('Approved with required CI failure'))?.textContent");
+  await until(()=>statusRow().then(text=>text?.includes('Required CI failed')));
+  assert.match(await statusRow(),/Approved[\s\S]*Required CI failed[\s\S]*Auto-merge enabled[\s\S]*buildkite\/k3-multiprocess-test/);
+  await evaluate(`document.querySelector('[data-action=detail][data-id="${statusId}"]').click()`);
+  assert.match(await evaluate("document.querySelector('#detail').textContent"),/Required CI failed[\s\S]*Auto-merge enabled/);
+  await evaluate("document.querySelector('#detail').close(); document.querySelector('nav [data-action=show-reviewed]').click()");
+  await until(()=>statusRow().then(text=>text?.includes('Required CI failed')));
+  assert.match(await statusRow(),/Auto-merge enabled/);
+  put('pr',statusId,{...get('pr',statusId),requiredCI:{ci:'passed',ciFailures:[]},autoMergeEnabled:false});
+  await evaluate('fixtureRefresh()');
+  await until(()=>statusRow().then(text=>text?.includes('Required CI passed')));
+  assert.doesNotMatch(await statusRow(),/Required CI failed|Auto-merge enabled/);
+  put('pr',statusId,{...get('pr',statusId),head:'new-head'});
+  await evaluate('fixtureRefresh()');
+  await until(()=>statusRow().then(text=>text?.includes('Required CI unknown')));
+  assert.doesNotMatch(await statusRow(),/Required CI passed/);
+  await evaluate(`(() => {
+    const original=window.fetch;
+    window.fetch=async (url,options)=>{
+      if(url==='/api/instance-cleanup') {
+        window.cleanedInstances=JSON.parse(options.body).ids;
+        window.fixtureCleaned=true;
+        return new Response(JSON.stringify({deleted:1}));
+      }
+      const response=await original(url,options);
+      if (url!=='/api/state' || !response.ok) return response;
+      const state=await response.json();
+      const deployments={available:true,currentId:'fixture-admin',machineCount:2,onlineMachineCount:1,onlineInstanceCount:1,
+        instances:[
+          {id:'fixture-admin',machine:'Admin Mac',mode:'admin',platform:'darwin',pid:123,port:4317,online:true,
+            lastHeartbeat:'2026-11-30T16:32:10Z',startedAt:'2026-11-30T16:30:00Z',version:{commit:'1234567890ab'}},
+          {id:'fixture-worker',machine:'Worker Mac',mode:'reviewer',platform:'darwin',pid:456,port:4317,online:false,
+            lastHeartbeat:'2026-11-30T16:30:05Z',startedAt:'2026-11-30T16:00:00Z',version:null},
+        ]};
+      if(window.fixtureCleaned) deployments.instances=deployments.instances.filter(row=>row.online);
+      return new Response(JSON.stringify({...state,mode:'admin',workerOnline:false,trackingPaused:true,deployments}));
+    };
+    window.fixtureRefresh();
+  })()`);
+  await until(()=>evaluate("document.querySelector('#service-mode').textContent==='Administrator mode'"));
+  assert.match(await evaluate("document.querySelector('#admin-banner').textContent"),/Worker offline/);
+  assert.equal(await evaluate("document.querySelector('#tracking-toggle').getAttribute('aria-pressed')"),'true');
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('.top [data-action=sync]')).display"),'none');
+  await evaluate("document.querySelector('[data-tab=deployments]').click()");
+  await until(()=>evaluate("document.querySelector('.instance-table')"));
+  assert.equal(await evaluate("document.querySelector('#deployment-count').textContent"),'1');
+  assert.match(await evaluate("document.querySelector('[data-instance-id=fixture-admin]').innerText"),/Admin Mac.*Current instance[\s\S]*Administrator[\s\S]*Online/);
+  assert.match(await evaluate("document.querySelector('[data-instance-id=fixture-worker]').innerText"),/Worker Mac[\s\S]*Worker[\s\S]*Offline/);
+  assert.match(await evaluate("document.querySelector('[data-instance-id=fixture-admin] time').textContent"),/00:32:10.*GMT\+8/);
+  await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('.instance-table tbody tr')).display"),'grid');
+  assert.equal(await evaluate("document.querySelector('[data-instance-id=fixture-admin] .instance-label').innerText"),'Last heartbeat');
+  assert.equal(await evaluate("document.documentElement.scrollWidth<=innerWidth"),true);
+  await evaluate("document.querySelector('[data-tab=queue]').click()");
+  await until(()=>evaluate("document.querySelector('.queue-table tbody tr')"));
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('.queue-table tbody tr')).display"),'grid');
+  assert.equal(await evaluate("document.querySelector('#tracking-toggle').getBoundingClientRect().height>=44"),true);
+  await send('Emulation.setDeviceMetricsOverride',{width:1600,height:1000,deviceScaleFactor:1,mobile:false});
+  await evaluate("document.querySelector('[data-tab=deployments]').click()");
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('.instance-columns')).gridTemplateColumns.split(' ').length"),2);
+  assert.equal(await evaluate("document.querySelectorAll('[data-instance-group=online] tbody tr').length"),1);
+  assert.equal(await evaluate("document.querySelectorAll('[data-instance-group=offline] tbody tr').length"),1);
+  assert.equal(await evaluate("document.querySelectorAll('[data-instance-group=online] input[type=checkbox]').length"),0);
+  assert.equal(await evaluate("document.querySelector('[data-action=instances-cleanup]').disabled"),true);
+  await evaluate("document.querySelector('[data-instance-select=fixture-worker]').click()");
+  assert.equal(await evaluate("document.querySelector('[data-action=instances-cleanup]').disabled"),false);
+  await evaluate('fixtureRefresh()');
+  await until(()=>evaluate("document.querySelector('[data-instance-select=fixture-worker]')?.checked"));
+  await evaluate("document.querySelector('[data-action=instances-select-none]').click()");
+  assert.equal(await evaluate("document.querySelector('[data-action=instances-cleanup]').disabled"),true);
+  await evaluate("document.querySelector('[data-action=instances-select-all]').click()");
+  await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('.instance-columns')).gridTemplateColumns.split(' ').length"),1);
+  await evaluate("document.querySelector('[data-action=instances-cleanup]').click()");
+  await until(()=>evaluate("document.querySelectorAll('[data-instance-group=offline] tbody tr').length===0"));
+  assert.deepEqual(await evaluate('window.cleanedInstances'),['fixture-worker']);
+  assert.equal(await evaluate("document.querySelectorAll('[data-instance-group=online] tbody tr').length"),1);
   console.log('PASS: browser filters, PR evidence, review samples, retry queue, Slack request sources, configuration transfer, and update log');
 } finally {
   socket?.close();

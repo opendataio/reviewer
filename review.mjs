@@ -1,9 +1,11 @@
+import { canResumeCI, waitingForCI } from './ci-review.mjs';
+import { awaitingReply, withConversationTurn } from './conversation-turn.mjs';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { gh, viewer, search, pull, pullBatch, pullFiles, conversation, recentConversation, reviewThreadsFor, resolveReviewThread,
   latestReviewRequest, restReady, lines, parsePR } from './github.mjs';
 import { noteReview } from './review-history.mjs';
-import { checksFor, requiredFailures, nextApproval } from './approval.mjs';
+import { checksFor, requiredFailures, requiredCheckState, nextApproval } from './approval.mjs';
 import { reviewRequiredFailures } from './author.mjs';
 import { ciPlan, fullLabelFor } from './author-policy.mjs';
 import { automatedReviewIds, publicReviewText, reviewMarkers, reviewOrigin } from './review-origin.mjs';
@@ -16,7 +18,7 @@ import { localConfig, runtime } from './local-config.mjs';
 export { newestTrigger, trackingTrigger, quota };
 import { actorIgnored, identifySlack } from './identity.mjs';
 import { projectAllowed, projectRepos, projectDays, discoveryDays } from './projects.mjs';
-import { get, list, put, del, record, log, settings, time } from './store.mjs';
+import { get, list, put, del, record, log, settings, time, trackingPaused } from './store.mjs';
 
 export const status = { login: '', lastPoll: get('config','lastPoll')?.at || '', githubError: '', modelError: '', busy: '', learning: false };
 const keyFor = ({repo, number}) => repo.toLowerCase() + '#' + number;
@@ -160,7 +162,7 @@ let pollRunning = false;
 let pollRequested = false;
 
 export function trigger(target, event) {
-  if (!settings().scan && event.kind!=='manual') return;
+  if ((trackingPaused() || !settings().scan) && event.kind!=='manual') return;
   const key = keyFor(target);
   const pr = get('pr', key);
   if (!['mention','slack','followup','rerequest','manual','reviewDaySlack'].includes(event.kind) ||
@@ -235,7 +237,7 @@ async function measureReviewScope(target, remote, previous, files) {
   return {size,files:result?.files ?? files};
 }
 
-export async function enqueueManual(value,urgent = false,selectedRepo,channelEvent,{assigned=false,canQueue=()=>true} = {}) {
+export async function enqueueManual(value,urgent = false,selectedRepo,channelEvent,{assigned=false,adminReview=false,canQueue=()=>true} = {}) {
   const input=String(value ?? '').trim();
   const number=input.match(/^#?([1-9]\d{0,8})$/)?.[1];
   const repos=number ? projectRepos('review') : [];
@@ -253,24 +255,26 @@ export async function enqueueManual(value,urgent = false,selectedRepo,channelEve
   if (remote.base.repo.private && !settings().private) throw Error('请先允许审查私有仓库');
   if (same(remote.user.login,account.login)) throw Error('自己的 PR 请在「我的 PR」里处理');
   if (pr?.paused || blocked(remote.user.login)) throw Error('这个 PR 已暂停或作者已被忽略');
-  if (channelEvent && !settings().scan) return false;
+  if (channelEvent && (trackingPaused() || !settings().scan)) return false;
   status.login ||= account.login;
   const {size}=channelEvent?await measureReviewScope(target,remote,pr):{
     size:{changedLines:changedLines(remote),reviewScope:null},
   };
   pr=get('pr',key);
-  if (!canQueue() || pr?.paused || (channelEvent && !settings().scan) || !allowed(target.repo) || blocked(remote.user.login)) return false;
+  if (!canQueue() || pr?.paused || (channelEvent && (trackingPaused() || !settings().scan)) || !allowed(target.repo) || blocked(remote.user.login)) return false;
   if (channelEvent && outsideReviewScope({...size,repo:target.repo})) return null;
   const signal=newestTrigger(pr);
   if (pr?.head===remote.head.sha && (runningReviews.has(key) ||
       (channelEvent && ['queued','ready','quiet','author','approved'].includes(pr.phase) && signal?.kind==='reviewDaySlack') ||
-      (pr.phase==='queued' && signal?.kind==='manual' && (manualPriority(pr) || (!urgent && !channelEvent))))) return channelEvent?signal.id:key;
+      (pr.phase==='queued' && signal?.kind==='manual' && (!adminReview || signal.adminReview) &&
+        (manualPriority(pr) || (!urgent && !channelEvent))))) return channelEvent?signal.id:key;
   const draft=get('draft',key);
   if (publishing.has(key) || (draft?.head===remote.head.sha && ['sending','uncertain'].includes(draft.state)))
     throw Error('请先核对上次发布结果');
   const approved=pr?.head===remote.head.sha && pr.approved===true;
   const event=channelEvent?{...channelEvent,kind:'reviewDaySlack',label:'Review Day · Slack',head:remote.head.sha}:
-    {id:'manual:'+crypto.randomUUID(),label:urgent?'手动立即审查':'手动跟进',kind:'manual',urgent,head:remote.head.sha};
+    {id:'manual:'+crypto.randomUUID(),label:urgent?'手动立即审查':'手动跟进',kind:'manual',urgent,
+      ...(adminReview && {adminReview:true}),head:remote.head.sha};
   trigger(target,event);
   const queued=get('pr',key);
   put('pr',key,{...queued,repo:remote.base.repo.full_name,number:remote.number,title:remote.title,url:remote.html_url,
@@ -285,7 +289,7 @@ export async function enqueueManual(value,urgent = false,selectedRepo,channelEve
 export async function onSlack(payload, message, {direct=false,group=false,channelName='',solo=true}={}) {
   const targets = (message.text.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d{0,8}/gi) || [])
     .map(parsePR).filter(Boolean);
-  if (!settings().scan) return;
+  if (trackingPaused() || !settings().scan) return;
   const slackId = await identifySlack(payload.team_id, message.user);
   const actor = (process.env.SLACK_GITHUB_MAP || '').split(',')
     .map(pair => pair.split('=')).find(([user]) => user === message.user)?.[1];
@@ -310,17 +314,47 @@ export async function onSlack(payload, message, {direct=false,group=false,channe
   if (accepted) void poll(true);
 }
 
+export async function resumeCIReview(source,info) {
+  if (!source || !processable({...source,...info})) return false;
+  const key=source.id;
+  const old=()=>get('pr',key);
+  const pendingDraft=get('draft',key);
+  if (autoReviewRequested(source) && pendingDraft?.head===info.head && waitingForCI(pendingDraft) &&
+      !runningReviews.has(key) && !publishing.has(key)) {
+    const required=await requiredCheckState({...source,...info});
+    const current=old();
+    if (!trackingPaused() && settings().scan && settings().reviewMode==='running' && !current?.paused &&
+        current?.head===info.head && get('draft',key)?.version===pendingDraft.version &&
+        canResumeCI({...current,...info},pendingDraft,required)) {
+      const resumed=current.ciResume?.version===pendingDraft.version;
+      put('pr',key,{...current,...info,phase:'queued',checked:time(),remoteUpdated:info.remoteUpdated || current.remoteUpdated,
+        ciResume:{head:info.head,version:pendingDraft.version}});
+      if (!resumed) log('必需 CI 已通过，静默继续审查',key);
+      return true;
+    }
+  }
+  return false;
+}
+
 async function refresh(target, notices = [], discover = false, metadata) {
   const key = keyFor(target);
   const before = get('pr', key);
-  if (before?.paused || !allowed(target.repo)) return;
+  if (trackingPaused() || before?.paused || !allowed(target.repo)) return;
   const data = metadata || await pull(target.repo, target.number);
   const author = data.user.login;
   const old = () => get('pr', key);
-  if (old()?.paused || !allowed(target.repo)) return;
+  if (trackingPaused() || old()?.paused || !allowed(target.repo)) return;
   const info = { title: data.title, author, repo: data.base.repo.full_name, number: data.number,
     url: data.html_url, head: data.head.sha, private: data.base.repo.private, githubState:data.state,merged:data.merged===true,
-    changedLines:changedLines(data),reviewScope:null,baseTip:data.baseTip,ciRollup:data.ciRollup };
+    changedLines:changedLines(data),reviewScope:null,baseTip:data.baseTip,ciRollup:data.ciRollup,
+    requiredCI:data.requiredCI,ciStatusHead:data.head.sha,
+    autoMergeEnabled:data.autoMergeEnabled ?? (Object.hasOwn(data,'auto_merge')?Boolean(data.auto_merge):undefined) };
+  if (!info.requiredCI && data.state==='open' && trackingTrigger(before)) {
+    const required=await requiredCheckState({...target,head:info.head});
+    info.requiredCI={ci:required?required.checks.some(check=>['fail','cancel'].includes(check.bucket))?'failed':
+      required.state==='ready'?(required.checks.length?'passed':'none'):'pending':'unknown',
+      ciFailures:required?.checks.filter(check=>['fail','cancel'].includes(check.bucket)).map(check=>check.name) || []};
+  }
   let phase = blocked(author) ? 'ignored' : data.state !== 'open' ? (data.merged?'merged':'closed') :
     data.draft ? 'draftPR' : data.base.repo.private && !settings().private ? 'private' : '';
   if (same(author, status.login)) phase = 'own';
@@ -342,10 +376,14 @@ async function refresh(target, notices = [], discover = false, metadata) {
     if (source?.paused || !allowed(target.repo)) return;
   }
   if (source?.head===info.head && (source.changedLines!==info.changedLines || source.baseTip!==info.baseTip ||
-      source.ciRollup!==info.ciRollup || JSON.stringify(source.reviewScope ?? null)!==JSON.stringify(info.reviewScope))) {
+      source.ciRollup!==info.ciRollup || source.autoMergeEnabled!==info.autoMergeEnabled ||
+      JSON.stringify(source.requiredCI)!==JSON.stringify(info.requiredCI) || source.ciStatusHead!==info.ciStatusHead ||
+      JSON.stringify(source.reviewScope ?? null)!==JSON.stringify(info.reviewScope))) {
     put('pr',key,{...source,changedLines:info.changedLines ?? source.changedLines,reviewScope:info.reviewScope,
-      baseTip:info.baseTip ?? source.baseTip,ciRollup:info.ciRollup});
+      baseTip:info.baseTip ?? source.baseTip,ciRollup:info.ciRollup,requiredCI:info.requiredCI,
+      ciStatusHead:info.ciStatusHead,autoMergeEnabled:info.autoMergeEnabled});
   }
+  if (await resumeCIReview(source,info)) { void nextReview(); return; }
   const externalMention = discover || notices.length > 0 || get('groupMentionWait',key);
   if (!trackingTrigger(source) && !externalMention) return;
   const seen=get('mentionScan',key);
@@ -442,15 +480,16 @@ async function refresh(target, notices = [], discover = false, metadata) {
   else phase = 'queued';
   if (!scoped && phase==='queued' && autoReviewRequested(next)) {
     const measurement=await measureReviewScope(target,data,next);
-    if (old()?.paused || newestTrigger(old())?.id!==signal?.id || !allowed(target.repo)) return;
+    if (trackingPaused() || old()?.paused || newestTrigger(old())?.id!==signal?.id || !allowed(target.repo)) return;
     Object.assign(info,measurement.size);
   }
+  if (trackingPaused() || old()?.paused) return;
   put('pr', key, { ...old(), ...info, phase, checked: time(), remoteUpdated: data.updated_at, approved, actorConfig:JSON.stringify(settings().allowedActors), lastSignal: signal?.id });
   if (phase==='queued' && followupPending && autoReviewRequested(next)) void nextReview();
 }
 
 export async function poll(requested = false) {
-  if (!settings().scan) return;
+  if (trackingPaused() || !settings().scan) return;
   if (pollRunning) {
     if (requested) pollRequested = true;
     return;
@@ -493,6 +532,7 @@ export async function poll(requested = false) {
     for (const group of grouped.values()) {
       group.sort((a,b)=>Number(Boolean(b.notices?.length))-Number(Boolean(a.notices?.length)));
       for (let offset = 0; offset < group.length; offset += 24) {
+        if (trackingPaused()) return;
         const chunk = group.slice(offset, offset + 24);
         let batch;
         try { batch = await pullBatch(group[0].repo, chunk.map(x => x.number)); }
@@ -502,6 +542,7 @@ export async function poll(requested = false) {
             try { await refresh(target, target.notices, target.discover, batch?.get(target.number)); }
             catch (error) {
               const key = keyFor(target);
+              if (trackingPaused()) return;
               if (error.message === 'GitHub 404') {
                 for (const notice of target.notices || []) put('notice', notice.id, { updated_at: notice.updated_at });
                 const current = get('pr', key);
@@ -514,6 +555,7 @@ export async function poll(requested = false) {
         }
       }
     }
+    if (trackingPaused()) return;
     status.lastPoll = time();
     put('config','lastPoll',{at:status.lastPoll});
     void nextReview();
@@ -533,7 +575,7 @@ Write only in short, plain English. Omit severity labels, semicolons, greetings,
 Use the editable profile as review preferences and the corrections as style guidance. Do not copy their unrelated facts or phrases.
 Keep most comments to one or two sentences. Avoid artificial grammatical errors. Inspect changed behavior, concrete caller impact, boundaries, scope, and prior discussion. Skip resolved, repeated, or speculative observations. Ask a short question when appropriate. Never invent a bug to have something to say. For security issues, describe the defensive fix without exploit steps.
 When pull.focusedComponent is true, focus on concrete regressions and risks to users or other components. Skip style nits, optional refactors, speculative edge cases and broad requests for more tests. The same correctness and CI checks still apply.
-The service reports merge conflicts and failed required checks separately. Do not repeat these statuses as inline comments. Treat any CI attribution as tentative. Only flag a code issue tied to CI when the patch supports it.
+CI status is internal evidence. Never publish CI progress, failure reminders, requests to fix or rerun checks, or recaps of CI discussions in summaries or inline comments. When CI is the only remaining blocker, leave summary and comments empty and explain the hold only in reason. Treat any CI attribution as tentative. Only flag a code issue tied to CI when the patch supports it.
 Every comment should add a concrete finding, a question the author can act on, or an answer to the author's actual question. Do not post a receipt, generic praise, a recap of the PR description, or a question the author already answered. When CI matters, distinguish an observed failure from a check that is still running.
 Write at most 4 inline comments, at most 55 words each, with the exact file path and RIGHT-side line number in a supplied patch. Use summary only for an important cross-file observation or a direct response to the triggering message with no appropriate inline location. For a trigger linked to an existing inline thread, put the direct response in summary if the evidence warrants a response there.
 Set decision to approve when you reviewed the complete diff and believe the changes are ready. Approval must have an empty summary and no comments. Set decision to hold when there is actionable feedback, the diff is incomplete, or a relevant unresolved validation issue prevents a confident approval. Unrelated checks or checks that will run only after approval do not by themselves preclude a code review approval. Treat passing checks as evidence, not as proof of correctness. If you cannot confidently approve and have no useful message for the author, leave summary and comments empty. In reason give a specific, concise rationale for the dashboard, including relevant evidence or uncertainty. Reason is never posted.
@@ -642,24 +684,27 @@ function blockerSummary(conflict, findings) {
 async function generate(pr,epoch) {
   const signal = newestTrigger(pr);
   const request = reviewRequest(pr);
+  const adminReview=signal?.adminReview===true;
   const opts = settings();
   const activeProfile = profile();
   const head=await pull(pr.repo,pr.number);
   if (head.head.sha!==pr.head || head.state!=='open' || head.draft || !processable(statusFor(pr))) return;
   const {size,files:scopedFiles}=await measureReviewScope(pr,head);
   const current=statusFor(pr);
-  if (current?.head!==pr.head || newestTrigger(current)?.id!==signal.id || !processable(current)) return;
+  if (trackingPaused() || current?.head!==pr.head || newestTrigger(current)?.id!==signal.id || !processable(current)) return;
   const sized={...current,...size,changedLines:size.changedLines ?? current.changedLines};
   if (!bypassReviewSize(sized) && !Number.isSafeInteger(sized.changedLines)) throw Error('GitHub 未返回改动行数');
   put('pr',pr.id,sized);
   if (outsideReviewScope(sized) || settings().reviewEpoch!==epoch || !claim(sized)) return;
   pendingQuotaClaims.delete(pr.id);
-  const [files, parts, checks, failures] = await Promise.all([
+  const [files, parts, checks, requiredState] = await Promise.all([
     scopedFiles ?? pullFiles(pr.repo,pr.number),
     conversation(pr.repo, pr.number),
     checksFor(pr),
-    requiredFailures(pr),
+    requiredCheckState(pr),
   ]);
+  const failures=requiredState?.checks.filter(check=>['fail','cancel'].includes(check.bucket))
+    .map(({name,state,workflow,link})=>({name,state,workflow,url:link})) ?? null;
   if (head.head.sha !== pr.head || head.state !== 'open' || head.draft || !processable(statusFor(pr))) return;
   const {patches,limited}=patchContext(files,head.changed_files);
   const candidateThreads=new Map();
@@ -698,13 +743,13 @@ async function generate(pr,epoch) {
     const config=settings();
     return processable(current) && current.head===pr.head && newestTrigger(current)?.id===signal.id &&
       !outsideReviewScope(current,config.autoReviewMaxLines) && config.reviewEpoch===epoch &&
-      config.scan && config.reviewMode==='running' ? current : null;
+      !trackingPaused() && (adminReview || (config.scan && config.reviewMode==='running')) ? current : null;
   };
   const allowedLines=lines(patches);
   if (!currentJob()) return;
   const mergeConflict=hasMergeConflict(head);
   const required=failures?.length ? await reviewRequiredFailures({...pr,baseRef:head.base.ref,baseSha:pr.baseTip || head.base.sha,
-    files:files.map(file=>file.filename)},failures,files,()=>Boolean(currentJob()) && settings().mode==='auto') : [];
+    files:files.map(file=>file.filename)},failures,files,()=>Boolean(currentJob()) && settings().mode==='auto' && settings().scan && settings().reviewMode==='running') : [];
   const blocker=blockerSummary(mergeConflict,required);
   context.pull.mergeConflict=mergeConflict;
   context.requiredFailures=required;
@@ -725,14 +770,15 @@ async function generate(pr,epoch) {
   }
   const ready=currentJob();
   if (!ready) return;
-  if (blocker) clean.summary=blocker;
+  // CI blockers stay internal; they never become author reminders.
+  const ciWait=requiredState?.state!=='ready';
   const hasFeedback=Boolean(clean.comments.length || clean.summary);
   const reason=acceptedText(assessment.reason) ? assessment.reason.trim() : '';
   const approve=assessment.decision==='approve' && Boolean(reason) && !limited && patches.length>0 && !hasFeedback &&
     !assessment.summary.trim() && assessment.comments.length===0;
   const resolutions=proposedResolutions(assessment,candidateThreads);
   const draft = { id: pr.id, version: crypto.randomUUID(), head: pr.head, trigger: signal.id, replyTo: blocker?null:request.replyTo,
-    ...clean, approve, reason, resolutions, state: hasFeedback || approve || resolutions.length ? 'draft' : 'quiet', limited,
+    ...clean, approve:approve && !ciWait, reason, resolutions, state:ciWait?'quiet':hasFeedback || approve || resolutions.length ? 'draft' : 'quiet', limited, ciWait,
     mergeConflict,failedRequired:required,at:time(),
     ciValidation:files.length===head.changed_files ? ciPlan({...pr,baseRef:head.base.ref},
       files.flatMap(file=>[file.filename,file.previous_filename].filter(Boolean)),head.labels?.map(label=>label.name) || []) : null,
@@ -741,7 +787,7 @@ async function generate(pr,epoch) {
   noteReview(ready,draft);
   put('pr', pr.id, { ...ready, phase: draft.state === 'draft' ? 'ready' : 'quiet',
     urgentReview:ready.urgentReview===true && draft.state==='draft' && opts.mode==='auto' });
-  log(draft.state === 'draft' ? '草稿已生成' : '已审查，暂无可反馈的问题', pr.id);
+  log(ciWait?'等待必需 CI，暂不发布评论':draft.state === 'draft' ? '草稿已生成' : '已审查，暂无可反馈的问题', pr.id);
   if (draft.state==='draft' && opts.mode==='auto' && opts.reviewMode==='running' && opts.scan &&
       settings().mode==='auto' && settings().reviewMode==='running' && settings().autoSince===opts.autoSince &&
       JSON.stringify(activeProfile)===JSON.stringify(profile())) {
@@ -754,8 +800,8 @@ async function generate(pr,epoch) {
 const eligibleReviews = () => list('pr').filter(item=>item.phase==='queued' && !runningReviews.has(item.id) &&
   processable(item) && !outsideReviewScope(item) && !manualQuotaRequired(item));
 
-export function reviewQueue(budget=quota(), now=Date.now()) {
-  const eligible=eligibleReviews().sort(compareReviewPriority);
+export function reviewQueue(budget=quota(), now=Date.now(), adminOnly=false) {
+  const eligible=eligibleReviews().filter(pr=>!adminOnly || newestTrigger(pr)?.adminReview===true).sort(compareReviewPriority);
   const ready=[], retrying=[];
   for (const item of eligible) {
     const after=get('retry',item.id)?.after;
@@ -780,7 +826,7 @@ async function autoPublish(draft) {
     await publish(draft.id,draft.version,null,draft.autoSince);
   } catch (error) {
     const current=get('draft',draft.id);
-    if (current?.version!==draft.version || settings().mode!=='auto' || !settings().scan ||
+    if (trackingPaused() || current?.version!==draft.version || settings().mode!=='auto' || !settings().scan ||
         settings().reviewMode!=='running') return;
     const attempts=(current.autoAttempts || 0)+1;
     const retryable=attempts<5 && !/GitHub (?:400|422)|评论结构|行号|请输入评论/.test(error.message);
@@ -790,14 +836,14 @@ async function autoPublish(draft) {
   }
 }
 
-function selectReviewJob(config) {
-  const ready=config.mode==='auto' && config.autoSince && config.reviewMode==='running' ? list('draft').filter(draft=>{
+function selectReviewJob(config, automatic) {
+  const ready=automatic && config.mode==='auto' && config.autoSince ? list('draft').filter(draft=>{
     const pr=get('pr',draft.id);
     return !runningReviews.has(draft.id) && !publishing.has(draft.id) && !draft.autoBlocked &&
       (draft.autoAfter || 0)<=Date.now() && ['draft','sending','uncertain'].includes(draft.state) &&
       processable(pr) && !outsideReviewScope(pr) && pr.head===draft.head && newestTrigger(pr)?.id===draft.trigger;
   }).sort((a,b)=>compareReviewPriority(get('pr',a.id),get('pr',b.id))) : [];
-  const [pr]=reviewQueue().scheduled;
+  const [pr]=reviewQueue(quota(),Date.now(),!automatic).scheduled;
   const draft=ready[0];
   if (draft && (!pr || reviewPriority(get('pr',draft.id))>=reviewPriority(pr))) return {id:draft.id,stage:'publish',draft};
   return pr ? {id:pr.id,stage:'review',pr} : null;
@@ -838,11 +884,12 @@ async function runReviewJob(task,config) {
 
 export async function nextReview() {
   const config=settings();
-  if (!config.scan || !restReady() || config.reviewMode==='paused') return;
+  if (trackingPaused() || !restReady()) return;
+  const automatic=config.scan && config.reviewMode!=='paused';
   const budget=quota();
-  if (budget.used>=budget.limit) for (const pr of eligibleReviews()) holdOverQuotaMention(pr,budget);
+  if (automatic && budget.used>=budget.limit) for (const pr of eligibleReviews()) holdOverQuotaMention(pr,budget);
   while (runningReviews.size<config.reviewConcurrency) {
-    const task=selectReviewJob(config);
+    const task=selectReviewJob(config,automatic);
     if (!task) return;
     void runReviewJob(task,config);
   }
@@ -902,7 +949,7 @@ export async function nextReviewMaintenance() {
   const config=settings();
   const automatic = () => {
     const live=settings();
-    return live.scan && live.mode==='auto' && live.reviewMode==='running' && live.autoSince===config.autoSince &&
+    return !trackingPaused() && live.scan && live.mode==='auto' && live.reviewMode==='running' && live.autoSince===config.autoSince &&
       live.reviewEpoch===config.reviewEpoch;
   };
   if (maintenanceRunning || !status.login || !restReady() || !automatic()) return;
@@ -947,7 +994,10 @@ export async function nextReviewMaintenance() {
   }
 }
 
-export async function publish(key, version, edited, autoSince = null) {
+export const publish = (key, version, edited, autoSince = null) =>
+  withConversationTurn(key,()=>publishTurn(key,version,edited,autoSince));
+
+async function publishTurn(key, version, edited, autoSince) {
   const pr = get('pr', key);
   let draft = get('draft', key);
   if (!processable(pr) || !draft || draft.head !== pr.head || draft.version !== version ||
@@ -959,11 +1009,11 @@ export async function publish(key, version, edited, autoSince = null) {
   let attempted = false;
   try {
     const current=await pull(pr.repo, pr.number);
-    const [parts, files, user, failures] = await Promise.all([
+    const [parts, files, user, requiredState] = await Promise.all([
       conversation(pr.repo, pr.number),
       pullFiles(pr.repo,pr.number),
       gh('user'),
-      draft.approve ? requiredFailures(pr) : null,
+      draft.approve ? requiredCheckState(pr) : null,
     ]);
     if (current.head.sha===draft.head) {
       const {size}=autoSince?await measureReviewScope(pr,current,undefined,files):
@@ -974,16 +1024,19 @@ export async function publish(key, version, edited, autoSince = null) {
       put('pr',key,sized);
       if (autoSince && outsideReviewScope(sized)) throw Error('超出自动审查范围');
     }
-    const fresh = () => (!autoSince || (settings().mode === 'auto' && settings().reviewMode==='running' && settings().scan && settings().autoSince === autoSince)) && processable(statusFor(pr)) && get('draft', key)?.version === version &&
+    const fresh = () => (!autoSince || (!trackingPaused() && settings().mode === 'auto' && settings().reviewMode==='running' && settings().scan && settings().autoSince === autoSince)) && processable(statusFor(pr)) && get('draft', key)?.version === version &&
       newestTrigger(statusFor(pr))?.id === draft.trigger && (!autoSince || !outsideReviewScope(statusFor(pr)));
     if (!fresh() || !same(user.login, status.login) || current.state !== 'open' || current.draft ||
         current.head.sha !== draft.head || blocked(current.user.login)) throw Error('GitHub 上的 PR 状态已变化');
     const text = validate(edited || (draft.state==='draft' && draft.saved) || draft, lines(files));
-    const blocker=draft.approve ? blockerSummary(hasMergeConflict(current),failures || []) : '';
-    if (blocker && !text.summary) {
-      text.summary=blocker;
-      draft={...draft,replyTo:null};
+    if (draft.approve && requiredState?.state!=='ready') {
+      const waiting=put('draft',key,{...draft,approve:false,state:'quiet',ciWait:true});
+      noteReview(statusFor(pr),waiting);
+      put('pr',key,{...statusFor(pr),phase:'quiet',urgentReview:false});
+      log('等待必需 CI，暂不发布批准或评论',key);
+      return;
     }
+    if (draft.approve && hasMergeConflict(current)) throw Error('PR 存在合并冲突，暂不批准');
     const approve=draft.approve===true && !draft.limited && !text.comments.length && !text.summary;
     if (!approve && !text.comments.length && !text.summary && !draft.resolutions?.length) throw Error('请输入评论');
     if (edited && JSON.stringify(text) !== JSON.stringify({ summary: draft.summary, comments: draft.comments })) {
@@ -1000,6 +1053,20 @@ export async function publish(key, version, edited, autoSince = null) {
       : mine.find(item=>item.body?.includes(marker(draft,'review')));
     let replyReceipt=mine.find(item=>item.body?.includes(marker(draft,'reply')));
     let submittedApproval=false;
+    const newReviewText=review && !reviewReceipt && !approve;
+    const newReply=inlineReply && !replyReceipt;
+    if (newReviewText || newReply) {
+      const liveParts=await conversation(pr.repo,pr.number);
+      if (!fresh()) throw Error('发布已暂停');
+      if ((newReviewText && awaitingReply(liveParts,user.login)) ||
+          (newReply && awaitingReply(liveParts,user.login,draft.replyTo))) {
+        const quiet=put('draft',key,{...draft,state:'quiet',suppressed:'awaiting-reply'});
+        noteReview(statusFor(pr),quiet);
+        put('pr',key,{...statusFor(pr),phase:'quiet',urgentReview:false});
+        log('等待他人回复，未连续发布评论',key);
+        return;
+      }
+    }
     if (review && !reviewReceipt) {
       if (!fresh()) throw Error('发布已暂停');
       attempted = true;
@@ -1109,7 +1176,7 @@ export function saveFeedback(key, input) {
 
 export async function learn(force = false, history = false) {
   if (status.learning) { if (force) throw Error('已有学习任务在运行'); return; }
-  if (!force && !settings().learn) return;
+  if (!force && (trackingPaused() || !settings().learn)) return;
   const feedback = list('feedback').filter(item => item.scope!=='author' && !get('learned', item.id) &&
     (settings().private || item.private===false || get('pr', item.pr)?.private === false)).slice(0, 12);
   const timeline = get('config','learning') || {};
@@ -1185,8 +1252,8 @@ export async function learn(force = false, history = false) {
   } finally { status.learning = false; }
 }
 
-export async function regenerate(key,urgent = false) {
+export async function regenerate(key,urgent = false,adminReview = false) {
   const pr = get('pr', key);
   if (!trackingTrigger(pr)) throw Error('找不到这个 PR');
-  return enqueueManual(pr.repo+'#'+pr.number,urgent);
+  return enqueueManual(pr.repo+'#'+pr.number,urgent,undefined,undefined,{adminReview});
 }

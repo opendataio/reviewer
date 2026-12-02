@@ -5,22 +5,58 @@ import { isDeepStrictEqual } from 'node:util';
 import { localConfig } from './local-config.mjs';
 
 export const stateDir = process.env.REVIEWER_STATE;
+export const adminMode = process.env.REVIEWER_MODE === 'admin';
+if (process.env.REVIEWER_MODE && !['reviewer','admin'].includes(process.env.REVIEWER_MODE))
+  throw Error('REVIEWER_MODE must be reviewer or admin');
 export const storage = process.env.REVIEWER_STORAGE ?? 'sqlite';
 if (storage !== 'sqlite' && storage !== 'mongodb')
   throw Error('REVIEWER_STORAGE must be sqlite or mongodb');
+if (adminMode && storage!=='mongodb') throw Error('Administrator mode requires MongoDB storage');
 const mongoURI = process.env.REVIEWER_MONGODB_URI;
 delete process.env.REVIEWER_MONGODB_URI;
 const mongo = storage === 'mongodb'
-  ? (await import('./mongo-store.mjs')).openMongoStore(mongoURI)
+  ? (await import('./mongo-store.mjs')).openMongoStore(mongoURI, adminMode)
   : null;
+const sqliteFile = 'reviewer.sqlite';
 mkdirSync(stateDir, { recursive: true, mode: 0o700 });
-const db = new DatabaseSync(mongo ? ':memory:' : stateDir + '/reviewer.sqlite');
+const db = new DatabaseSync(mongo ? ':memory:' : stateDir + '/' + sqliteFile);
 if (!mongo) db.exec('PRAGMA journal_mode = WAL');
 db.exec(`
 CREATE TABLE IF NOT EXISTS records (bucket TEXT, id TEXT, value TEXT NOT NULL, PRIMARY KEY (bucket, id));`);
+let mongoTarget;
+let adminRuntime;
+const insert = db.prepare('INSERT INTO records (rowid, bucket, id, value) VALUES (?, ?, ?, ?)');
+function loadRecords(records) {
+  for (const {sequence, bucket, id, value} of records) insert.run(sequence, bucket, id, value);
+}
 if (mongo) {
-  const insert = db.prepare('INSERT INTO records (rowid, bucket, id, value) VALUES (?, ?, ?, ?)');
-  for (const {sequence, bucket, id, value} of mongo.load()) insert.run(sequence, bucket, id, value);
+  const {records, target, hosts, runtime} = mongo.load();
+  mongoTarget = {engine:storage, target, hosts};
+  loadRecords(records);
+  adminRuntime=runtime;
+}
+export const storageTarget = mongoTarget ?? {engine:storage, target:sqliteFile, hosts:[]};
+export const sharedRuntime = () => adminRuntime;
+export const mongoControl = (action,input) => mongo.control(action,input);
+let refreshing;
+export async function refreshAdminStorage() {
+  if (!adminMode) return;
+  refreshing ??= (async ()=>{
+    const {records,runtime}=await mongoControl('refresh',{revision:adminRuntime?.revision});
+    if (records) {
+      db.exec('BEGIN');
+      try {
+        db.exec('DELETE FROM records');
+        loadRecords(records);
+        db.exec('COMMIT');
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    }
+    adminRuntime=runtime;
+  })().finally(()=>{refreshing=undefined;});
+  await refreshing;
 }
 const getRow = db.prepare('SELECT value FROM records WHERE bucket = ? AND id = ?');
 const rows = db.prepare('SELECT value FROM records WHERE bucket = ? ORDER BY rowid DESC');
@@ -63,6 +99,7 @@ export const del = (bucket, id) => {
   return mongo && !pending ? transaction(write) : write();
 };
 export function transaction(write) {
+  if (adminMode) throw Error('Administrator mode submits changes to the execution service');
   checkStorage();
   db.exec('BEGIN IMMEDIATE');
   if (mongo) pending = [];
@@ -95,14 +132,18 @@ export function log(text, pr) {
   for (const entry of list('activity').slice(149)) del('activity', entry.id);
 }
 export const settings=()=>{
-  const config={autoReviewMaxLines:500,authorAutoPushLimit:10,...localConfig.defaults,...get('config','settings')};
+  const defaults=adminMode?(adminRuntime?.defaults ?? localConfig.defaults):localConfig.defaults;
+  const config={autoReviewMaxLines:500,authorAutoPushLimit:10,...defaults,...get('config','settings')};
   delete config.reviewTrial;
   delete config.pilot;
   if (config.reviewMode==='trial') config.reviewMode='running';
   if (config.preferences.filter==='pilot') config.preferences={...config.preferences,filter:'all'};
   return config;
 };
-if (!get('config', 'settings')) {
+export const trackingPaused = () => get('config','trackingPaused')?.paused===true;
+export const prTrackingPaused = id => typeof id==='string' &&
+  (get('pr',id)?.paused===true || get('own',id)?.paused===true);
+if (!adminMode && !get('config', 'settings')) {
   transaction(() => {
     if (!get('config','settings')) {
       put('config','settings',{autoSince:localConfig.defaults.mode==='auto' ? time() : null});

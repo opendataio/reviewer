@@ -19,6 +19,8 @@ Local SQLite mode runs without installing npm dependencies. Run `npm test` for a
 
 See the [product and architecture audit](docs/reviewer-audit.md) for the redesign plan and browser test instructions.
 
+For a hosted administrator console with browser sign-in, encrypted MongoDB configuration, and computer/phone access, see [Cloud administrator deployment](docs/cloud-admin.md). The cloud entry point is separate from local startup and never runs the execution service.
+
 **Assigned to me** tracks open pull requests assigned to your GitHub account in review-enabled projects. The table shows merge and close recommendations with their evidence. **Review now** requests priority review without using the daily quota. Merge and close decisions stay with you on GitHub.
 
 The PR lists accept filters such as `is:open ci:failed -is:draft` and `assignee:@me label:"needs review"`. Separate conditions with spaces to require all of them. The filter applies to the currently selected list and the metadata already available to that view.
@@ -62,11 +64,27 @@ REVIEWER_MONGODB_URI="mongodb+srv://<database-user>:<password>@<cluster-host>/?r
 
 Use the connection string from Atlas and percent-encode special characters in its credentials. Give the database user `readWrite` access to `reviewer`, and allow the Reviewer's host IP in Atlas. Keep the file private (mode `600`). Restart Reviewer and check that `/health` reports `"storage":"mongodb"`.
 
-Reviewer uses `reviewer.records`. It ensures a unique `(bucket, id)` index and a `(bucket, sequence descending)` index. MongoDB holds the durable records and Reviewer loads them into an in-memory view at startup. Use one running Reviewer instance per database and restart it after any offline changes to the collection. Startup requires a reachable MongoDB deployment. If a write cannot be confirmed, Reviewer stops serving state and requires a restart to reload it.
+Reviewer uses `reviewer.records`. It ensures a unique `(bucket, id)` index and a `(bucket, sequence descending)` index. MongoDB holds the durable records and Reviewer loads them into an in-memory view at startup. Use one execution service per database. Startup requires a reachable MongoDB deployment. If a write cannot be confirmed, the execution service stops serving state and requires a restart to reload it.
 
 Changing storage selects a separate set of records. Existing SQLite data is not imported. An empty MongoDB collection starts with the usual defaults and any initial profile from `config.json`. To reopen the local database, set `REVIEWER_STORAGE=sqlite` and restart. Credentials, runtime configuration, logs, and local validation workspaces stay on the host.
 
 To test the MongoDB backend, run `REVIEWER_TEST_MONGOD=/path/to/mongod npm run test:mongodb`. The test uses a temporary loopback replica set.
+
+### Use an administrator workspace on another computer
+
+Keep the machine that discovers PRs and runs reviews in the default `REVIEWER_MODE=reviewer`. On the administrator computer, run setup with a separate local state directory and configure the same MongoDB cluster in its `connections.env`:
+
+```dotenv
+REVIEWER_MODE=admin
+REVIEWER_STORAGE=mongodb
+REVIEWER_MONGODB_URI="mongodb+srv://<database-user>:<password>@<cluster-host>/?retryWrites=true&w=majority"
+```
+
+Start Reviewer normally. The header shows **Administrator mode** and whether the execution service is online. The administrator only reads shared state in the background. It sends explicit requests through MongoDB for adding a PR, requesting a review, editing drafts or profile rules, recording feedback, changing settings, and pausing individual PRs. Explicit review requests follow the configured publishing mode: automatic mode publishes the result, while draft mode keeps it for review. Automatic publishing still requires scanning and automatic reviews to be enabled. Use **Pause all automatic tracking** to stop intake, reviews, and follow-up on the execution service without changing its other settings. Review requests placed while tracking is paused wait in the queue until it resumes.
+
+The execution service picks up settings and pause requests independently of slower review requests, typically within a second. Requests submitted while it is offline remain pending. An interrupted request is not replayed automatically. Both computers need access to the same database. Only the execution service needs GitHub and model credentials. Reviewer stores requests in `reviewer.admin_commands` and execution status in `reviewer.runtime`.
+
+Both modes report their service presence to `reviewer.instances` every five seconds. **Deployments** shows registered and online machines and instances, each instance's role, last heartbeat, start time, and release. After 20 seconds without a heartbeat an instance is marked offline and remains in the list. Services must run this version or later and connect to the same MongoDB deployment to appear together.
 
 ### Share settings with a teammate
 
@@ -174,3 +192,13 @@ The workspace header and `/health` report the running deployment's Git commit an
 On macOS, set `runtime.launchJob` to the service's LaunchAgent label if you want the app to reconnect or recover it through LaunchAgent. An optional external watchdog can check `/health`. The maintenance script supports candidate syntax checks and a smoke test, with rollback if deployment fails.
 
 For private phone access with Tailscale Serve, configure `runtime.mobileServe` with the private HTTPS `origin`, authorized Tailscale `login`, and a separate loopback `port`. Point Serve at that proxy port. Both Reviewer listeners bind to loopback. Mobile write requests must come from the configured HTTPS origin. Keep the primary port local and use private Serve access.
+
+Reviewer waits for another person to reply before posting another comment in the same PR conversation or inline thread. New commits, CI changes, bot messages, and activity in other inline threads do not reset that turn. Empty approvals and resolving addressed threads can still proceed. Existing publication receipts are preserved when recovering an interrupted publication.
+
+Required CI failures and pending checks stay internal. Once the required checks pass, tracked CI-held reviews resume automatically on the same head, without another author message or daily quota charge. A final approval rechecks required CI; a regression returns to silent waiting. Older CI-only sent reviews are eligible for the same recovery.
+
+Reviewer silently retries a failed GitHub Actions job or Buildkite job once per PR head and check when logs show a transient infrastructure failure, or the same job has a successful run on the same PR commit. Ordinary assertion failures without flaky evidence stay held. Retries revalidate the current head, open PR, automatic mode and pause settings, respect provider retry history, and persist an intent before requesting a rerun so uncertain responses are not repeated. CI results then use the normal silent resume flow; no author reminder is posted.
+
+Tracked PR rows, review history, and PR details show required CI and auto-merge independently of the review outcome. Required CI uses GitHub required-check flags and is tied to the current head; unavailable or incomplete results remain unknown. An approval can therefore appear alongside a failed required check or enabled auto-merge.
+
+Deployments separates online and offline instances. Offline records older than 48 hours are pruned when the shared registry is read. Selected cleanup works from an administrator even when the executor is offline, rechecks heartbeat freshness on the database server, and never stops a service or deletes an online instance.

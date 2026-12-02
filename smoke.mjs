@@ -10,6 +10,7 @@ const temporary=await mkdtemp(join(tmpdir(),'reviewer-smoke-'));
 process.env.REVIEWER_STATE=temporary;
 process.env.REVIEWER_CONFIG=join(temporary,'config.json');
 process.env.REVIEWER_STORAGE='sqlite';
+process.env.REVIEWER_MODE='reviewer';
 const repo='example/project';
 const fullJobs=['Build example','Build client'];
 const expensiveSkip='skip-long-jobs';
@@ -848,6 +849,9 @@ try {
   }
   assert.ok(health?.ok);
   const result=await fetch(base+'/api/state').then(x=>x.json());
+  assert.deepEqual(result.storageTarget,{engine:'sqlite',target:'reviewer.sqlite',hosts:[]});
+  assert.equal(result.deployments.available,false);
+  assert.equal(result.deployments.reason,'sqlite');
   assert.equal(result.config.days,defaults.days);
   assert.equal(result.config.reviewMode,'running');
   assert.equal(result.config.mode,'auto');

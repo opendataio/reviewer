@@ -1,6 +1,6 @@
 import { MessageChannel, receiveMessageOnPort, Worker } from 'node:worker_threads';
 
-export function openMongoStore(uri) {
+export function openMongoStore(uri, admin) {
   if (!/^mongodb(?:\+srv)?:\/\//.test(uri ?? ''))
     throw Error('Set REVIEWER_MONGODB_URI in connections.env to use MongoDB storage');
 
@@ -8,7 +8,7 @@ export function openMongoStore(uri) {
   // driver runs in a worker so it can complete I/O while a write awaits its ack.
   const {port1, port2} = new MessageChannel();
   const worker = new Worker(new URL('./mongo-store-worker.mjs', import.meta.url), {
-    workerData:{uri, port:port2}, transferList:[port2], execArgv:[], env:{},
+    workerData:{uri, admin, port:port2}, transferList:[port2], execArgv:[], env:{},
   });
   let fault;
   function fail(message) {
@@ -31,12 +31,29 @@ export function openMongoStore(uri) {
     const response = receiveMessageOnPort(port1)?.message;
     if (!response || response.error)
       throw fail(response?.error ?? 'MongoDB storage response was unavailable.');
-    return response.records;
+    return response;
+  }
+
+  function control(action, input) {
+    if (fault) return Promise.reject(fault);
+    return new Promise((resolve,reject)=>{
+      const {port1:result,port2:reply}=new MessageChannel();
+      const timeout=setTimeout(()=>finish(reject,Error('MongoDB control request timed out')),15_000);
+      function finish(callback,value) {
+        clearTimeout(timeout);
+        result.close();
+        callback(value);
+      }
+      result.once('message',response=>response.error
+        ? finish(reject,Error(response.error)) : finish(resolve,response));
+      port1.postMessage({action,changes:input,reply},[reply]);
+    });
   }
 
   return {
     load:() => request('load', undefined, 30_000),
     commit:changes => request('commit', changes, 12_000),
     failure:() => fault,
+    control,
   };
 }

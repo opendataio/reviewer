@@ -1,3 +1,4 @@
+import { requiredReviewDayCI } from './pr-status.mjs';
 import { execFile } from 'node:child_process';
 const env = { ...process.env, GH_PROMPT_DISABLED: '1', GH_HOST: 'github.com' };
 export function parsePR(value) {
@@ -90,14 +91,18 @@ export function lines(files) {
 
 export async function pullBatch(repo, numbers) {
   const [owner, name] = repo.split('/');
-  const fields = `number title url state isDraft createdAt updatedAt headRefOid body additions deletions changedFiles mergeable mergeStateStatus reviewDecision baseRefName baseRefOid headRefName
+  const fields = number => `number title url state isDraft createdAt updatedAt headRefOid body additions deletions changedFiles mergeable mergeStateStatus reviewDecision baseRefName baseRefOid headRefName
     baseRef { target { oid } }
-    commits(last:1){nodes{commit{oid statusCheckRollup{state}}}}
+    autoMergeRequest{enabledAt}
+    commits(last:1){nodes{commit{oid statusCheckRollup{state contexts(first:100){pageInfo{hasNextPage} nodes{
+      ... on CheckRun{name conclusion isRequired(pullRequestNumber:${number})}
+      ... on StatusContext{context state isRequired(pullRequestNumber:${number})}
+    }}}}}}
     headRepository { nameWithOwner defaultBranchRef { name } owner { login } }
     author { login } assignees(first: 30) { nodes { login } }
     reviewRequests(first: 50) { nodes { requestedReviewer { ... on User { login } } } }
     baseRepository { nameWithOwner isPrivate }`;
-  const aliases = numbers.map(number => `p${number}:pullRequest(number:${number}){${fields}}`).join('\n');
+  const aliases = numbers.map(number => `p${number}:pullRequest(number:${number}){${fields(number)}}`).join('\n');
   const query = `query { repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){${aliases}} }`;
   const result = await gh('graphql', { query });
   return new Map(Object.values(result.data.repository || {}).filter(Boolean).map(pr => [pr.number, {
@@ -105,6 +110,8 @@ export async function pullBatch(repo, numbers) {
     draft: pr.isDraft, created_at:pr.createdAt, updated_at: pr.updatedAt, additions:pr.additions,deletions:pr.deletions,changed_files:pr.changedFiles,
     merge:pr.mergeStateStatus, mergeable:pr.mergeable, decision:pr.reviewDecision,
     ciRollup:pr.commits?.nodes[0]?.commit?.statusCheckRollup?.state,
+    requiredCI:requiredReviewDayCI(pr.commits?.nodes[0]?.commit?.statusCheckRollup),
+    autoMergeEnabled:Boolean(pr.autoMergeRequest),
     head: { sha:pr.headRefOid, ref:pr.headRefName, repo:pr.headRepository }, baseRef:pr.baseRefName, baseSha:pr.baseRefOid,
     baseTip:pr.baseRef?.target?.oid, user: pr.author || { login: 'ghost' },
     assignees: pr.assignees.nodes, requested_reviewers: pr.reviewRequests.nodes.map(x => x.requestedReviewer).filter(x => x?.login),

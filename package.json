@@ -9,9 +9,13 @@
   "scripts": {
     "setup": "node setup.mjs",
     "start": "node start.mjs",
-    "test": "node smoke.mjs",
+    "start:cloud": "node cloud-admin.mjs",
+    "cloud:init": "node cloud-init.mjs",
+    "test": "node smoke.mjs && node --test test/cloud-admin.test.mjs test/cloud-mongodb.test.mjs test/conversation-turn.test.mjs test/ci-review.test.mjs test/ci-retry.test.mjs",
     "test:browser": "node test/browser.mjs",
-    "test:mongodb": "node --test test/mongo-store.test.mjs"
+    "test:mongodb": "node --test test/mongo-store.test.mjs",
+    "test:cloud": "node --test test/cloud-admin.test.mjs test/cloud-mongodb.test.mjs",
+    "test:cloud:browser": "node test/cloud-browser.mjs"
   },
   "dependencies": {
     "mongodb": "7.9.1"

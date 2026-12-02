@@ -4,7 +4,7 @@ const chartModule=await import('/review-day-charts.js').catch(()=>null);
 const content = document.querySelector('#content');
 const drawer = document.querySelector('#detail');
 const connectionStatus = document.querySelector('#connection-status');
-const navNames = {queue:'PR 队列',reviewDay:'Review Day',assigned:'分配给我',approvals:'批准总结',author:'我的 PR',failedCI:'Failed CI',identity:'人物与身份',projects:'项目',profile:'审查画像',activity:'活动记录',updates:'更新记录',settings:'连接与设置'};
+const navNames = {queue:'PR 队列',reviewDay:'Review Day',assigned:'分配给我',approvals:'批准总结',author:'我的 PR',failedCI:'Failed CI',identity:'人物与身份',projects:'项目',profile:'审查画像',activity:'活动记录',updates:'更新记录',deployments:'部署实例',settings:'连接与设置'};
 const phases = {checking:'读取中',queued:'等我 Review',ready:'草稿待看',reviewer:'等我 Review',manualReview:'待人工审查',author:'等作者',quiet:'已审查，无评论',
   approved:'已批准',merged:'已合并',paused:'已暂停',ignored:'已忽略',closed:'已关闭',draftPR:'Draft PR',private:'私有仓库',own:'自己的 PR',
   old:'超出时间范围',disabled:'项目已停用',filtered:'人物规则未通过',needs:'等我处理',prepared:'候选已验证',running:'等 CI',watching:'跟进中',
@@ -74,6 +74,17 @@ const github = link => /^https:\/\/github\.com\//i.test(link || '') ? escape(lin
 const when = value => value ? new Date(value).toLocaleString(language==='en'?'en-US':'zh-CN',
   { timeZone:state?.quotaTimeZone,month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23' }) : '—';
 const chip = phase => `<span class="chip ${phase}">${phases[phase] || '读取中'}</span>`;
+function prStatusMarkup(pr) {
+  if (!pr || ['merged','closed'].includes(pr.phase)) return '';
+  const ci=pr.ciStatusHead===pr.head?pr.requiredCI?.ci:'unknown';
+  const labels={failed:['error','必需 CI 失败'],pending:['checking','必需 CI 进行中'],passed:['approved','必需 CI 已通过'],
+    none:['watching','无必需 CI'],unknown:['checking','必需 CI 待核对']};
+  const [kind,text]=labels[ci] || labels.unknown;
+  const failures=ci==='failed'?(pr.requiredCI?.ciFailures || []):[];
+  return `<div class="pr-status"><span class="chip ${kind}">${text}</span>${pr.autoMergeEnabled===true?
+    '<span class="chip watching">已开启自动合并</span>':''}${failures.length?`<div class="pr-meta">${failures.map(escape).join(' · ')}</div>`:''}</div>`;
+}
+
 const label = pr => pr.repo + '#' + pr.number;
 const ciPlanText={skip:'可跳过昂贵 CI',smoke:'保留 smoke',full:'需要完整验证',standard:'保留默认 CI'};
 function ciPlanMarkup(plan) {
@@ -99,7 +110,29 @@ async function request(path, data) {
     headers:{'Content-Type':'application/json','x-reviewer-token':state.nonce},body:JSON.stringify(data)};
   const response = await fetch('/api/' + path, options);
   const result = await response.json();
+  const cloudLink=document.querySelector('#cloud-account');
+  if (cloudLink?.hidden && response.headers.get('x-reviewer-cloud')==='1') {
+    cloudLink.hidden=false;
+    const manifest=document.createElement('link');
+    manifest.rel='manifest';
+    manifest.href='/admin/manifest.webmanifest';
+    document.head.append(manifest);
+  }
+  if (result.loginRequired || result.databaseSetup) {
+    location.replace('/admin/');
+    throw Error(result.error);
+  }
   if (!response.ok) throw Error(result.error);
+  if (response.status===202 && result.commandId) {
+    for (let attempt=0;attempt<24;attempt++) {
+      const command=await request('admin-command-status',{id:result.commandId});
+      if (command.status==='done') return command.result ?? {ok:true};
+      if (command.status==='failed') throw Error(command.error);
+      if (!state.workerOnline) break;
+      await new Promise(resolve=>setTimeout(resolve,500));
+    }
+    throw Error('请求已保存，等待执行服务处理');
+  }
   return result;
 }
 async function refresh(force = false) {
@@ -111,6 +144,7 @@ async function refresh(force = false) {
     if (requestId<appliedSnapshot) return;
     appliedSnapshot=requestId;
     connectionStatus.hidden=false;
+    updateStorageStatus();
     throw error;
   }
   if (requestId<appliedSnapshot) return;
@@ -119,7 +153,7 @@ async function refresh(force = false) {
   const previous = state;
   state = incoming;
   if (!initialized) {
-    loadPreferences(state.config.preferences);
+    loadPreferences(state.mode==='admin'?{...state.config.preferences,...savedPrefs}:state.config.preferences);
     const entry=new URLSearchParams(location.search);
     if (entry.get('view')==='reviewed') {
       active='queue';filter='reviewed';
@@ -136,6 +170,8 @@ async function refresh(force = false) {
   } else if (drawer.open && drawer.dataset.own && JSON.stringify(previous?.own)!==JSON.stringify(state.own)) {
     authorDetail(drawer.dataset.own);
   }
+  updateStorageStatus();
+  updateServiceMode();
 }
 function loadPreferences(prefs) {
   if (!prefs) return;
@@ -161,7 +197,7 @@ function loadPreferences(prefs) {
 function persistPreference(change) {
   const cache={view:active,filter,ownFilter,tableSorts,reviewedFilter,reviewDayGroup,reviewDayMerge,reviewDaySort,reviewDaySortReverse,assignedGroup,assignedSort,assignedSortReverse,hiddenReviewDaySeries,language,theme,project:selectedProject,queries,ciIncidentFilter};
   try {localStorage.setItem('reviewer-preferences',JSON.stringify(cache));} catch {}
-  if (state) {
+  if (state && state.mode!=='admin') {
     const pending=structuredClone(change);
     preferenceWrites=preferenceWrites.then(()=>request('preferences',pending)).catch(error=>toast(error.message));
   }
@@ -172,6 +208,38 @@ function leaveLinkedSearch() {
   if (url.searchParams.get('view')!=='reviewed') return;
   for (const key of ['view','result','q']) url.searchParams.delete(key);
   history.replaceState(history.state,'',url);
+}
+function updateStorageStatus() {
+  const status=document.querySelector('#storage-status');
+  status.hidden=!state && connectionStatus.hidden;
+  const storage=state?.storageTarget;
+  let detail=translate('存储目标未知');
+  if (!connectionStatus.hidden) detail=translate('存储状态未确认');
+  else if (storage?.engine==='sqlite') detail=translate('本地 SQLite')+' · '+storage.target;
+  else if (storage?.engine==='mongodb') {
+    const name=storage.hosts.some(host=>/\.mongodb\.net(?::\d+)?$/i.test(host))?'MongoDB Atlas':'MongoDB';
+    detail=[name,storage.target,...storage.hosts].join(' · ');
+  }
+  for (const target of document.querySelectorAll('[data-storage-target]')) {
+    if (target.textContent!==detail) target.textContent=detail;
+  }
+}
+function updateServiceMode() {
+  const label=document.querySelector('#service-mode');
+  const banner=document.querySelector('#admin-banner');
+  const tracking=document.querySelector('#tracking-toggle');
+  const mode=state?.mode;
+  const admin=mode==='admin';
+  document.documentElement.dataset.reviewerMode=mode || '';
+  label.hidden=!mode;
+  banner.hidden=!admin;
+  tracking.hidden=!mode;
+  if (!mode) return;
+  label.textContent=translate(admin?'管理员模式':'执行模式');
+  tracking.textContent=translate(state.trackingPaused?'恢复所有自动跟进':'暂停所有自动跟进');
+  tracking.setAttribute('aria-pressed',String(state.trackingPaused===true));
+  if (admin) banner.textContent=translate(state.workerOnline?'执行服务在线':'执行服务离线')+' · '+
+    translate('此界面读取数据库，手动请求交给执行服务处理。');
 }
 function display() {
   document.querySelector('#workspace-title').textContent=state?.workspaceTitle?.[language] || '';
@@ -191,6 +259,8 @@ function display() {
   const themeButton=document.querySelector('[data-action=theme]');
   themeButton.setAttribute('aria-label',theme==='dark'?'切换浅色主题':'切换深色主题');
   setLanguage(language);
+  updateStorageStatus();
+  updateServiceMode();
   displayLanguage(document.body);
   if (state && active==='reviewDay') updateReviewDayCharts();
 }
@@ -385,7 +455,7 @@ function reviewHistory() {
     return `<tr data-review-id="${escape(item.id)}" ${searchAttributes({...current,...item})} class="review-history-row">
       <td><button class="link-button pr-title" data-action="detail" data-id="${escape(item.id)}">${escape(item.title || label(item))}</button>
       <div class="pr-meta">${escape(label(item))}</div>${requestSourceMarkup(item.id,'GitHub')}</td>
-      <td>${chip(item.phase)}</td>
+      <td>${chip(item.phase)}${prStatusMarkup(current)}</td>
       <td><div class="review-outcome"><span class="chip ${item.result==='draft'?'reviewer':item.result}">${results[item.result] || '已审查'}</span>
         ${item.approvalUrl && github(item.approvalUrl)?`<a href="${github(item.approvalUrl)}" target="_blank" rel="noreferrer">${item.approvalOrigin==='account-unmarked'?'看已有批准 ↗':'看批准 ↗'}</a>`:''}
         ${item.sentAt?action('查看 Reviewer 评论','reviewer-comments',item.id,'ghost'):''}
@@ -455,12 +525,12 @@ function queue() {
       extra:[slackSignal?.slackSource?.workspaceName,slackSignal?.slackSource?.channelName].filter(Boolean),
       ...(pr.phase==='draftPR'?{draft:true}:{})})}><td><button class="link-button pr-title" data-action="detail" data-id="${escape(pr.id)}">${escape(pr.title || label(pr))}</button>
       <div class="pr-meta">${escape(label(pr))}${pr.author ? ' · @'+escape(pr.author):''}</div></td>
-      <td>${retryAt || deferred.has(pr.id) || positions.has(pr.id)?`<span class="chip queued">${retryAt?filters.retrying:deferred.has(pr.id)?filters.deferred:'等待自动审查'}</span>`:chip(job?job.stage==='publish'?'publishing':'reviewing':pr.phase)}
+      <td>${retryAt || deferred.has(pr.id) || positions.has(pr.id)?`<span class="chip queued">${retryAt?filters.retrying:deferred.has(pr.id)?filters.deferred:'等待自动审查'}</span>`:chip(job?job.stage==='publish'?'publishing':'reviewing':pr.phase)}${prStatusMarkup(pr)}
       ${job?`<div class="pr-meta">开始于 ${when(job.startedAt)}</div>`:retryAt?`<div class="description">最早重试时间 · ${when(retryAt)}</div>`:pr.phase==='oversize'?`<div class="pr-meta">${pr.reviewScope?.lines ?? pr.changedLines} / ${state.config.autoReviewMaxLines} 行</div>`:''}</td><td>${escape(signal?.label || '—')}${slackSignal && slackSignal!==signal?`<div class="description">${escape(slackSignal.label)}</div>`:''}${slackRequestSource(slackSignal)}${quotaFree.has(pr.id)?`<div class="description">${priority}</div>`:''}</td><td>${when(pr.updated)}</td>
       <td><div class="row-actions">${action(hasDraft ? '查看草稿':'详情','detail',pr.id,'ghost')}${!job && ['queued','oversize','manualReview'].includes(pr.phase) && !state.manualPriority.includes(pr.id)?action('立即审查','generate-urgent',pr.id,'ghost'):''}${!['closed','merged','ignored','own','filtered','old'].includes(pr.phase) ? action(pr.paused?'恢复':'暂停','pause',pr.id) : ''}</div></td></tr>`;
   }).join('');
   const {status, config} = state;
-  const reviewMode=!config.scan?'后台跟进已暂停':config.reviewMode==='paused'?'审查已暂停，继续接收入队':'自动审查已开启';
+  const reviewMode=state.trackingPaused?'已暂停所有自动跟进':!config.scan?'后台跟进已暂停':config.reviewMode==='paused'?'审查已暂停，继续接收入队':'自动审查已开启';
   const countInProject=group=>prs.filter(pr=>group.has(pr.id)).length;
   const retryCount=countInProject(retrying);
   const deferredCount=countInProject(deferred);
@@ -473,7 +543,7 @@ function queue() {
     (status.githubError || status.modelError ? `<div class="notice">${escape([status.githubError,status.modelError].filter(Boolean).join(' · '))}</div>`:'') +
     `<section class="panel"><div class="panel-heading"><h2>${filter==='all'?'跟进列表':filters[filter]}</h2><div class="queue-tools">${tableSorts.queue?.key?action('恢复队列顺序','table-sort-reset','queue'):''}${toolsMarkup()}<select id="filter" aria-label="筛选状态">
     ${Object.entries(filters).map(([key,name])=>`<option value="${key}" ${key===filter?'selected':''}>${name}</option>`).join('')}</select></div></div>
-    ${rows ? `<div class="table-wrap"><table><thead><tr>${tableHeader('queue','pr','Pull request')}${tableHeader('queue','status','状态')}${tableHeader('queue','trigger','最近触发')}${tableHeader('queue','updated','入队时间')}<th scope="col">操作</th></tr></thead><tbody>${rows}</tbody></table></div>` :
+    ${rows ? `<div class="table-wrap"><table class="queue-table"><thead><tr>${tableHeader('queue','pr','Pull request')}${tableHeader('queue','status','状态')}${tableHeader('queue','trigger','最近触发')}${tableHeader('queue','updated','入队时间')}<th scope="col">操作</th></tr></thead><tbody>${rows}</tbody></table></div>` :
     '<p class="empty">这个筛选下还没有 PR。</p>'}</section>
     <p class="sync-note">${config.scan ? 'GitHub 同步 · '+when(status.lastPoll) : '后台跟进已暂停'}</p>`;
 }
@@ -526,6 +596,52 @@ function updatesPage() {
     <section class="panel"><div class="panel-heading"><h2>最近提交</h2></div>
     ${rows?`<ol class="timeline update-log">${rows}</ol>`:'<p class="empty">当前部署没有提交记录。</p>'}</section>`;
 }
+const selectedInstances=new Set();
+function deploymentsPage() {
+  const info=state.deployments;
+  const heading=hero('部署实例','显示连接同一 MongoDB 的 Reviewer 服务。每 5 秒上报一次心跳，超过 20 秒未上报即视为离线。');
+  if (!info?.available) {
+    const message=info?.reason==='sqlite'?'当前使用本地 SQLite，共享实例列表需要 MongoDB。':'暂时无法读取部署实例。';
+    return heading+`<section class="panel"><p class="empty">${message}</p></section>`;
+  }
+  const heartbeatTime=value=>value && Number.isFinite(Date.parse(value))?
+    `<time datetime="${escape(value)}" data-no-translate>${escape(commitTime(value))}</time>`:'—';
+  const platform={darwin:'macOS',linux:'Linux',win32:'Windows'};
+  const offline=info.instances.filter(row=>!row.online);
+  const allowed=new Set(offline.map(row=>row.id));
+  for (const id of selectedInstances) if (!allowed.has(id)) selectedInstances.delete(id);
+  const rows=items=>items.map(row=>{
+    const current=row.id===info.currentId;
+    const isAdmin=row.mode==='admin';
+    return `<tr data-instance-id="${escape(row.id)}">
+      <td>${!row.online?`<label class="check"><input type="checkbox" data-instance-select="${escape(row.id)}" ${selectedInstances.has(row.id)?'checked':''} aria-label="${escape(translate('选择实例')+' '+row.machine+' PID '+row.pid)}"></label>`:''}<strong data-no-translate>${escape(row.machine)}</strong>${current?' <span class="chip watching">当前实例</span>':''}
+        <div class="pr-meta">${escape(platform[row.platform] || row.platform)} · PID ${escape(row.pid)} · ${escape(row.port)}</div></td>
+      <td><span class="chip ${isAdmin?'queued':'watching'}">${isAdmin?'管理员':'执行端'}</span></td>
+      <td><span class="chip ${row.online?'watching':'paused'}">${row.online?'在线':'离线'}</span></td>
+      <td><span class="instance-label" aria-hidden="true">上次心跳</span>${heartbeatTime(row.lastHeartbeat)}</td>
+      <td><span class="instance-label" aria-hidden="true">启动时间</span>${heartbeatTime(row.startedAt)}</td>
+      <td>${row.version?.commit?`<code title="${escape(row.version.commit)}">${escape(row.version.commit.slice(0,12))}</code>`:'—'}</td>
+    </tr>`;
+  }).join('');
+  const counts=[
+    ['已登记机器',info.machineCount],['在线机器',info.onlineMachineCount],
+    ['在线实例',info.onlineInstanceCount],['已登记实例',info.instances.length],
+  ];
+  return heading+`<div class="metrics">${counts.map(([label,value])=>`<div class="metric"><span>${label}</span><strong>${value}</strong></div>`).join('')}</div>
+    <div class="instance-columns">${[true,false].map(online=>{
+      const items=info.instances.filter(row=>row.online===online);
+      return `<section class="panel" data-instance-group="${online?'online':'offline'}"><div class="panel-heading"><h2>${online?'在线实例':'离线实例'} · ${items.length}</h2></div>
+        ${online?'':`<p class="description">离线记录仅保留最近 2 天。清理只移除记录，不停止任何服务。</p>
+          <div class="actions">${action('全选离线','instances-select-all')}${action('清空选择','instances-select-none')}
+          <button class="button" data-action="instances-cleanup" ${selectedInstances.size?'':'disabled'}>${translate('清理所选')} (${selectedInstances.size})</button></div>`}
+        ${items.length?`<div class="table-wrap"><table class="instance-table"><thead><tr>
+          <th scope="col">机器</th><th scope="col">角色</th><th scope="col">状态</th>
+          <th scope="col">上次心跳</th><th scope="col">启动时间</th><th scope="col">版本</th>
+        </tr></thead><tbody>${rows(items)}</tbody></table></div>`:`<p class="empty">${online?'当前没有在线实例。':'最近两天没有离线实例。'}</p>`}
+      </section>`;
+    }).join('')}</div>`;
+
+}
 function activity() {
   const intake=state.intake.map(item=>`<li><time>${when(item.at)}</time><div>${escape(item.repo+'#'+item.number+' · '+item.label+' · '+item.reason)}${item.actor?' · @'+escape(item.actor):''}</div></li>`).join('');
   const incidents=state.maintenance.map(item=>`<li><time>${when(item.at)}</time><div>${escape(item.text)}${item.detail?'<p>'+escape(item.detail)+'</p>':''}</div></li>`).join('');
@@ -561,6 +677,8 @@ function settingsPage() {
     ['WorkBuddy', '本机 MCP 可读取队列和画像，支持提交反馈'],
   ];
   return hero('连接与设置','设置更改后自动保存并立即生效。') +
+    `<section class="panel"><div class="panel-heading"><h2>当前存储</h2></div>
+    <div class="connection"><code class="storage-target" data-storage-target></code></div></section>` +
     `<section class="panel"><div class="panel-heading"><h2>共享配置</h2></div>
     <div class="form">
       <p class="description">把项目规则、审查设置和画像规则分享给同事。同事在自己的 Reviewer 中导入，再连接自己的账号。</p>
@@ -571,7 +689,7 @@ function settingsPage() {
         <small>留空使用当前 GitHub 账号下的 reviewer_cfg。首次备份时会创建缺少的个人仓库。</small>
         <input name="repo" value="${escape(state.configBackup?.repo || '')}" placeholder="${escape(status.login?status.login+'/reviewer_cfg':'owner/repo')}">
       </label>
-      <small>备份包含选中的共享配置。账号凭证和运行记录保存在本机。</small>
+      <small>备份包含选中的共享配置。账号凭证保存在本机，运行记录由当前存储保存。</small>
       <div class="actions"><button type="submit" class="button">保存备份地址</button>
         ${action('备份到 GitHub','config-backup-open')}${action('从 GitHub 恢复','config-backup-restore')}</div>
     </form></section>` +
@@ -1089,10 +1207,10 @@ function approvalsPage() {
   const items=state.approvals.filter(matchesProject);
   sortTable(items,'approvals',{pr:item=>item.title || label(item),updated:item=>item.checked});
   const rows=items.map(item=>`<tr><td><button class="link-button pr-title" data-action="approval-detail" data-id="${escape(item.id)}">${escape(item.title || label(item))}</button>
-    <div class="pr-meta">${escape(label(item))}</div>${requestSourceMarkup(item.id,'GitHub')}</td><td>${when(item.checked)}</td><td>${action('查看双语总结','approval-detail',item.id)}</td></tr>`).join('');
+    <div class="pr-meta">${escape(label(item))}</div>${requestSourceMarkup(item.id,'GitHub')}</td><td>${prStatusMarkup(state.pullRequests.find(pr=>pr.id===item.id) || {...item,phase:'approved'})}</td><td>${when(item.checked)}</td><td>${action('查看双语总结','approval-detail',item.id)}</td></tr>`).join('');
   return hero('批准总结','批准后自动整理背景、修改方式和验证证据。')+
     `<section class="panel"><div class="panel-heading"><h2>已生成的总结</h2></div>
-    ${rows?`<div class="table-wrap"><table><thead><tr>${tableHeader('approvals','pr','Pull request')}${tableHeader('approvals','updated','总结更新时间')}<th scope="col">操作</th></tr></thead>
+    ${rows?`<div class="table-wrap"><table><thead><tr>${tableHeader('approvals','pr','Pull request')}<th scope="col">当前状态</th>${tableHeader('approvals','updated','总结更新时间')}<th scope="col">操作</th></tr></thead>
     <tbody>${rows}</tbody></table></div>`:'<p class="empty">批准后会自动生成总结。</p>'}</section>`;
 }
 const incidentKinds={all:'全部',flaky:'疑似 Flaky',failure:'测试或构建失败',unknown:'原因待确认'};
@@ -1233,7 +1351,7 @@ function approvalDetail(id) {
   if (!item) return;
   const link=github(item.url);
   openDrawer(item.title,(link?`<a href="${link}" target="_blank" rel="noreferrer">${escape(label(item))} ↗</a>`:'')+
-    requestSourceMarkup(id,'GitHub'),summaryMarkup(item),chip('approved'));
+    requestSourceMarkup(id,'GitHub'),summaryMarkup(item),chip('approved')+prStatusMarkup(state.pullRequests.find(pr=>pr.id===id) || {...item,phase:'approved'}));
   if (Object.hasOwn(item,'reviewEvidence')) void updateApprovalReviewDrawer(id).catch(error=>toast(error.message));
 }
 function connectionGuide(name) {
@@ -1295,6 +1413,7 @@ function render() {
   document.querySelector('#breadcrumb').textContent = navNames[active];
   document.querySelector('#sidebar-account').textContent = state.status.login ? '@'+state.status.login : '正在连接 GitHub';
   document.querySelector('#nav-count').textContent = state.pullRequests.filter(x=>bucket(x)==='review').length || '';
+  document.querySelector('#deployment-count').textContent = state.deployments?.available ? state.deployments.onlineInstanceCount : '';
   document.querySelector('#learn-count').textContent = state.proposals.length || '';
   updateMode();
   document.querySelectorAll('nav button').forEach(node => {
@@ -1306,7 +1425,7 @@ function render() {
   searchRows.clear();
   trackedPRs=new Map(state.pullRequests.map(pr=>[pr.id,pr]));
   searchEvidence=new Map([...state.assigned.rows,...state.reviewDay.rows].map(row=>[row.id,row]));
-  content.innerHTML = ({queue,reviewDay:reviewDayPage,assigned:assignedPage,approvals:approvalsPage,author:authorPage,failedCI:ciIncidentsPage,identity:identityPage,projects:projectPage,profile,activity,updates:updatesPage,settings:settingsPage})[active]();
+  content.innerHTML = ({queue,reviewDay:reviewDayPage,assigned:assignedPage,approvals:approvalsPage,author:authorPage,failedCI:ciIncidentsPage,identity:identityPage,projects:projectPage,profile,activity,updates:updatesPage,deployments:deploymentsPage,settings:settingsPage})[active]();
   applyRowSearch();
   display();
   renderedState=state;
@@ -1362,7 +1481,7 @@ function detail(key) {
     ${slackRequestSource(pr.triggers.findLast(signal=>signal.kind==='slack') || pr.intake)}
     ${Number.isSafeInteger(pr.changedLines)?`<p class="description">改动行数 ${pr.changedLines}${pr.reviewScope && pr.reviewScope.lines!==pr.changedLines?` · 计入自动审查范围 ${pr.reviewScope.lines}`:''} · 自动审查上限 ${state.config.autoReviewMaxLines}</p>`:''}
     ${reviewed?publishedCommentsSection('Reviewer 已发布的评论'):''}
-    ${form}${summaryMarkup(state.approvals.find(x=>x.id===key))}`,chip(pr.phase));
+    ${form}${summaryMarkup(state.approvals.find(x=>x.id===key))}`,chip(pr.phase)+prStatusMarkup(pr));
   if (reviewed) loadPublishedComments(key);
 }
 function publishedCommentsSection(title) {
@@ -1429,6 +1548,18 @@ document.addEventListener('click', async event => {
   }
   if (chosen) { leaveLinkedSearch();filter=chosen; persistPreference({filter}); render(); return; }
   if (!name) return;
+  if (name==='instances-select-all' || name==='instances-select-none') {
+    selectedInstances.clear();
+    if (name==='instances-select-all') for (const row of state.deployments.instances.filter(row=>!row.online).slice(0,200)) selectedInstances.add(row.id);
+    render();return;
+  }
+  if (name==='instances-cleanup') {
+    const ids=[...selectedInstances].slice(0,200);
+    if (!ids.length) return;
+    const result=await request('instance-cleanup',{ids});
+    selectedInstances.clear();await refresh();
+    toast(translate('已清理离线记录')+' · '+result.deleted);return;
+  }
   if (name==='theme') { theme=theme==='dark'?'light':'dark';persistPreference({theme});display();return; }
   if (name==='language') { language=language==='en'?'zh':'en';persistPreference({language});display();return; }
   if (name==='project-edit') { editProject(id);return; }
@@ -1584,6 +1715,11 @@ document.addEventListener('click', async event => {
       if (mode!=='paused') filter='automatic';
       toast(mode==='paused'?'已暂停审查':'已恢复审查');
     }
+    if (name==='tracking-toggle') {
+      const paused=!state.trackingPaused;
+      await request('tracking-control',{paused});
+      toast(paused?'已暂停所有自动跟进':'已恢复所有自动跟进');
+    }
     if (name==='project-remove' && confirmUI('移除这个项目配置？现有记录仍保留。')) {
       await request('project-delete',{repo:id,review:true,author:true});
       if (selectedProject===id) {selectedProject='';persistPreference({project:selectedProject});}
@@ -1710,6 +1846,10 @@ function saveSettings(form,names) {
 
 document.addEventListener('change', event => {
   const field=event.target;
+  if (field.dataset.instanceSelect) {
+    if (field.checked && selectedInstances.size<200) selectedInstances.add(field.dataset.instanceSelect);else selectedInstances.delete(field.dataset.instanceSelect);
+    render();return;
+  }
   if (field.form?.matches('.config-selection')) updateConfigurationChoices(field.form);
   if (field.name==='repo' && field.form?.dataset.form==='ci-jira-settings') {
     const target=state.ciJiraTargets?.[field.value];

@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
-import { gh, pull, viewer } from './github.mjs';
+import { gh, pull } from './github.mjs';
 import { checksFor, requiredFailures } from './approval.mjs';
 import { repairTrackedCI, reviewRequiredFailures } from './author.mjs';
-import { get, list, log, put, settings, time } from './store.mjs';
+import { get, list, log, put, settings, time, trackingPaused, prTrackingPaused } from './store.mjs';
 import { projectAllowed, projectDays } from './projects.mjs';
 import { trackingTrigger } from './review-policy.mjs';
 import { repositoryPolicy } from './repository-policy.mjs';
@@ -14,7 +14,7 @@ const key=(...parts)=>createHash('sha256').update(JSON.stringify(parts)).digest(
 const clean=value=>String(value || '').replace(/[^\x20-\x7e]|[<>`@;]/g,'').trim();
 const keyFor=pr=>pr.repo.toLowerCase()+'#'+pr.number;
 const available=pr=>projectAllowed(pr.repo,'review') || projectAllowed(pr.repo,'author');
-const currentOpen=pr=>!pr.paused && !['closed','merged','old','draftPR','private','ignored'].includes(pr.phase) &&
+const currentOpen=pr=>!prTrackingPaused(pr.id) && !pr.paused && !['closed','merged','old','draftPR','private','ignored'].includes(pr.phase) &&
   Date.parse(pr.remoteUpdated || pr.updated)>=Date.now()-projectDays(pr.repo)*86400000;
 
 export function incidentIdentity(pr,check) {
@@ -81,31 +81,11 @@ async function context(target,checks) {
   return {pr,checks:currentChecks,files};
 }
 
-function notifyAllowed(pr) {
-  const config=settings();
-  const tracked=get('pr',pr.id);
-  return config.scan && config.reviewMode==='running' && config.mode==='auto' &&
+function retryAllowed(pr) {
+  const config=settings(),tracked=get('pr',pr.id);
+  return !trackingPaused() && !prTrackingPaused(pr.id) && config.scan && config.reviewMode==='running' && config.mode==='auto' &&
     trackingTrigger(tracked) && currentOpen(tracked) && tracked.head===pr.head && projectAllowed(pr.repo,'review') &&
     !config.ignore.some(login=>login.toLowerCase()===pr.author.toLowerCase());
-}
-
-async function notifyFailure(pr,check) {
-  if (!notifyAllowed(pr)) return;
-  const id=key(pr.id,pr.head,check.name,check.url);
-  if (get('ciReminderReceipt',id)?.url) return;
-  const draft=get('draft',pr.id);
-  if (draft?.head===pr.head && draft.state==='sent' && draft.failedRequired?.some(item=>item.url===check.url && item.name===check.name)) return;
-  const marker='<!-- local-reviewer-ci:'+id+' -->';
-  const endpoint=`repos/${pr.repo}/issues/${pr.number}/comments`;
-  const [current,live,account,comments]=await Promise.all([
-    pull(pr.repo,pr.number),reminderChecks(pr),viewer(),gh(endpoint+'?per_page=100',undefined,true),
-  ]);
-  if (!notifyAllowed(pr) || current.state!=='open' || current.draft || current.head.sha!==pr.head ||
-      (current.base.repo.private && !settings().private) || !live?.some(item=>item.url===check.url && item.name===check.name) ||
-      account.login.toLowerCase()===current.user.login.toLowerCase()) return;
-  const existing=comments.flat().find(comment=>comment.user?.login?.toLowerCase()===account.login.toLowerCase() && comment.body?.includes(marker));
-  const sent=existing || await gh(endpoint,{body:ciReminderText(check)+'\n\n'+marker});
-  if (sent?.html_url) put('ciReminderReceipt',id,{url:sent.html_url,at:time()});
 }
 
 export async function scanRequiredCI(target,{notify=true,force=false}={}) {
@@ -118,12 +98,12 @@ export async function scanRequiredCI(target,{notify=true,force=false}={}) {
     if (!result) return [];
     const {pr,checks,files}=result;
     const fingerprint=key(pr.head,pr.baseSha,checks);
-    const cached=!force && previous?.fingerprint===fingerprint && Date.now()-Date.parse(previous.checked)<30*60000;
+    const cached=!force && !previous?.findings?.some(item=>['retry','awaitRetry'].includes(item.conclusion?.action)) && previous?.fingerprint===fingerprint && Date.now()-Date.parse(previous.checked)<30*60000;
     const findings=cached?previous.findings:[...await reviewRequiredFailures(pr,checks.filter(check=>check.required!==false),files,
-      ()=>Boolean(notify && notifyAllowed(pr))),
-      ...await reviewRequiredFailures(pr,checks.filter(check=>check.required===false),files,()=>false)];
+      ()=>Boolean(notify && retryAllowed(pr))),
+      ...await reviewRequiredFailures(pr,checks.filter(check=>check.required===false),files,()=>Boolean(notify && retryAllowed(pr)))];
     const current=await pull(pr.repo,pr.number);
-    if (current.head.sha!==pr.head || current.state!=='open' || current.draft) return [];
+    if (trackingPaused() || prTrackingPaused(pr.id) || current.head.sha!==pr.head || current.state!=='open' || current.draft) return [];
     const observedAt=time();
     put('ciScan',id,{attempted:observedAt,checked:cached?previous.checked:observedAt,fingerprint,findings,rollup:target.ciRollup,head:pr.head});
     const active=new Set();
@@ -136,12 +116,7 @@ export async function scanRequiredCI(target,{notify=true,force=false}={}) {
     }
     for (const old of list('ciOccurrence').filter(row=>row.pr===id && row.active && !active.has(row.id)))
       put('ciOccurrence',old.id,{...old,active:false});
-    if (notify && findings.length) {
-      const required=findings.filter(item=>item.required!==false);
-      const selected=required.find(item=>item.conclusion.origin==='pr') || required[0];
-      if (selected) await notifyFailure(pr,selected);
-      for (const check of findings.filter(item=>item.required===false)) await notifyFailure(pr,check);
-    }
+
     return findings;
   })();
   scans.set(id,task);
@@ -149,7 +124,7 @@ export async function scanRequiredCI(target,{notify=true,force=false}={}) {
 }
 
 export async function nextRequiredCIScan(busy=[]) {
-  if (!settings().scan || scans.size) return;
+  if (trackingPaused() || !settings().scan || scans.size) return;
   const candidates=[...new Map([...list('own').filter(pr=>settings().authorEnabled && projectAllowed(pr.repo,'author')),
     ...list('pr').filter(pr=>trackingTrigger(pr) && projectAllowed(pr.repo,'review'))].map(pr=>[pr.id,pr])).values()]
     .filter(pr=>pr.head && currentOpen(pr) && !busy.includes(pr.id))

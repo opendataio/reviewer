@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { approvalContext, gh, pull } from './github.mjs';
 import { model } from './model.mjs';
-import { list, put, get, log, settings, time } from './store.mjs';
+import { list, put, get, log, settings, time, trackingPaused } from './store.mjs';
 import { projectAllowed } from './projects.mjs';
 import { trackingTrigger } from './review-policy.mjs';
 import { fullLabelFor } from './author-policy.mjs';
@@ -36,7 +36,7 @@ export async function checksFor(pr) {
     return null;
   }
 }
-export async function requiredFailures(pr) {
+export async function requiredCheckState(pr) {
   const flags=['pr','checks',String(pr.number),'--repo',pr.repo,'--required','--json','name,bucket,state,workflow,link'];
   const options={timeout:30000,maxBuffer:3*1024*1024,env:{...process.env,GH_HOST:'github.com',GH_PROMPT_DISABLED:'1'}};
   const stdout=await run('gh',flags,options).then(result=>result.stdout).catch(error=>
@@ -44,9 +44,13 @@ export async function requiredFailures(pr) {
   if (stdout===null) return null;
   try {
     const checks=JSON.parse(stdout);
-    return Array.isArray(checks)?checks.filter(check=>check.bucket==='fail' || check.bucket==='cancel').map(({name,state,workflow,link})=>
-      ({name,state,workflow,url:link})):null;
+    return Array.isArray(checks)?{checks,state:checks.every(check=>['pass','skipping'].includes(check.bucket))?'ready':'waiting'}:null;
   } catch {return null;}
+}
+export async function requiredFailures(pr) {
+  const snapshot=await requiredCheckState(pr);
+  return snapshot?.checks.filter(check=>check.bucket==='fail' || check.bucket==='cancel')
+    .map(({name,state,workflow,link})=>({name,state,workflow,url:link})) ?? null;
 }
 const count = status=>status?.reduce((a,x)=>{a[x.result]=(a[x.result] || 0)+1;return a;},{}) || {};
 const fullDue = pr => {
@@ -70,7 +74,7 @@ async function ensureFull(pr) {
       update({fullPending:false});
       return;
     }
-    if (remote.draft || !current?.approved || current.paused || !projectAllowed(pr.repo,'review') ||
+    if (trackingPaused() || remote.draft || !current?.approved || current.paused || !projectAllowed(pr.repo,'review') ||
         !config.scan || config.reviewMode!=='running') return;
     if (!remote.labels?.some(item=>item.name===label)) {
       await gh(`repos/${pr.repo}/issues/${pr.number}/labels`,{labels:[label]});
@@ -83,7 +87,7 @@ async function ensureFull(pr) {
   }
 }
 export async function nextApproval(preferredId) {
-  if (busy) return;
+  if (trackingPaused() || busy) return;
   const eligible=candidates().sort((a,b)=>Number(b.id===preferredId)-Number(a.id===preferredId));
   const target=eligible.find(pr=>{
     const prior=get('approval',pr.id);
@@ -99,7 +103,7 @@ export async function nextApproval(preferredId) {
     if (fullTarget) await ensureFull(fullTarget);
     if (!target) return;
     const [remote,checks]=await Promise.all([approvalContext(target.repo,target.number),checksFor(target)]);
-    if (remote?.headRefOid!==target.head || (remote.baseRepository?.isPrivate && !settings().private)) return;
+    if (trackingPaused() || remote?.headRefOid!==target.head || (remote.baseRepository?.isPrivate && !settings().private)) return;
     const counts=count(checks);
     const pending=checks===null || Object.keys(counts).some(x=>['PENDING','QUEUED','IN_PROGRESS','WAITING','REQUESTED'].includes(x));
     const previous=get('approval',target.id);

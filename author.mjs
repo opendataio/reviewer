@@ -13,7 +13,7 @@ import { addedBinding, compareBuildkiteFailurePriority, concludeCI, ciSignals, m
 import { repositoryPolicy } from './repository-policy.mjs';
 import { publicReviewText } from './review-origin.mjs';
 import { runtime } from './local-config.mjs';
-import { get, list, put, record, log, settings, time, stateDir } from './store.mjs';
+import { get, list, put, record, log, settings, time, stateDir, trackingPaused } from './store.mjs';
 import { status, repoQuery, activityFloor } from './review.mjs';
 import { projectAllowed, projectRepos, discoveryDays } from './projects.mjs';
 const run = promisify(execFile);
@@ -29,7 +29,7 @@ const safeRef = ref => typeof ref==='string' && /^[A-Za-z0-9_][A-Za-z0-9_./-]*$/
 const safeRepo = repo => typeof repo==='string' && /^[\w.-]+\/[\w.-]+$/.test(repo);
 const permission = pr => {
   const row = get('own',pr.id);
-  return settings().authorEnabled && row && !row.paused && projectAllowed(row.repo,'author') && status.login &&
+  return !trackingPaused() && settings().authorEnabled && row && !row.paused && projectAllowed(row.repo,'author') && status.login &&
     row.phase!=='closed' && row.remoteUpdated >= activityFloor(row.repo) && (!row.private || settings().private);
 };
 const editablePhase = pr => pr && permission(pr) && !pr.protectedIntent;
@@ -128,7 +128,7 @@ export function authorFeedbackText(items) {
 async function inspect(target, data, force = false) {
   const id = authorKey(target);
   const previous = get('own',id);
-  if (previous?.paused || !projectAllowed(target.repo,'author')) return;
+  if (trackingPaused() || previous?.paused || !projectAllowed(target.repo,'author')) return;
   if (!data || data.state!=='open') {
     if (previous) set(id,{phase:'closed',approved:data?.decision==='APPROVED' || previous.approved});
     return;
@@ -212,7 +212,7 @@ async function inspect(target, data, force = false) {
 }
 
 export async function pollAuthor(force = false) {
-  if (scanning || !settings().authorEnabled || !projectRepos('author').length) return;
+  if (trackingPaused() || scanning || !settings().authorEnabled || !projectRepos('author').length) return;
   scanning = true;
   try {
     if (!status.login) status.login=(await viewer()).login;
@@ -222,6 +222,7 @@ export async function pollAuthor(force = false) {
     authorStatus.error='';
     for (const group of Map.groupBy(unique.values(),item=>item.repo.toLowerCase()).values()) {
       for (let offset=0;offset<group.length;offset+=15) {
+        if (trackingPaused()) return;
         const chunk=group.slice(offset,offset+15);
         const items=await pullBatch(group[0].repo,chunk.map(x=>x.number));
         for (let i=0;i<chunk.length;i+=3) await Promise.all(chunk.slice(i,i+3).map(async target=>{
@@ -234,6 +235,7 @@ export async function pollAuthor(force = false) {
         }));
       }
     }
+    if (trackingPaused()) return;
     authorStatus.lastPoll=time();
     put('config','authorPoll',{at:authorStatus.lastPoll});
   } catch(error) {authorStatus.error=error.message;}
@@ -537,7 +539,7 @@ async function evidence(pr) {
 }
 const readableNote = value => readOutput(typeof value==='string'?value:'').slice(0,400);
 const modelChecks = logs => logs.map(check=>({...check,tail:check.tail.slice(-Math.min(9500,Math.floor(42000/logs.length)))}));
-const ciDiagnosisVersion=3;
+const ciDiagnosisVersion=4;
 const recentCI = value => Date.parse(value)>=Date.now()-7*86400000;
 const cacheCI = new Map();
 function ciLookup(key, load) {
@@ -560,7 +562,9 @@ async function githubSamples(pr, match, name) {
   const baseRuns=base.workflow_runs.filter(x=>x.head_sha===pr.baseSha || recentCI(x.created_at)).slice(0,3);
   const peerRuns=peers.workflow_runs.filter(x=>x.id!==run.id && x.head_sha!==pr.head && recentCI(x.created_at) &&
     x.pull_requests?.some(p=>p.number!==pr.number && p.base?.ref===pr.baseRef)).slice(0,2);
-  return (await Promise.all([...baseRuns.map(x=>[x,'base']),...peerRuns.map(x=>[x,'peer'])].map(async ([sample,kind])=>{
+  const sameHeadRuns=peers.workflow_runs.filter(x=>x.id!==run.id && x.head_sha===pr.head && recentCI(x.created_at) &&
+    x.pull_requests?.some(p=>p.number===pr.number && p.base?.ref===pr.baseRef && p.base?.sha===pr.baseSha)).slice(0,2);
+  return (await Promise.all([...baseRuns.map(x=>[x,'base']),...peerRuns.map(x=>[x,'peer']),...sameHeadRuns.map(x=>[x,'same-head'])].map(async ([sample,kind])=>{
     const {jobs}=await gh(path+'/runs/'+sample.id+'/jobs?per_page=100&filter=latest').catch(()=>({jobs:[]}));
     const job=jobs.find(x=>x.name===name && (x.conclusion==='success' || terminalFailures.has(x.conclusion?.toUpperCase())));
     if (!job || !Number.isSafeInteger(job.id)) return null;
@@ -571,15 +575,18 @@ async function githubSamples(pr, match, name) {
 }
 async function buildkiteSamples(pr, match, keys, token) {
   const root=buildkitePipeline(match)+'/builds';
-  const [base,peers]=await Promise.all([
+  const [base,peers,sameHead]=await Promise.all([
     buildkiteJSON(root+'?per_page=15&branch='+encodeURIComponent(pr.baseRef),token).catch(()=>[]),
     buildkiteJSON(root+'?per_page=20&state=failed',token).catch(()=>[]),
+    buildkiteJSON(root+'?per_page=10&commit='+encodeURIComponent(pr.head)+'&state=passed',token).catch(()=>[]),
   ]);
   const baseRuns=base.filter(x=>x.branch===pr.baseRef && !x.pull_request && ['failed','passed'].includes(x.state) &&
     (x.commit===pr.baseSha || recentCI(x.created_at))).slice(0,3);
   const peerRuns=peers.filter(x=>(x.pull_request?.base || x.pull_request?.base_branch)===pr.baseRef && Number(x.pull_request.id)!==pr.number &&
     x.commit!==pr.head && String(x.number)!==match[3] && recentCI(x.created_at)).slice(0,2);
-  return (await Promise.all([...baseRuns.map(x=>[x,'base']),...peerRuns.map(x=>[x,'peer'])].map(async ([sample,kind])=>{
+  const sameHeadRuns=sameHead.filter(x=>x.commit===pr.head && String(x.number)!==match[3] && recentCI(x.created_at) &&
+    Number(x.pull_request?.id)===pr.number && (x.pull_request.base || x.pull_request.base_branch)===pr.baseRef).slice(0,2);
+  return (await Promise.all([...baseRuns.map(x=>[x,'base']),...peerRuns.map(x=>[x,'peer']),...sameHeadRuns.map(x=>[x,'same-head'])].map(async ([sample,kind])=>{
     if (!Number.isSafeInteger(sample.number)) return null;
     const url=`https://buildkite.com/${match[1]}/${match[2]}/builds/${sample.number}`;
     const target=url.match(buildkiteBuild);
@@ -610,7 +617,7 @@ async function compareCI(pr, logs, changedFiles) {
       const key=JSON.stringify([pr.repo,pr.baseRef,pr.baseSha,check.url,jobKeys]);
       samples=await ciLookup(key,()=>buildkiteSamples(pr,buildkite,jobKeys,token));
     }
-    check.conclusion=concludeCI(check,samples,pr.files || [],pr.baseSha,addedBinding(newBindings,missingBinding(check.tail)));
+    check.conclusion=concludeCI(check,samples,pr.files || [],pr.baseSha,addedBinding(newBindings,missingBinding(check.tail)),pr.head);
   }
   return logs;
 }
@@ -639,55 +646,63 @@ async function diagnoseCI(pr, logs) {
 const automaticAuthor = pr => permission(pr) && settings().authorMode==='auto';
 const matchingPR = (current, pr) => current.state==='open' && same(current.user.login,status.login) &&
   current.head.sha===pr.head && current.base.ref===pr.baseRef;
-async function retryCI(pr, logs, authorized=()=>automaticAuthor(pr) && !pr.protectedIntent, verify=matchingPR) {
+const pendingCIRetries=new Set();
+export async function retryCI(pr, logs, authorized=()=>automaticAuthor(pr) && !pr.protectedIntent, verify=matchingPR) {
   for (const check of logs.filter(item=>item.conclusion?.action==='retry')) {
     const github=check.url?.match(githubJob);
     const bk=check.url?.match(buildkiteBuild);
     const token=process.env.BUILDKITE_API_TOKEN;
-    const key=JSON.stringify([pr.id,pr.head,check.workflow,check.name]);
-    const prior=get('ownCIRetry',key);
-    if (prior) { check.conclusion={...check.conclusion,action:prior.action}; continue; }
-    if (!authorized()) continue;
-    const current=await pull(pr.repo,pr.number).catch(()=>null);
-    if (!current || !verify(current,pr)) continue;
-    let restart;
-    if (github && same(github[1],pr.repo)) {
-      const path=`repos/${pr.repo}/actions`;
-      const [workflow,job]=await Promise.all([gh(path+'/runs/'+github[2]),gh(path+'/jobs/'+github[3])]).catch(()=>[]);
-      if (workflow?.status==='completed' && workflow.head_sha===pr.head && String(job?.run_id)===github[2] &&
-          terminalFailures.has(job.conclusion?.toUpperCase()) && Number(workflow.run_attempt)===1) {
-        restart=()=>run('gh',['api','--hostname','github.com','--method','POST',path+'/jobs/'+github[3]+'/rerun'],
-          {env:ghEnv,timeout:20000});
-      }
-    } else if (bk && token) {
-      const root=buildkiteRoot(bk);
-      const build=await buildkiteJSON(root,token).catch(()=>null);
-      const job=check.jobs?.find(x=>['failed','timed_out'].includes(x.state) && ciSignals(x.tail).transient.length);
-      if (build?.commit===pr.head && Number(build?.pull_request?.id)===pr.number &&
-          (build.pull_request.base || build.pull_request.base_branch)===pr.baseRef && job &&
-          build.jobs?.some(x=>x.id===job.id && !x.retried && !x.retries_count)) {
-        restart=async()=>{
-          const response=await buildkiteGet(root+'/jobs/'+job.id+'/retry',token,AbortSignal.timeout(20000),'PUT');
-          response.resume();
-          if (response.statusCode<200 || response.statusCode>=300) throw Error('Buildkite HTTP '+response.statusCode);
-        };
-      }
-    }
-    if (!restart || !authorized()) {
-      check.conclusion.action='awaitRetry';
-      continue;
-    }
-    put('ownCIRetry',key,{action:'retryUnconfirmed',at:time()});
+    const key=JSON.stringify([pr.id,pr.head,check.jobName || check.name.split(' / ').at(-1)]);
+    if (pendingCIRetries.has(key)) continue;
+    pendingCIRetries.add(key);
     try {
-      await restart();
-      check.conclusion.action='retried';
-      put('ownCIRetry',key,{action:'retried',at:time()});
-      if (get('own',pr.id)) set(pr.id,{checked:'',checksPending:true});
-      log('已重跑暂时失败的 CI · '+check.name,pr.id);
-    } catch {
-      check.conclusion.action='retryUnconfirmed';
-      log('CI 重跑未确认 · '+check.name,pr.id);
-    }
+      const prior=get('ownCIRetry',key) || get('ownCIRetry',JSON.stringify([pr.id,pr.head,check.workflow,check.name]));
+      if (prior) { check.conclusion={...check.conclusion,action:prior.action}; continue; }
+      if (!authorized()) continue;
+      const current=await pull(pr.repo,pr.number).catch(()=>null);
+      if (!current || !verify(current,pr)) continue;
+      let restart;
+      if (github && same(github[1],pr.repo)) {
+        const path=`repos/${pr.repo}/actions`;
+        const [workflow,job]=await Promise.all([gh(path+'/runs/'+github[2]),gh(path+'/jobs/'+github[3])]).catch(()=>[]);
+        if (workflow?.status==='completed' && workflow.head_sha===pr.head && String(job?.run_id)===github[2] &&
+            terminalFailures.has(job.conclusion?.toUpperCase()) && Number(workflow.run_attempt)===1) {
+          restart=()=>run('gh',['api','--hostname','github.com','--method','POST',path+'/jobs/'+github[3]+'/rerun'],
+            {env:ghEnv,timeout:20000});
+        }
+      } else if (bk && token) {
+        const root=buildkiteRoot(bk);
+        const build=await buildkiteJSON(root,token).catch(()=>null);
+        const job=check.jobs?.find(x=>['failed','timed_out'].includes(x.state) && (ciSignals(x.tail).transient.length ||
+          (check.conclusion.flaky===true && check.conclusion.witnesses?.some(w=>w.kind==='same-head' && w.sha===pr.head))));
+        if (build?.commit===pr.head && Number(build?.pull_request?.id)===pr.number &&
+            (build.pull_request.base || build.pull_request.base_branch)===pr.baseRef && job &&
+            build.jobs?.some(x=>x.id===job.id && !x.retried && !x.retries_count)) {
+          restart=async()=>{
+            const response=await buildkiteGet(root+'/jobs/'+job.id+'/retry',token,AbortSignal.timeout(20000),'PUT');
+            response.resume();
+            if (response.statusCode<200 || response.statusCode>=300) throw Error('Buildkite HTTP '+response.statusCode);
+          };
+        }
+      }
+      if (!restart || !authorized()) {
+        check.conclusion.action='awaitRetry';
+        continue;
+      }
+      const latest=await pull(pr.repo,pr.number).catch(()=>null);
+      if (!authorized() || !latest || !verify(latest,pr)) continue;
+      put('ownCIRetry',key,{action:'retryUnconfirmed',at:time()});
+      try {
+        await restart();
+        check.conclusion.action='retried';
+        put('ownCIRetry',key,{action:'retried',at:time()});
+        if (get('own',pr.id)) set(pr.id,{checked:'',checksPending:true});
+        log('已重跑暂时失败的 CI · '+check.name,pr.id);
+      } catch {
+        check.conclusion.action='retryUnconfirmed';
+        log('CI 重跑未确认 · '+check.name,pr.id);
+      }
+    } finally {pendingCIRetries.delete(key);}
   }
 }
 
@@ -1374,7 +1389,7 @@ export async function runAuthor(id, action, automatic = false) {
 
 export async function nextAuthor() {
   const mode=settings().authorMode;
-  if (mode==='observe' || !restReady() || !settings().authorEnabled || authorStatus.running || scanning) return;
+  if (trackingPaused() || mode==='observe' || !restReady() || !settings().authorEnabled || authorStatus.running || scanning) return;
   const pullRequests=list('own').filter(editablePhase).sort((a,b)=>b.remoteUpdated.localeCompare(a.remoteUpdated));
   if (mode==='auto') {
     const now=Date.now();

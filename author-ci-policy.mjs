@@ -16,12 +16,15 @@ export const compareBuildkiteFailurePriority = (a,b) =>
   Number(['failed','timed_out'].includes(b.state))-Number(['failed','timed_out'].includes(a.state)) ||
   Number(Boolean(b.started_at))-Number(Boolean(a.started_at));
 
-export function concludeCI(log, samples, files, baseSha, introducedBinding) {
+export function concludeCI(log, samples, files, baseSha, introducedBinding, head) {
   const signals=ciSignals(log.tail);
   const sameError = line => !/^(?:FAILED\s+\S+::\S+$|CONFLICT\s)/i.test(line) && signals.deterministic.includes(line);
   const matching=samples.filter(sample=>ciSignals(sample.tail).deterministic.some(sameError));
   const base=matching.find(sample=>sample.kind==='base');
   const peers=matching.filter(sample=>sample.kind==='peer');
+  const flaky=samples.find(sample=>sample.kind==='same-head' && sample.sha===head && sample.success);
+  if (!introducedBinding && flaky) return {origin:'transient',action:'retry',reason:'The same job passed on this PR commit.',
+    flaky:true,witnesses:[{kind:flaky.kind,url:flaky.url,sha:flaky.sha}]};
   if (base || peers.length) {
     const witness=base || peers[0];
     const signature=ciSignals(witness.tail).deterministic.find(sameError);
@@ -36,7 +39,7 @@ export function concludeCI(log, samples, files, baseSha, introducedBinding) {
     !/\bCONFLICT \(/i.test(line) && files.some(file=>line.includes(file)));
   if (passing && local) return {origin:'pr',action:'repair',reason:normalize(local).slice(0,320),
     changedFile:files.find(file=>local.includes(file)),witnesses:[{kind:'base',url:passing.url,sha:passing.sha}]};
-  if (!signals.deterministic.length && signals.transient.length)
+  if (signals.transient.length && signals.deterministic.every(line=>/^FAILED\s+\S+::/i.test(line)))
     return {origin:'transient',action:'retry',reason:signals.transient.join(', '),witnesses:[]};
   return {origin:'unknown',action:'hold',reason:signals.deterministic.at(-1)?.slice(0,320) || '',witnesses:[]};
 }

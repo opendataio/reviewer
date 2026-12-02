@@ -1,0 +1,12 @@
+FROM node:24-bookworm-slim
+ENV NODE_ENV=production
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
+COPY --chown=node:node . .
+RUN mkdir -p /data && chown node:node /data
+USER node
+ENV REVIEWER_STATE=/data REVIEWER_CLOUD_PORT=8080 REVIEWER_CLOUD_HOST=0.0.0.0
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD node -e "require('node:http').get('http://127.0.0.1:'+(process.env.REVIEWER_CLOUD_PORT||8080)+'/health',{headers:{host:new URL(process.env.REVIEWER_PUBLIC_ORIGIN).host}},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"
+CMD ["node", "cloud-admin.mjs"]

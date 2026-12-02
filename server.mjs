@@ -1,7 +1,8 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { randomBytes, createHash } from 'node:crypto';
-import { get, list, put, record, del, log, settings, time, storage, storageFailure } from './store.mjs';
+import { get, list, put, record, del, log, settings, time, storage, storageFailure, storageTarget,
+  adminMode, trackingPaused, refreshAdminStorage, sharedRuntime } from './store.mjs';
 import { status, poll, nextReview, nextReviewMaintenance, activeReviews, enqueueManual, regenerate, publish, saveDraft, saveFeedback, confirmHumanComment, learningProposalVisible, learn, onSlack } from './review.mjs';
 import { actorIgnored, cleanVipNames, saveIdentity, removeIdentity, recentSlackProfiles, refreshSlackProfiles } from './identity.mjs';
 import { checkedProject, projectAllowed } from './projects.mjs';
@@ -20,19 +21,28 @@ import { actOnCIIncident, ciIncidentSnapshot, jiraConfigFor, nextRequiredCIScan,
 import { autoReviewRequested, manualPriority, manualQuotaRequired, quotaExempt, reviewPriority, outsideReviewScope } from './review-policy.mjs';
 import { slack, slackStatus, slackConfigured, slackBridgeConfigured, importSlackMentions } from './slack.mjs';
 import { codexModels } from './model-options.mjs';
-import { mobileServe, port, reviewDayPolicy, runtime } from './local-config.mjs';
+import { localConfig, mobileServe, port, reviewDayPolicy, runtime } from './local-config.mjs';
 import { seriesNames } from './public/review-day-charts.js';
 import { configTransferLimit, exportConfiguration, importConfiguration } from './config-transfer.mjs';
 import { backupSettings, saveBackupSettings, saveGitHubBackup, previewGitHubBackup } from './config-backup.mjs';
 import { deployedRelease } from './version.mjs';
 import { reviewerComments, correctReviewerComment } from './review.mjs';
+import { adminCommandStatus, adminWorkerOnline, startAdminCommands, submitAdminCommand } from './admin-control.mjs';
+import { instancePresence } from './instance-presence.mjs';
 
 const host = '127.0.0.1:' + port;
 const release = await deployedRelease();
 const version = release?.version ?? null;
+const serviceMode = adminMode?'admin':'reviewer';
+// A cloud gateway authenticates its private child even against other local processes.
+const internalToken=process.env.REVIEWER_INTERNAL_TOKEN;
+delete process.env.REVIEWER_INTERNAL_TOKEN;
+if (internalToken && (!adminMode || !/^[a-f0-9]{64}$/.test(internalToken)))
+  throw Error('Invalid private administrator configuration');
+const presence = instancePresence({mode:serviceMode,port,version});
 const nonce = randomBytes(24).toString('hex');
 const background = (task, ...args) => void runBackground(task.name, () => {
-  if (!storageFailure()) return task(...args);
+  if (!adminMode && !storageFailure() && (task===slack || !trackingPaused())) return task(...args);
 }, (name, error) => {
   const message=String(error?.message || error).split('\n')[0].slice(0,240)
     .replace(/\b(?:gh[pousr]_|github_pat_|xox[abprs]-|sk-)[\w-]+/g,'[redacted]');
@@ -66,9 +76,18 @@ async function body(req, limit=32000) {
   }
   return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
 }
-backfillReviewHistory();
-function snapshot() {
+if (!adminMode && !trackingPaused()) backfillReviewHistory();
+function connectionState() {
+  return {slackConfigured,slackStatus,slackBridgeConfigured,
+    buildkiteConfigured:Boolean(process.env.BUILDKITE_API_TOKEN),slackMembers:process.env.SLACK_USER_IDS || '',
+    doubao:Boolean(runtime.doubaoEndpoint && process.env.ARK_API_KEY && process.env.ARK_MODEL)};
+}
+function snapshot(deployments) {
   const config = settings();
+  const worker=adminMode?sharedRuntime():null;
+  const authorView=worker?.authorStatus ? {...worker.authorStatus,running:adminWorkerOnline()?worker.authorStatus.running:''} : authorStatus;
+  const active=adminMode?(adminWorkerOnline()?worker.activeReviews ?? []:[]):activeReviews();
+  const running=new Set(active.map(job=>job.id));
   const drafts = Object.fromEntries(list('draft').map(draft => [draft.id, draft]));
   const pullRequests = list('pr').filter(trackingTrigger).map(pr => {
     if (pr.paused) return { ...pr, phase: 'paused' };
@@ -85,24 +104,27 @@ function snapshot() {
     const phase=pr.paused?'paused':pr.phase!=='closed' && pr.remoteUpdated<activityFloor(pr.repo)?'old':
       !projectAllowed(pr.repo,'author')?'disabled':pr.phase;
     const mode=config.authorEnabled?config.authorMode:'observe';
-    const attention=authorStatus.running===pr.id?null:authorAttention({...pr,phase},mode);
-    const retryingFetch=authorStatus.running!==pr.id && !['closed','disabled','old','private'].includes(phase) &&
+    const attention=authorView.running===pr.id?null:authorAttention({...pr,phase},mode);
+    const retryingFetch=authorView.running!==pr.id && !['closed','disabled','old','private'].includes(phase) &&
       authorFetchRetry(pr,mode);
-    const patchStatus=authorStatus.running===pr.id?null:authorPatchStatus({...pr,phase},mode);
-    const validationStatus=authorStatus.running===pr.id?null:authorValidationStatus({...pr,phase},mode);
-    const publishRetry=authorStatus.running===pr.id?null:authorPublishRetry({...pr,phase},mode);
+    const patchStatus=authorView.running===pr.id?null:authorPatchStatus({...pr,phase},mode);
+    const validationStatus=authorView.running===pr.id?null:authorValidationStatus({...pr,phase},mode);
+    const publishRetry=authorView.running===pr.id?null:authorPublishRetry({...pr,phase},mode);
     return {...pr,phase,attention,retryingFetch,patchStatus,validationStatus,publishRetry,candidate:pr.candidate && {...pr.candidate,directory:undefined},workspace:undefined};
   });
-  const budget=quota();
+  const budget=worker?.budget ?? quota();
   const {scheduled,deferred,retrying}=reviewQueue(budget);
-  return { nonce, config, configBackup:backupSettings(), codexModels, workspaceTitle:runtime.workspaceTitle, quotaTimeZone:runtime.quotaTimeZone, version,
-    updateLog:{history:release?.history || [],repository:release?.repository ?? null}, status,
-    pullRequests, drafts, own, authorStatus, reviewDay:reviewDaySnapshot(), assigned:assignedPRSnapshot(),
+  return { nonce, config, configBackup:backupSettings(), codexModels:worker?.codexModels ?? codexModels,
+    workspaceTitle:worker?.workspaceTitle ?? runtime.workspaceTitle, quotaTimeZone:worker?.quotaTimeZone ?? runtime.quotaTimeZone,
+    version, storageTarget, mode:serviceMode, trackingPaused:trackingPaused(), deployments,
+    workerOnline:adminMode?adminWorkerOnline():true,
+    updateLog:{history:release?.history || [],repository:release?.repository ?? null}, status:worker?.status ?? status,
+    pullRequests, drafts, own, authorStatus:authorView, reviewDay:reviewDaySnapshot(), assigned:assignedPRSnapshot(),
     identities:list('identity'), slackSeen:recentSlackProfiles(),
     maintenance:list('maintenance').slice(0,20),intake:list('intake').slice(0,100),
     budget:{day:budget.day,limit:budget.limit,used:budget.used},
-    activeReviews:activeReviews(),
-    automaticQueue:scheduled.map(x=>x.id),
+    activeReviews:active,
+    automaticQueue:scheduled.filter(x=>!running.has(x.id)).map(x=>x.id),
     deferredQueue:deferred.map(x=>x.id),
     retryingQueue:retrying,
     quotaExempt:pullRequests.filter(pr=>autoReviewRequested(pr) && quotaExempt(pr)).map(x=>x.id),
@@ -114,9 +136,7 @@ function snapshot() {
     profile: list('profile'), proposals: list('proposal').filter(learningProposalVisible),
     humanComments: list('humanComment').map(({id,url,at})=>({id,url,at})),
     activity: list('activity').slice(0,35), feedback: list('feedback').slice(0,30),
-    connections: { slackConfigured, slackStatus, slackBridgeConfigured, slackBridgeRuns:list('slackBridgeRun'),
-      buildkiteConfigured:Boolean(process.env.BUILDKITE_API_TOKEN),
-      slackMembers:process.env.SLACK_USER_IDS || '', doubao: Boolean(runtime.doubaoEndpoint && process.env.ARK_API_KEY && process.env.ARK_MODEL) } };
+    connections: {...(worker?.connections ?? connectionState()),slackBridgeRuns:list('slackBridgeRun')} };
 }
 async function requestReviewDayReport(manual=false) {
   const window=reviewDayWindow();
@@ -125,7 +145,20 @@ async function requestReviewDayReport(manual=false) {
   const task=queueReviewDayReport(manual,status.login);
   if (manual && !task) throw Error('报告窗口尚未开始');
 }
-async function route(action, input) {
+async function route(action, input, fromAdmin=false) {
+  if (action==='tracking-control') {
+    if (typeof input.paused!=='boolean') throw Error('无效的跟进状态');
+    if (trackingPaused()===input.paused) return;
+    put('config','trackingPaused',{paused:input.paused,at:time()});
+    log(input.paused?'已暂停所有自动跟进':'已恢复所有自动跟进');
+    if (!input.paused) {
+      background(poll,true);
+      background(pollAuthor,true);
+      background(syncReviewDay);
+      background(syncAssignedPRs);
+    }
+    return;
+  }
   if (action==='config-backup-settings') return saveBackupSettings(input.repo);
   if (action==='config-backup-restore') return previewGitHubBackup();
   if (action==='config-backup-save') {
@@ -168,26 +201,30 @@ async function route(action, input) {
   if (action==='review-day-conflict') { await askReviewDayRebase(input.id,input.kind); return; }
   if (action==='review-day-ci-plan') { await analyzeReviewDayCI(input.id); return; }
   if (action==='review-day-slack-settings') { saveReviewDaySlack(input); return; }
-  if (action==='review-day-slack') { await importReviewDaySlack(input); return; }
+  if (action==='review-day-slack') { if (!trackingPaused()) await importReviewDaySlack(input); return; }
   if (action==='review-day-slack-receipt') { await reviewDaySlackReceipt(input); return; }
   if (action==='review-day-remove') { removeReviewDayRows(input.ids,input.removed!==false); return; }
   if (action==='review-day-queue' || action==='assigned-queue') {
     const assigned=action==='assigned-queue';
     const row=(assigned?assignedPRSnapshot():reviewDaySnapshot()).rows.find(item=>item.id===input.id);
     if (!row || row.removed || (row.state && row.state!=='OPEN') || row.draft) throw Error('这个 PR 当前无法转入审查队列');
-    await enqueueManual(row.url,true,row.repo,undefined,{assigned});
+    await enqueueManual(row.url,true,row.repo,undefined,{assigned,adminReview:fromAdmin});
     background(nextReview);
     return;
   }
   if (action==='slack-profiles') { refreshSlackProfiles(input.workspace,input.profiles); return; }
   if (action==='slack-mentions' || action==='slack-replay') {
-    if (!settings().scan) return;
+    if (trackingPaused() || !settings().scan) return;
     await importSlackMentions(input.workspace,input.messages,onSlack,{replay:action==='slack-replay'});
     if (action==='slack-mentions') put('slackBridgeRun',input.workspace,{workspace:input.workspace,at:time()});
     return;
   }
   if (action === 'sync') { if (!settings().scan) throw Error('请先恢复后台跟进'); background(poll,true); return; }
-  if (action === 'track') { await enqueueManual(input.pr,input.urgent===true,input.repo); background(nextReview); return; }
+  if (action === 'track') {
+    await enqueueManual(input.pr,input.urgent===true,input.repo,undefined,{adminReview:fromAdmin && input.urgent===true});
+    background(nextReview);
+    return;
+  }
   if (action === 'settings') {
     const config=settings();
     const updatingModel = Object.hasOwn(input,'codexModel') || Object.hasOwn(input,'reasoningEffort');
@@ -261,7 +298,7 @@ async function route(action, input) {
     const config=settings();
     const update={...config.preferences};
     for (const [key,values] of Object.entries({language:['zh','en'],theme:['light','dark'],
-      view:['queue','reviewDay','assigned','approvals','author','failedCI','profile','identity','projects','activity','updates','settings'],
+      view:['queue','reviewDay','assigned','approvals','author','failedCI','profile','identity','projects','activity','updates','deployments','settings'],
       filter:['all','automatic','quotaFree','deferred','retrying','manualReview','oversize','reviewed','running','review','author','paused','complete'],
       ownFilter:['all','needs','failedCI','conflict','prepared','paused','history'],reviewedFilter:['all','sent','quiet','removed'],
       reviewDayGroup:['all','small','approved','autoMerge','removed'],reviewDayMerge:['all','ready','clear','conflicting','unknown','ended'],
@@ -388,7 +425,7 @@ async function route(action, input) {
     if (!input.paused) background(poll,true);
     return;
   }
-  if (action === 'generate') { await regenerate(pr.id,input.urgent===true); background(nextReview); return; }
+  if (action === 'generate') { await regenerate(pr.id,input.urgent===true,fromAdmin); background(nextReview); return; }
   if (action === 'draft-save') {await saveDraft(pr.id,input); return;}
   if (action === 'feedback') {
     if (get('draft', pr.id)?.version !== input.version) throw Error('草稿已更新，请重新打开');
@@ -401,6 +438,8 @@ async function route(action, input) {
 }
 
 async function handleRequest(req, res, remote) {
+  if (internalToken && req.headers['x-reviewer-internal-token']!==internalToken)
+    return send(res,403,{error:'Private administrator entry point'});
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
@@ -416,19 +455,30 @@ async function handleRequest(req, res, remote) {
   const url=URL.parse(req.url,origin);
   if (url?.origin!==origin) return send(res,403,{error:'请求来源无效'});
   const storageError=storageFailure();
-  if (req.method === 'GET' && url.pathname === '/health')
-    return send(res,storageError ? 503 : 200,{ok:!storageError,pid:process.pid,version,storage,
+  if (req.method === 'GET' && url.pathname === '/health') {
+    if (internalToken && url.searchParams.get('database')==='1') {
+      try {await refreshAdminStorage();}
+      catch {return send(res,503,{ok:false,error:'Database unavailable'});}
+    }
+    return send(res,storageError ? 503 : 200,{ok:!storageError,pid:process.pid,version,storage,mode:serviceMode,
       ...(storageError && {error:storageError.message})});
+  }
   if (storageError && url.pathname.startsWith('/api/')) return send(res,503,{error:storageError.message});
   if (req.method === 'GET') {
-    if (url.pathname === '/api/state') return send(res, 200, snapshot());
+    if (url.pathname === '/api/state') {
+      try {
+        const [,deployments]=await Promise.all([refreshAdminStorage(),presence.snapshot()]);
+        return send(res,200,snapshot(deployments));
+      } catch (error) { return send(res,503,{error:error.message}); }
+    }
+    if (adminMode && url.pathname.startsWith('/api/')) return send(res,403,{error:'管理员模式不支持此操作'});
     if (url.pathname === '/api/slack-bridge' && !remote)
       return send(res,200,{nonce,slackSeen:recentSlackProfiles(),reviewDay:{slack:reviewDaySlackConfig()}});
-    if (url.pathname === '/api/review-day-slack-outbox' && !remote) return send(res,200,reviewDaySlackOutbox());
-    if (url.pathname === '/api/review-day-report-outbox' && !remote) return send(res,200,pendingReviewDayReport());
+    if (url.pathname === '/api/review-day-slack-outbox' && !remote) return send(res,200,trackingPaused()?[]:reviewDaySlackOutbox());
+    if (url.pathname === '/api/review-day-report-outbox' && !remote) return send(res,200,trackingPaused()?null:pendingReviewDayReport());
     if (url.pathname === '/api/review-day-report-check' && !remote)
-      return send(res,200,{active:reviewDayReportActive(url.searchParams.get('id'))});
-    if (url.pathname === '/api/ci-jira-outbox' && !remote) return send(res,200,pendingCIJira());
+      return send(res,200,{active:!trackingPaused() && reviewDayReportActive(url.searchParams.get('id'))});
+    if (url.pathname === '/api/ci-jira-outbox' && !remote) return send(res,200,trackingPaused()?null:pendingCIJira());
     const asset = assets[url.pathname];
     if (!asset) return send(res, 404, { error: '页面不存在' });
     try {
@@ -442,7 +492,16 @@ async function handleRequest(req, res, remote) {
       ((remote || req.headers.origin) && req.headers.origin!==origin)) return send(res, 403, { error: '请求无权操作' });
   try {
     if (remote && ['/api/review-day-report-receipt','/api/ci-jira-receipt','/api/slack-replay'].includes(url.pathname)) return send(res,403,{error:'仅允许本机入口'});
-    const output=await route(url.pathname.slice(5), await body(req,['/api/config-preview','/api/config-import','/api/config-backup-save'].includes(url.pathname)?configTransferLimit:undefined));
+    const action=url.pathname.slice(5);
+    const input=await body(req,['config-preview','config-import','config-backup-save'].includes(action)?configTransferLimit:undefined);
+    if (action==='instance-cleanup') return send(res,200,await presence.cleanup(input.ids));
+    if (adminMode) {
+      if (action==='diagnostic' || action==='preferences') return send(res,200,{ok:true});
+      if (action==='admin-command-status') return send(res,200,await adminCommandStatus(input.id));
+      if (action!=='config-export' && action!=='config-preview')
+        return send(res,202,await submitAdminCommand(action,input));
+    }
+    const output=await route(action,input);
     return send(res, 200, output ?? { ok: true });
   } catch (error) { return send(res, storageFailure() ? 503 : 400, { error: error.message }); }
 }
@@ -460,6 +519,12 @@ if (mobileServe) {
 
 createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', () => {
   console.log('Reviewer listening http://' + host);
+  presence.start();
+  if (adminMode) return;
+  if (storage==='mongodb') startAdminCommands((action,input)=>route(action,input,true),()=>({
+    defaults:localConfig.defaults, status, authorStatus, activeReviews:activeReviews(), codexModels, budget:quota(),
+    workspaceTitle:runtime.workspaceTitle, quotaTimeZone:runtime.quotaTimeZone, connections:connectionState(),
+  }),error=>console.error('Reviewer database control:',error.message));
   if (process.env.REVIEWER_NO_BACKGROUND) return;
   background(checkRate);
   background(slack,onSlack);

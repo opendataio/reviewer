@@ -1,0 +1,3 @@
+{$REVIEWER_DOMAIN} {
+  reverse_proxy admin:8080
+}
