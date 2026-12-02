@@ -1,3 +1,4 @@
+import {prepareLMCacheTests,missingNativeTestEnvironment} from './lmcache-test-environment.mjs';
 import {ensurePytest,pytestRequirement} from './pytest-environment.mjs';
 import {ensureRust,rustValidationScope} from './rust-validation.mjs';
 import {verifiedRecoveryLesson} from './recovery-learning.mjs';
@@ -793,6 +794,7 @@ function validatorEnv(directory, changed, policy) {
   const cache=join(stateDir,'validator-cache');
   return {HOME:home, PATH:[python,process.env.PATH].filter(Boolean).join(':'), LANG:'en_US.UTF-8', GIT_TERMINAL_PROMPT:'0',
     PRE_COMMIT_HOME:cache, PYTHONPATH:directory, TMPDIR:process.env.TMPDIR || '/tmp',
+    ...(process.env.SSL_CERT_FILE?{SSL_CERT_FILE:process.env.SSL_CERT_FILE,PIP_CERT:process.env.SSL_CERT_FILE}:{}),
     ...(process.platform==='darwin' && policy.darwinSkipHooks?.length && !changed.some(path=>/\.rs$|(^|\/)Cargo\.(?:toml|lock)$/i.test(path))
       ? {SKIP:policy.darwinSkipHooks.join(',')} : {})};
 }
@@ -807,12 +809,18 @@ export function samePytestFailure(candidate, base) {
     JSON.stringify(candidate.summary)===JSON.stringify(base.summary);
 }
 
-async function runAuthorTests(directory, revision, base, tests, env, policy) {
+async function runAuthorTests(directory, revision, base, tests, env, policy,repo) {
   const work=await mkdtemp(join(directory,'.git','validator-'));
   const checkout=join(work,'source');
   await git(directory,['worktree','add','--detach',checkout,revision]);
   try {
     const options={cwd:checkout,env:{...env,PYTHONPATH:checkout},timeout:360000,maxBuffer:3*1024*1024};
+    try {options.env=await prepareLMCacheTests(repo,base,options);}
+    catch(error) {
+      return {testStatus:error.testEnvironmentFailure?'unavailable':'failed',
+        ...(error.testEnvironmentFailure?{missingTestImport:'lmcache_native_bootstrap',retryAfter:Date.now()+5*60000}:{}),
+        testDetail:'本地测试 checkout 初始化未完成 · '+pytestFailure(error,checkout).error};
+    }
     const setup=policy.pytestSetupScript;
     if (setup) {
       if (!validPath(setup) || !setup.endsWith('.py') ||
@@ -834,6 +842,8 @@ async function runAuthorTests(directory, revision, base, tests, env, policy) {
       return {testStatus:'passed',output};
     } catch (error) {
       const failure=pytestFailure(error,checkout);
+      if(missingNativeTestEnvironment({testDetail:failure.error})) return {testStatus:'unavailable',
+        missingTestImport:'lmcache_native_bootstrap',retryAfter:Date.now()+5*60000,testDetail:failure.error};
       if (failure.code===5 || error.killed || typeof failure.code!=='number')
         return {testStatus:'unavailable',testDetail:failure.error};
       return {testStatus:'failed',testDetail:failure.error,failure};
@@ -876,7 +886,7 @@ async function validateOwn(pr,directory,changed,base=pr.baseSha) {
       const requirements=await Promise.all(['requirements/test.txt','requirements/dev.txt','pyproject.toml'].map(file=>
         git(directory,['show',base+':'+file]).catch(()=>'')));
       const requirement=requirements.map(pytestRequirement).find(value=>value!=='pytest') || 'pytest';
-      env=await ensurePytest(stateDir,options,requirement);
+      env=await ensurePytest(stateDir,options,requirement,undefined,{isolated:pr.repo.toLowerCase()==='lmcache/lmcache'});
     } catch(error) {
       return {checks:'pre-commit',testStatus:'unavailable',missingTestImport:'pytest',
         testDetail:'pytest 自动安装暂未完成 · '+readOutput(error.stderr || error.message).slice(-1400),
@@ -894,11 +904,11 @@ async function validateOwn(pr,directory,changed,base=pr.baseSha) {
       const revision=await git(directory,['rev-parse','HEAD']);
       const present=(await git(directory,['ls-tree','-r','--name-only',revision,'--',...tests])).split('\n').filter(Boolean);
       if (present.length) {
-        validation=await runAuthorTests(directory,revision,base,present,env,policy);
+        validation=await runAuthorTests(directory,revision,base,present,env,policy,pr.repo);
         if (validation.testStatus==='failed' && base) {
           const upstream=(await git(directory,['ls-tree','-r','--name-only',base,'--',...present])).split('\n').filter(Boolean);
           if (upstream.length) {
-            const comparison=await runAuthorTests(directory,base,base,upstream,env,policy);
+            const comparison=await runAuthorTests(directory,base,base,upstream,env,policy,pr.repo);
             if (comparison.failure && samePytestFailure(validation.failure,comparison.failure))
               validation.testStatus='baseline';
           }
@@ -1204,17 +1214,18 @@ export function recoveredValidationImport(pr) {
   if (pr.phase!=='prepared' || !candidate?.head || candidate.source!==pr.head || candidate.base!==pr.baseSha ||
       candidate.manualPatch || candidate.protectedChange) return null;
   const validation=candidate.validation;
+  if(missingNativeTestEnvironment(validation) && pr.repo?.toLowerCase()==='lmcache/lmcache') return 'lmcache_native_bootstrap';
   if (!['unavailable','baseline'].includes(validation?.testStatus)) return null;
   const missing=validation.missingTestImport ||
     validation.testDetail?.match(/ModuleNotFoundError: No module named ['"]([\w.]+)['"]/)?.[1];
   const module=missing?.split('.')[0];
-  return module && /^[A-Za-z_]\w*$/.test(module) && (module==='pytest' || candidate.retriedTestImport!==module) ? module : null;
+  return module && /^[A-Za-z_]\w*$/.test(module) && (['pytest','lmcache_native_bootstrap'].includes(module) || candidate.retriedTestImport!==module) ? module : null;
 }
 
 async function authorValidationReady(pr) {
   const module=recoveredValidationImport(pr);
   if (!module) return false;
-  if(module==='pytest') return !(pr.candidate.validation.retryAfter>Date.now());
+  if(['pytest','lmcache_native_bootstrap'].includes(module)) return !(pr.candidate.validation.retryAfter>Date.now());
   const env=validatorEnv(pr.candidate.directory,[],{});
   return run('python3',['-I','-c','import importlib.util, sys; sys.exit(importlib.util.find_spec(sys.argv[1]) is None)',module],
     {env,timeout:5000}).then(()=>true,()=>false);

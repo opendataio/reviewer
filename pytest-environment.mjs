@@ -18,11 +18,13 @@ export function pytestRequirement(text='') {
   return 'pytest';
 }
 
-export async function ensurePytest(state,options,requirement='pytest',execute=run) {
+export async function ensurePytest(state,options,requirement='pytest',execute=run,{isolated=false}={}) {
   const req=pytestRequirement(requirement);
   const probeOptions={...options,timeout:15000};
-  try {await execute('python3',['-I','-c','import pytest'],probeOptions);return options.env;}
-  catch(error) {if(!missingImport(error)) throw error;}
+  if(!isolated) {
+    try {await execute('python3',['-I','-c','import pytest'],probeOptions);return options.env;}
+    catch(error) {if(!missingImport(error)) throw error;}
+  }
   const {stdout}=await execute('python3',['-I','-c',
     'import json,sys,site; print(json.dumps([sys.executable,sys.prefix,site.getsitepackages()]))'],probeOptions);
   const [source,prefix,sites]=JSON.parse(stdout);

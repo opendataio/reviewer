@@ -190,6 +190,8 @@ This does not unpause PRs, change publishing mode, bypass validation, exceed pus
 
 Missing pytest is installed before test validation, and existing prepared candidates are revalidated automatically. The managed test environment retains packages from the selected Python without installing into it. Installation failures back off and retry; a successful install never substitutes for a passing test run.
 
+For LMCache on macOS, each disposable test checkout installs the unchanged base build/common/test requirements into the private test Python and builds its own CPU native extension with one build job. The native import must resolve inside that checkout. Existing deployment `SSL_CERT_FILE` is passed to pip as a verified CA bundle. Missing-native skips remain unverified, not successful tests.
+
 ## Outages and recovery
 
 ![Automatic MongoDB outage recovery: detect, isolate, retry, reload and resume](docs/images/recovery.svg)
