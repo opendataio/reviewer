@@ -83,3 +83,15 @@ test('old Python is replaced with a verified private shim, without changing glob
     assert.equal(env.PATH,'/usr/bin');
   } finally {await rm(state,{recursive:true,force:true});}
 });
+
+test('obsolete truncated pre-commit evidence gets one immediate retry, then respects backoff',()=>{
+  const candidate={...pr,intervention:{...pr.intervention,detail:'pre-commit 未通过 · SPDX..........Passed'},
+    followThrough:{fingerprint:'head/base',attempts:4,nextAt:2000}};
+  const recovered=followThrough(candidate,'auto',options);
+  assert.equal(recovered.due,true);
+  assert.equal(recovered.attempts,0);
+  assert.equal(followThrough({...candidate,paused:true},'auto',options),null);
+  assert.equal(followThrough({...candidate,localValidation:{summary:'new failure'}},'auto',options).due,false);
+  candidate.followThrough.retryRevision=recovered.retryRevision;
+  assert.equal(followThrough(candidate,'auto',options).due,false);
+});

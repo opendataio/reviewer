@@ -1502,7 +1502,7 @@ export async function nextAuthor() {
     if(recovery) {
       const {pr,plan}=recovery;
       set(pr.id,{followThrough:{fingerprint:actionFingerprint(pr),attempts:plan.attempts+1,
-        checkedAt:time(),nextAt:now+plan.delay,reason:plan.detail}});
+        checkedAt:time(),nextAt:now+plan.delay,reason:plan.detail,retryRevision:plan.retryRevision}});
       log('重新核对自动维护阻塞 · '+plan.detail,pr.id);
       await runAuthor(pr.id,plan.action,true).catch(()=>{});
       return;
