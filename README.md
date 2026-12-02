@@ -178,6 +178,12 @@ Open the administrator HTTPS URL and sign in. Narrow screens show PR and instanc
 
 <img src="docs/images/workspace-mobile.png" alt="English administrator workspace on a phone-width screen" width="320">
 
+### Recheck before asking for human help
+
+In automatic author mode, recoverable errors and “no fix from supplied context” results are reassessed with backoff instead of being treated as final human-only blockers. The worker can restore a missing pre-commit tool in its own isolated environment, refresh stale branches, and collect bounded repository/related-PR context before trying again. The workspace shows queued reassessment with the reason and next attempt. Transient review-publication failures also remain retryable; publication still reconciles receipts and checks conversation turns.
+
+This does not unpause PRs, change publishing mode, bypass validation, exceed push limits, replay unknown writes, or grant missing credentials. Verified authorization failures and protected changes still need the owner's decision.
+
 ## Outages and recovery
 
 ![Automatic MongoDB outage recovery: detect, isolate, retry, reload and resume](docs/images/recovery.svg)

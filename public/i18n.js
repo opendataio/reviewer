@@ -305,6 +305,7 @@ const phrases = {
   '读取中':'Loading','等我 Review':'Needs my review','草稿待看':'Draft ready','等作者':'Waiting for author','已批准':'Approved',
   '已暂停':'Paused','已忽略':'Ignored','已关闭':'Closed','私有仓库':'Private repository','自己的 PR':'Own PR',
   '超出时间范围':'Outside activity window','项目已停用':'Project disabled',
+  '等待自动复查':'Automatic reassessment queued','等待执行器继续处理':'Waiting for worker follow-up',
   '等我处理':'Needs attention','候选已验证':'Candidate verified','等 CI':'Waiting for CI','跟进中':'Watching',
   '有标签建议':'Labels suggested','处理中':'In progress','需查看现场':'Needs investigation','专项验证':'Special-purpose validation',
   '自动审查队列':'Automatic review queue','全部':'All','其他':'Other',

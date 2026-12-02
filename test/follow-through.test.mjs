@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {followThrough,contextSymbols,transientPublicationFailure} from '../follow-through.mjs';
+import {preCommitCommand} from '../validation-tools.mjs';
+const pr={phase:'needs',canPush:true,behind:true,intervention:{kind:'operation',detail:'pre-commit 未通过 · spawn pre-commit ENOENT',fingerprint:'head/base'}};
+const options={fingerprint:'head/base',now:1000};
+test('missing tool and insufficient-context holds continue with fresh evidence and bounded backoff',()=>{
+  assert.equal(followThrough(pr,'auto',options).action,'rebase');
+  const noFix={...pr,behind:false,intervention:{...pr.intervention,kind:'noFix',detail:'Missing `ping_registered` context'}};
+  assert.equal(followThrough(noFix,'auto',options).action,'repair');
+  const waiting={...pr,followThrough:{fingerprint:'head/base',attempts:3,nextAt:2000}};
+  assert.equal(followThrough(waiting,'auto',options).due,false);
+  assert.equal(followThrough(waiting,'auto',{...options,now:2000}).due,true);
+  assert.equal(followThrough({...waiting,followThrough:{...waiting.followThrough,attempts:99}},'auto',options).delay,6*3600000);
+  assert.deepEqual(contextSymbols('Missing `ping_registered`; ignore `../../secrets` and `ping_registered`'),['ping_registered']);
+});
+test('reassessment never overrides user intent, authorization, scope or push budget',()=>{
+  for(const change of [{paused:true},{protectedIntent:true},{canPush:false},{phase:'closed'},{phase:'old'},{autoCount:10},
+    ...['patchScope','publish','protected','limit','manual','branch'].map(kind=>({intervention:{...pr.intervention,kind}})),
+    {intervention:{...pr.intervention,detail:'GitHub 403'}},
+    {intervention:{...pr.intervention,detail:'PR diff 包含 AGENTS.md'}}]) {
+    assert.equal(followThrough({...pr,...change},'auto',options),null,JSON.stringify(change));
+  }
+  assert.equal(followThrough(pr,'observe',options),null);
+  assert.equal(followThrough(pr,'draft',options),null);
+  assert.equal(followThrough(pr,'auto',{...options,fingerprint:'new-head'}),null);
+});
+test('use configured Python module when pre-commit executable is missing',async()=>{
+  const execute=async(binary,args)=>{
+    if(binary==='pre-commit') throw Object.assign(Error('not found'),{code:'ENOENT'});
+    assert.equal(binary,'python3');assert.deepEqual(args,['-I','-m','pre_commit','--version']);
+  };
+  assert.deepEqual(await preCommitCommand('/unused',{env:{}},execute),['python3',['-I','-m','pre_commit']]);
+});
+test('repair absent pre-commit in isolated venv, without replacing validation Python or bypassing hooks',async()=>{
+  const state=await mkdtemp(join(tmpdir(),'reviewer-tools-test-'));
+  const calls=[];
+  let installed=false;
+  const execute=async(binary,args)=>{
+    calls.push([binary,args]);
+    if(binary==='pre-commit') throw Object.assign(Error(),{code:'ENOENT'});
+    if(args.includes('--version') && !installed) throw Object.assign(Error(),{stderr:'No module named pre_commit'});
+    if(args.includes('install')) installed=true;
+    return {stdout:'ok'};
+  };
+  try {
+    const [binary,args]=await preCommitCommand(state,{env:{PATH:'/chosen/python/bin'}},execute);
+    assert.equal(binary,join(state,'validation-tools','pre-commit',process.platform==='win32'?'Scripts/python.exe':'bin/python'));
+    assert.deepEqual(args,['-I','-m','pre_commit']);
+    assert.ok(calls.some(([tool,args])=>tool==='python3' && args[0]==='-m' && args[1]==='venv'));
+    assert.ok(calls.some(([,args])=>args.includes('install') && args.at(-1)==='pre-commit'));
+  } finally {await rm(state,{recursive:true,force:true});}
+});
+test('existing tool errors are surfaced, never hidden by installing another copy',async()=>{
+  await assert.rejects(preCommitCommand('/unused',{},async()=>{throw Object.assign(Error('bad interpreter'),{code:1});}),/bad interpreter/);
+});
+
+test('transient publication failures remain recoverable without reopening authorization failures',()=>{
+  for(const message of ['GitHub 503','GitHub 请求失败','GitHub 429','fetch failed','ECONNRESET'])
+    assert.equal(transientPublicationFailure(message),true);
+  for(const message of ['GitHub 403','GitHub 422','评论结构无效','GitHub 401 network'])
+    assert.equal(transientPublicationFailure(message),false);
+});

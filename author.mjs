@@ -1,3 +1,5 @@
+import {followThrough,contextSymbols} from './follow-through.mjs';
+import {preCommitCommand} from './validation-tools.mjs';
 import { execFile } from 'node:child_process';
 import { get as httpsGet } from 'node:https';
 import { createHash } from 'node:crypto';
@@ -801,7 +803,8 @@ async function validateOwn(pr,directory,changed,base=pr.baseSha) {
   const snippets=[];
   const tests=changed.filter(path=>/^tests\/.+\.py$/.test(path) && /(?:^|\/)test[^/]*\.py$/.test(path)).slice(0,8);
   const options={cwd:directory,env,timeout:360000,maxBuffer:3*1024*1024};
-  await run('pre-commit',['run','--all-files'],options).then(x=>snippets.push(readOutput(x.stdout).slice(-4500))).catch(error=>{
+  const [preCommit,prefix]=await preCommitCommand(stateDir,options);
+  await run(preCommit,[...prefix,'run','--all-files'],options).then(x=>snippets.push(readOutput(x.stdout).slice(-4500))).catch(error=>{
     throw Error('pre-commit 未通过 · '+readOutput(error.stdout || error.stderr || error.message).slice(-1600));
   });
   let validation={testStatus:'none'};
@@ -955,6 +958,27 @@ export async function repairTrackedCI(pr,check,signature,authorized) {
   return hit.conclusion.fixURL;
 }
 
+async function additionalAuthorContext(pr,directory,feedback) {
+  const text=[pr.followThrough?.reason,...feedback.map(x=>x.body)].filter(Boolean).join('\n');
+  const paths=[];
+  const symbols=contextSymbols(text);
+  if(symbols.length) {
+    try {
+      const found=await git(directory,['grep','-l','-F',...symbols.flatMap(x=>['-e',x]),'HEAD','--','*.py','*.rs','*.cpp','*.h','*.md','*.yml']);
+      paths.push(...found.split('\n').map(x=>x.replace(/^HEAD:/,'')).filter(validPath).slice(0,6));
+    } catch(error) {if(error.code!==1) throw error;}
+  }
+  const references=[...new Set([...text.matchAll(/(?:^|\s|with )#(\d+)\b/g)].map(x=>Number(x[1])))].filter(n=>n!==pr.number).slice(0,3);
+  const related=[];
+  for(const number of references) {
+    if(!editablePhase(pr)) break;
+    const linked=await pull(pr.repo,number).catch(()=>null);
+    if(linked) related.push({number,title:linked.title,state:linked.state,head:linked.head?.sha,base:linked.base?.sha,
+      body:linked.body?.slice(0,4000)});
+  }
+  return {paths,related};
+}
+
 const updatedBase = () => Object.assign(Error('上游基线已经更新，将重新同步'),{retryable:true});
 async function prepare(pr, options) {
   const head=await pull(pr.repo,pr.number);
@@ -1029,7 +1053,8 @@ async function prepare(pr, options) {
     const referenced=logPattern ? logs.flatMap(x=>[...x.tail.matchAll(logPattern)].map(m=>m[1]).filter(Boolean)) : [];
     const patchBase=rebase ? base : origin;
     const patchFor=file=>git(directory,['diff','--no-ext-diff','--no-color',patchBase+'...HEAD','--',file]);
-    const files=await filesIn(directory,[...activeFeedback.map(x=>x.path).filter(Boolean),...referenced,...pr.files],false,patchFor);
+    const recoveryContext=pr.followThrough ? await additionalAuthorContext(pr,directory,activeFeedback) : {paths:[],related:[]};
+    const files=await filesIn(directory,[...recoveryContext.paths,...activeFeedback.map(x=>x.path).filter(Boolean),...referenced,...pr.files],false,patchFor);
     const paths=Object.keys(files);
     const prDiff=paths.length ? readOutput(await git(directory,['diff','--no-ext-diff','--no-color',patchBase+'...HEAD','--',...paths])).slice(0,26000) : '';
     const replyGuidance=activeFeedback.length ? list('feedback').filter(item=>item.scope==='author' &&
@@ -1039,7 +1064,7 @@ async function prepare(pr, options) {
       })) : [];
     const repair=paths.length ? await authorEdits(directory,{task:'Address actionable review feedback. Large files may contain only excerpts of changed sections. Use [Unchanged lines omitted] only as a delimiter and never include it in an edit. For CI, use only the classified PR-specific check and identify the exact change in prDiff that caused it. If you cannot identify the causal change, do not make a CI fix.',
       title:pr.title, feedback:activeFeedback.slice(-12).map(x=>({id:x.id,path:x.path,body:x.body.slice(0,1800)})),
-      checks:modelChecks(logs),prDiff,files,replyGuidance},model,()=>editablePhase(pr)) :
+      checks:modelChecks(logs),prDiff,files,replyGuidance,relatedPullRequests:recoveryContext.related,previousBlocker:pr.followThrough?.reason},model,()=>editablePhase(pr)) :
       {proposal:{note:'没有可读取的相关代码片段'},modified:[]};
     patchError=repair.patchError;
     const {proposal:result,modified=[]}=repair;
@@ -1137,8 +1162,12 @@ export function authorFetchRetry(pr,mode) {
   if (legacyFetch(pr)) return true;
   return Boolean(pr.fetchRetry?.fingerprint===actionFingerprint(pr) && pr.nextAttempt);
 }
+export const authorFollowThrough=(pr,mode,now=Date.now())=>followThrough(pr,mode,{
+  fingerprint:actionFingerprint(pr),now,limit:settings().authorAutoPushLimit,
+});
 export function authorAttention(pr,mode) {
   if (pr.paused || ['paused','old','closed','private','disabled'].includes(pr.phase)) return null;
+  if (authorFollowThrough(pr,mode)) return null;
   if (authorFetchRetry(pr,mode) || authorPatchStatus(pr,mode) || authorPublishRetry(pr,mode)) return null;
   const validation=authorValidationStatus(pr,mode);
   if (validation && (validation.status!=='unavailable' || validation.detail)) return null;
@@ -1393,6 +1422,16 @@ export async function nextAuthor() {
   const pullRequests=list('own').filter(editablePhase).sort((a,b)=>b.remoteUpdated.localeCompare(a.remoteUpdated));
   if (mode==='auto') {
     const now=Date.now();
+    const recovery=pullRequests.map(pr=>({pr,plan:authorFollowThrough(pr,mode,now)}))
+      .filter(row=>row.plan?.due).sort((a,b)=>a.plan.at-b.plan.at)[0];
+    if(recovery) {
+      const {pr,plan}=recovery;
+      set(pr.id,{followThrough:{fingerprint:actionFingerprint(pr),attempts:plan.attempts+1,
+        checkedAt:time(),nextAt:now+plan.delay,reason:plan.detail}});
+      log('重新核对自动维护阻塞 · '+plan.detail,pr.id);
+      await runAuthor(pr.id,plan.action,true).catch(()=>{});
+      return;
+    }
     const resume=pullRequests.find(pr=>pr.pendingPublish?.head===pr.head && now-(pr.lastReplyAttempt||0)>60000);
     if (resume) {
       set(resume.id,{lastReplyAttempt:now});

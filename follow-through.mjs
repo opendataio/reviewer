@@ -1,0 +1,26 @@
+// Recovery decisions never grant permission to publish, exceed quotas, or unpause.
+export function followThrough(pr,mode,{fingerprint,now=Date.now(),limit=10}={}) {
+  if(mode!=='auto' || pr.paused || pr.protectedIntent || !pr.canPush ||
+      ['paused','old','closed','private','disabled','working'].includes(pr.phase) || (pr.autoCount||0)>=limit) return null;
+  const hold=pr.intervention;
+  if(hold && hold.fingerprint!==fingerprint) return null;
+  const detail=hold?.detail || pr.error || pr.lastAction || '';
+  const kind=hold?.kind || (pr.phase==='error'?'operation':null);
+  // These need real authorization or a decision, not another speculative run.
+  if(['branch','protected','patchScope','limit','candidate','manual','publish'].includes(kind) ||
+    /permission denied|authentication failed|(?:GitHub|HTTP) (?:401|403)|workflow scope|PR diff 包含 AGENTS\.md|仅能在属于/i.test(detail)) return null;
+  if(!['needs','error'].includes(pr.phase) || !['operation','fetch','noFix','conflict','ci','ciScope'].includes(kind)) return null;
+  const old=pr.followThrough?.fingerprint===fingerprint?pr.followThrough:null;
+  const attempts=old?.attempts || 0;
+  return {kind,detail,attempts,at:old?.nextAt || 0,
+    action:pr.conflict || pr.behind?'rebase':'repair',
+    delay:Math.min(6*3600000,5*60000*2**Math.min(attempts,7)),due:!old || old.nextAt<=now};
+}
+
+export function contextSymbols(text) {
+  return [...new Set([...text.matchAll(/`([A-Za-z_][A-Za-z0-9_]{3,79})`/g)].map(x=>x[1]))].slice(0,8);
+}
+
+export const transientPublicationFailure = message =>
+  !/GitHub (?:400|401|403|404|422)|评论结构|行号|请输入评论/.test(message || '') &&
+  /GitHub (?:429|499|5\d\d|超时|请求失败)|ECONNRESET|ETIMEDOUT|fetch failed|network|MongoDB|超时/i.test(message || '');

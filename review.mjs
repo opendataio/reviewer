@@ -1,3 +1,4 @@
+import {transientPublicationFailure} from './follow-through.mjs';
 import { canResumeCI, waitingForCI } from './ci-review.mjs';
 import { awaitingReply, withConversationTurn } from './conversation-turn.mjs';
 import { execFile } from 'node:child_process';
@@ -829,9 +830,10 @@ async function autoPublish(draft) {
     if (trackingPaused() || current?.version!==draft.version || settings().mode!=='auto' || !settings().scan ||
         settings().reviewMode!=='running') return;
     const attempts=(current.autoAttempts || 0)+1;
-    const retryable=attempts<5 && !/GitHub (?:400|422)|评论结构|行号|请输入评论/.test(error.message);
+    const retryable=transientPublicationFailure(error.message) ||
+      (attempts<5 && !/GitHub (?:400|401|403|404|422)|评论结构|行号|请输入评论/.test(error.message));
     put('draft',draft.id,{...current,autoAttempts:attempts,
-      autoSince:retryable?current.autoSince:null,autoBlocked:!retryable,autoAfter:Date.now()+Math.min(60,2**attempts)*60000});
+      autoSince:retryable?current.autoSince:null,autoBlocked:!retryable,autoError:error.message,autoAfter:Date.now()+Math.min(60,2**attempts)*60000});
     log((retryable?'自动评论等待重试':'评论已保留为草稿')+' · '+error.message,draft.id);
   }
 }
@@ -839,7 +841,8 @@ async function autoPublish(draft) {
 function selectReviewJob(config, automatic) {
   const ready=automatic && config.mode==='auto' && config.autoSince ? list('draft').filter(draft=>{
     const pr=get('pr',draft.id);
-    return !runningReviews.has(draft.id) && !publishing.has(draft.id) && !draft.autoBlocked &&
+    return !runningReviews.has(draft.id) && !publishing.has(draft.id) &&
+      (!draft.autoBlocked || transientPublicationFailure(draft.autoError)) &&
       (draft.autoAfter || 0)<=Date.now() && ['draft','sending','uncertain'].includes(draft.state) &&
       processable(pr) && !outsideReviewScope(pr) && pr.head===draft.head && newestTrigger(pr)?.id===draft.trigger;
   }).sort((a,b)=>compareReviewPriority(get('pr',a.id),get('pr',b.id))) : [];
