@@ -180,13 +180,15 @@ Open the administrator HTTPS URL and sign in. Narrow screens show PR and instanc
 
 ### Recheck before asking for human help
 
-In automatic author mode, recoverable errors and “no fix from supplied context” results are reassessed with backoff instead of being treated as final human-only blockers. The worker can restore a missing pre-commit tool in its own isolated environment, refresh stale branches, and collect bounded repository/related-PR context before trying again. The workspace shows queued reassessment with the reason and next attempt. Transient review-publication failures also remain retryable; publication still reconciles receipts and checks conversation turns.
+In automatic author mode, recoverable errors and “no fix from supplied context” results are reassessed with backoff instead of being treated as final human-only blockers. The worker can restore missing pre-commit and pytest tools in its own isolated environments, refresh stale branches, and collect bounded repository/related-PR context before trying again. The workspace shows queued reassessment with the reason and next attempt. Transient review-publication failures also remain retryable; publication still reconciles receipts and checks conversation turns.
 
 Recovery keeps complete bounded local-validation logs with source/candidate/base commits. It summarizes failed hooks or timeouts instead of displaying a truncated list of passing hooks. The worker checks for a compatible validation Python and can reuse an installed interpreter through private shims; it does not change the system Python. The DCO check excludes merge commits. Reviewer can add missing sign-offs to ordinary commits attributed by GitHub to the authenticated owner, in the disposable candidate checkout. Normal validation and the original-head push lease still apply. For repositories using the Rust hooks, non-Rust changes skip only `rust-fmt` and `rust-clippy`. Rust changes use a compatible toolchain, provisioned with rustup in the worker state directory when needed.
 
 Successful recovery recipes are recorded in `reviewer.records` under `recoveryLesson` only after candidate validation and a confirmed publication. Later attempts may reuse these verified action names as context. Failed attempts and plans do not become successful lessons, and learned records cannot execute arbitrary commands or rewrite Reviewer itself.
 
 This does not unpause PRs, change publishing mode, bypass validation, exceed push limits, replay unknown writes, or grant missing credentials. Verified authorization failures and protected changes still need the owner's decision.
+
+Missing pytest is installed before test validation, and existing prepared candidates are revalidated automatically. The managed test environment retains packages from the selected Python without installing into it. Installation failures back off and retry; a successful install never substitutes for a passing test run.
 
 ## Outages and recovery
 

@@ -152,6 +152,7 @@ assert.equal(authorValidationStatus({...localBaseline,head:'changed'},'auto'),nu
 const missingDependency={...localBaseline,head:'source',baseSha:'base',candidate:{...localBaseline.candidate,
   source:'source',base:'base',validation:{testStatus:'baseline',testDetail:"ModuleNotFoundError: No module named 'example_client'"}}};
 assert.equal(recoveredValidationImport(missingDependency),'example_client');
+assert.equal(recoveredValidationImport({...missingDependency,candidate:{...missingDependency.candidate,retriedTestImport:'pytest',validation:{testStatus:'unavailable',missingTestImport:'pytest'}}}),'pytest');
 assert.equal(recoveredValidationImport({...missingDependency,candidate:{...missingDependency.candidate,retriedTestImport:'example_client'}}),null);
 assert.equal(recoveredValidationImport({...missingDependency,head:'new-head'}),null);
 assert.equal(recoveredValidationImport({...missingDependency,candidate:{...missingDependency.candidate,

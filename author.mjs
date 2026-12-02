@@ -1,3 +1,4 @@
+import {ensurePytest,pytestRequirement} from './pytest-environment.mjs';
 import {ensureRust,rustValidationScope} from './rust-validation.mjs';
 import {verifiedRecoveryLesson} from './recovery-learning.mjs';
 import {preCommitFailure,ownUnsignedTip} from './validation-report.mjs';
@@ -871,8 +872,19 @@ async function validateOwn(pr,directory,changed,base=pr.baseSha) {
   });
   let validation={testStatus:'none'};
   if (tests.length) {
+    try {
+      const requirements=await Promise.all(['requirements/test.txt','requirements/dev.txt','pyproject.toml'].map(file=>
+        git(directory,['show',base+':'+file]).catch(()=>'')));
+      const requirement=requirements.map(pytestRequirement).find(value=>value!=='pytest') || 'pytest';
+      env=await ensurePytest(stateDir,options,requirement);
+    } catch(error) {
+      return {checks:'pre-commit',testStatus:'unavailable',missingTestImport:'pytest',
+        testDetail:'pytest 自动安装暂未完成 · '+readOutput(error.stderr || error.message).slice(-1400),
+        retryAfter:Date.now()+5*60000,skip:env.SKIP || '',details:snippets.join('\n').slice(-6000)};
+    }
+    const testOptions={...options,env};
     const imports=(policy.pytestImports || ['pytest']).filter(name=>/^[A-Za-z_]\w*$/.test(name));
-    try { await run('python3',['-c','import '+imports.join(', ')],{...options,timeout:15000}); }
+    try { await run('python3',['-I','-c','import '+imports.join(', ')],{...testOptions,timeout:15000}); }
     catch (error) {
       validation={testStatus:'unavailable',
         missingTestImport:readOutput(error.stderr).match(/No module named ['"]([\w.]+)['"]/)?.[1],
@@ -1196,12 +1208,13 @@ export function recoveredValidationImport(pr) {
   const missing=validation.missingTestImport ||
     validation.testDetail?.match(/ModuleNotFoundError: No module named ['"]([\w.]+)['"]/)?.[1];
   const module=missing?.split('.')[0];
-  return module && /^[A-Za-z_]\w*$/.test(module) && candidate.retriedTestImport!==module ? module : null;
+  return module && /^[A-Za-z_]\w*$/.test(module) && (module==='pytest' || candidate.retriedTestImport!==module) ? module : null;
 }
 
 async function authorValidationReady(pr) {
   const module=recoveredValidationImport(pr);
   if (!module) return false;
+  if(module==='pytest') return !(pr.candidate.validation.retryAfter>Date.now());
   const env=validatorEnv(pr.candidate.directory,[],{});
   return run('python3',['-I','-c','import importlib.util, sys; sys.exit(importlib.util.find_spec(sys.argv[1]) is None)',module],
     {env,timeout:5000}).then(()=>true,()=>false);
