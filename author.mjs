@@ -1166,7 +1166,7 @@ export const authorFollowThrough=(pr,mode,now=Date.now())=>followThrough(pr,mode
   fingerprint:actionFingerprint(pr),now,limit:settings().authorAutoPushLimit,
 });
 export function authorAttention(pr,mode) {
-  if (pr.paused || ['paused','old','closed','private','disabled'].includes(pr.phase)) return null;
+  if (pr.paused || ['paused','old','closed','private','disabled','checking','working'].includes(pr.phase)) return null;
   if (authorFollowThrough(pr,mode)) return null;
   if (authorFetchRetry(pr,mode) || authorPatchStatus(pr,mode) || authorPublishRetry(pr,mode)) return null;
   const validation=authorValidationStatus(pr,mode);

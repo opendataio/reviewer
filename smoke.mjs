@@ -104,6 +104,8 @@ checks.push('invalid author patches retry with precise diagnostics and leave fil
 const unresolved={phase:'needs',canPush:true,ciScopeKnown:true,feedback:[],checks:[],
   ciDiagnosis:{checks:[{name:'Required build',logState:'read',conclusion:{origin:'unknown'}}]}};
 assert.equal(authorAttention(unresolved,'auto').kind,'ci');
+assert.equal(authorAttention({...unresolved,phase:'checking'},'auto'),null);
+assert.equal(authorAttention({...unresolved,phase:'working'},'auto'),null);
 assert.equal(authorAttention({...unresolved,paused:true},'auto'),null);
 assert.equal(authorAttention({...unresolved,ciDiagnosis:null,conflict:true},'auto'),null);
 assert.equal(authorAttention({...unresolved,canPush:false,conflict:true},'auto').kind,'branch');
