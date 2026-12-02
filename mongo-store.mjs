@@ -12,13 +12,13 @@ export function openMongoStore(uri, admin) {
   });
   let fault;
   function fail(message) {
-    fault ??= Error(message);
+    fault ??= Object.assign(Error(message),{code:'REVIEWER_STORAGE_UNAVAILABLE'});
     port1.close();
     void worker.terminate();
     return fault;
   }
-  worker.on('error', () => fail('MongoDB storage worker failed. Restart Reviewer to reload state.'));
-  worker.on('exit', () => fail('MongoDB storage worker exited. Restart Reviewer to reload state.'));
+  worker.on('error', () => fail('MongoDB storage worker failed. Reconnecting automatically.'));
+  worker.on('exit', () => fail('MongoDB storage worker exited. Reconnecting automatically.'));
   worker.unref();
   port1.unref();
 
@@ -27,7 +27,7 @@ export function openMongoStore(uri, admin) {
     const signal = new Int32Array(new SharedArrayBuffer(4));
     port1.postMessage({action, changes, signal});
     if (Atomics.wait(signal, 0, 0, timeout) === 'timed-out')
-      throw fail('MongoDB storage timed out. Restart Reviewer to reload state.');
+      throw fail('MongoDB storage timed out. Reconnecting automatically.');
     const response = receiveMessageOnPort(port1)?.message;
     if (!response || response.error)
       throw fail(response?.error ?? 'MongoDB storage response was unavailable.');

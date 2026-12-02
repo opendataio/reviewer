@@ -1,3 +1,4 @@
+import { watchStorage } from './storage-recovery.mjs';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { randomBytes, createHash } from 'node:crypto';
@@ -33,6 +34,7 @@ import { instancePresence } from './instance-presence.mjs';
 const host = '127.0.0.1:' + port;
 const release = await deployedRelease();
 const version = release?.version ?? null;
+if (storage==='mongodb') watchStorage(storageFailure);
 const serviceMode = adminMode?'admin':'reviewer';
 // A cloud gateway authenticates its private child even against other local processes.
 const internalToken=process.env.REVIEWER_INTERNAL_TOKEN;

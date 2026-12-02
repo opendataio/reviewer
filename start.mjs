@@ -17,4 +17,9 @@ try {
 }
 process.env.REVIEWER_STATE=state;
 process.env.REVIEWER_CONFIG=config;
-await import('./server.mjs');
+if(process.env.REVIEWER_STORAGE==='mongodb') {
+  const {supervise}=await import('./service-supervisor.mjs');
+  const service=supervise();
+  for(const signal of ['SIGTERM','SIGINT']) process.once(signal,()=>void service.stop());
+  process.exitCode=await service.done;
+} else await import('./server.mjs');
