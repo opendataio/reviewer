@@ -64,3 +64,22 @@ test('transient publication failures remain recoverable without reopening author
   for(const message of ['GitHub 403','GitHub 422','评论结构无效','GitHub 401 network'])
     assert.equal(transientPublicationFailure(message),false);
 });
+
+test('old Python is replaced with a verified private shim, without changing global or project configuration',async()=>{
+  const {validationPython}=await import('../validation-tools.mjs');
+  const state=await mkdtemp(join(tmpdir(),'reviewer-python-test-'));
+  const env={PATH:'/usr/bin',HOME:'/isolated/validator-home'};
+  const execute=async(binary,args)=>{
+    if(binary==='uv') throw Error('not installed');
+    if(binary==='python3') return {stdout:JSON.stringify(['/usr/bin/python3',3,9])};
+    if(binary==='/opt/homebrew/opt/python@3.12/bin/python3.12') return {stdout:JSON.stringify([binary,3,12])};
+    if(binary.endsWith('/bin/python3')) return {stdout:'3.12.9'};
+    throw Error('unexpected probe');
+  };
+  try {
+    const result=await validationPython(state,{env},[3,12],execute);
+    assert.ok(result.PATH.startsWith(state+'/validation-tools/python-'));
+    assert.equal(result.HOME,env.HOME);
+    assert.equal(env.PATH,'/usr/bin');
+  } finally {await rm(state,{recursive:true,force:true});}
+});

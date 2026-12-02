@@ -827,12 +827,18 @@ function authorStatusText(pr) {
   if (pr.phase==='needs' && state.config.authorMode==='auto') return '等待自动处理';
   return phases[pr.phase];
 }
+function authorFailureReason(pr) {
+  if(pr.localValidation?.summary) return pr.localValidation.summary;
+  const detail=pr.followThroughStatus?.detail || pr.error || '';
+  return /pre-commit 未通过/.test(detail) && /Passed/.test(detail) && !/Failed/.test(detail)
+    ? '上次本地候选校验受阻，正在重新采集失败项' : detail;
+}
 function authorPhase(pr,showReason=true) {
   if (pr.retryingFetch) return '<span class="chip reviewing">Git 拉取待重试</span>';
   if (pr.publishRetry) return `<span class="chip reviewing">Git 推送待重试</span>
     ${showReason && pr.publishRetry.detail?`<div class="description">${escape(pr.publishRetry.detail)}</div>`:''}`;
   if (pr.followThroughStatus) return `<span class="chip reviewing">等待自动复查</span>
-    ${showReason?`<div class="description">${escape(pr.followThroughStatus.detail)} · ${pr.followThroughStatus.at?when(pr.followThroughStatus.at):'等待执行器继续处理'}</div>`:''}`;
+    ${showReason?`<div class="description">${escape(authorFailureReason(pr))} · ${pr.followThroughStatus.at?when(pr.followThroughStatus.at):'等待执行器继续处理'}</div>`:''}`;
   if (pr.attention) return authorIntervention(pr,showReason);
   if (pr.validationStatus) return `<span class="chip checking">${authorValidationText[pr.validationStatus.status]}</span>
     ${showReason && pr.validationStatus.detail?`<div class="description">${escape(pr.validationStatus.detail)}</div>`:''}`;

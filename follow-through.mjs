@@ -9,7 +9,7 @@ export function followThrough(pr,mode,{fingerprint,now=Date.now(),limit=10}={}) 
   // These need real authorization or a decision, not another speculative run.
   if(['branch','protected','patchScope','limit','candidate','manual','publish'].includes(kind) ||
     /permission denied|authentication failed|(?:GitHub|HTTP) (?:401|403)|workflow scope|PR diff 包含 AGENTS\.md|仅能在属于/i.test(detail)) return null;
-  if(!['needs','error'].includes(pr.phase) || !['operation','fetch','noFix','conflict','ci','ciScope'].includes(kind)) return null;
+  if(!['needs','error'].includes(pr.phase) || !['operation','environment','fetch','noFix','conflict','ci','ciScope'].includes(kind)) return null;
   const old=pr.followThrough?.fingerprint===fingerprint?pr.followThrough:null;
   const attempts=old?.attempts || 0;
   return {kind,detail,attempts,at:old?.nextAt || 0,

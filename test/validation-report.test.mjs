@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {preCommitFailure,ownUnsignedTip} from '../validation-report.mjs';
+test('failed hook is preserved after thousands of passing lines and across stderr',()=>{
+ const report=preCommitFailure({stdout:'First hook........Passed\n'.repeat(200)+'rust-clippy........Failed\n- hook id: rust-clippy\n- exit code: 101\n',stderr:'error: io-uring is not supported here',code:1});
+ assert.match(report.summary,/rust-clippy/);assert.doesNotMatch(report.summary,/First hook/);
+ assert.match(report.details,/io-uring/);
+});
+test('a partial passing output is not described as a completed code failure',()=>{
+ const report=preCommitFailure({stdout:'First hook........Passed',killed:true,code:null});
+ assert.match(report.summary,/校验未完成/);assert.equal(report.timedOut,true);
+});
+test('only the authenticated commit author can be signed off automatically',()=>{
+ const commit={author:{login:'owner'},commit:{author:{name:'Owner',email:'owner@example.test'},message:'Merge branch'}};
+ assert.equal(Boolean(ownUnsignedTip(commit,'OWNER')),true);
+ assert.equal(Boolean(ownUnsignedTip(commit,'other')),false);
+ assert.equal(Boolean(ownUnsignedTip({...commit,commit:{...commit.commit,message:'Fix\n\nSigned-off-by: Owner <owner@example.test>'}},'owner')),false);
+});
+
+test('recovery knowledge requires actual validation and the confirmed candidate head',async()=>{
+ const {verifiedRecoveryLesson}=await import('../recovery-learning.mjs');
+ const pr={repo:'example/project',head:'source',followThrough:{attempts:1}};
+ const candidate={head:'candidate',base:'base',recoveryActions:['signoff-own-tip','verified-local-validation','invented'],validation:{checks:'pre-commit',testStatus:'passed'}};
+ const lesson=verifiedRecoveryLesson(pr,candidate,'candidate',null,'now');
+ assert.deepEqual(lesson.recipe,['signoff-own-tip','verified-local-validation']);
+ assert.equal(lesson.successfulRuns,1);
+ assert.equal(verifiedRecoveryLesson(pr,candidate,'source',null,'now'),null);
+ assert.equal(verifiedRecoveryLesson({...pr,followThrough:null},candidate,'candidate',null,'now'),null);
+ assert.equal(verifiedRecoveryLesson(pr,{...candidate,validation:{checks:'pre-commit',testStatus:'failed'}},'candidate',null,'now'),null);
+});

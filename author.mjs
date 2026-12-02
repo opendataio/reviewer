@@ -1,5 +1,7 @@
+import {verifiedRecoveryLesson} from './recovery-learning.mjs';
+import {preCommitFailure,ownUnsignedTip} from './validation-report.mjs';
 import {followThrough,contextSymbols} from './follow-through.mjs';
-import {preCommitCommand} from './validation-tools.mjs';
+import {preCommitCommand,validationPython} from './validation-tools.mjs';
 import { execFile } from 'node:child_process';
 import { get as httpsGet } from 'node:https';
 import { createHash } from 'node:crypto';
@@ -798,14 +800,17 @@ async function runAuthorTests(directory, revision, base, tests, env, policy) {
 
 async function validateOwn(pr,directory,changed,base=pr.baseSha) {
   const policy=repositoryPolicy(pr.repo)?.validation || {};
-  const env=validatorEnv(directory,changed,policy);
+  let env=validatorEnv(directory,changed,policy);
+  env=await validationPython(stateDir,{cwd:directory,env},policy.minimumPython || [3,12]);
   await mkdir(env.HOME,{recursive:true,mode:0o700});
   const snippets=[];
   const tests=changed.filter(path=>/^tests\/.+\.py$/.test(path) && /(?:^|\/)test[^/]*\.py$/.test(path)).slice(0,8);
   const options={cwd:directory,env,timeout:360000,maxBuffer:3*1024*1024};
   const [preCommit,prefix]=await preCommitCommand(stateDir,options);
   await run(preCommit,[...prefix,'run','--all-files'],options).then(x=>snippets.push(readOutput(x.stdout).slice(-4500))).catch(error=>{
-    throw Error('pre-commit 未通过 · '+readOutput(error.stdout || error.stderr || error.message).slice(-1600));
+    const report=preCommitFailure({stdout:readOutput(error.stdout),stderr:readOutput(error.stderr),
+      message:readOutput(error.message),code:error.code,killed:error.killed});
+    throw Object.assign(Error(readableNote(report.summary)),{validationReport:report});
   });
   let validation={testStatus:'none'};
   if (tests.length) {
@@ -997,11 +1002,22 @@ async function prepare(pr, options) {
   await fetchAuthorBranch(directory,pr.headRepo,pr.headRef);
   if (await git(directory,['rev-parse','FETCH_HEAD'])!==pr.head) throw Error('作者分支提交已经更新');
   await git(directory,['checkout','--quiet','--detach',pr.head]);
+  // Only certify the authenticated owner's own tip; preserve every parent/tree.
+  let signedOwnTip=false;
+  const tip=await gh('repos/'+pr.headRepo+'/commits/'+pr.head);
+  if(ownUnsignedTip(tip,status.login)) {
+    if(!editablePhase(pr)) throw Error('PR 已暂停');
+    await git(directory,['-c','user.name='+tip.commit.author.name,'-c','user.email='+tip.commit.author.email,
+      'commit','--amend','--no-edit','-s']);
+    signedOwnTip=true;
+  }
   const origin=await git(directory,['merge-base',base,pr.head]);
-  const action={directory,source:pr.head,base,created:time(),preexisting:pr.files};
+  const action={directory,source:pr.head,base,created:time(),preexisting:pr.files,
+    recoveryActions:signedOwnTip?['signoff-own-tip']:[]};
   let manualPatch=false;
   const rebase=origin!==base && (options.rebase || hasConflict(pr) || (options.allowRebase && pr.behind));
   if (rebase) {
+    action.recoveryActions.push('rebase');
     try { await git(directory,['-c','merge.conflictStyle=diff3','rebase',base]); }
     catch {
       for (let attempt=0;attempt<4;attempt++) {
@@ -1054,6 +1070,7 @@ async function prepare(pr, options) {
     const patchBase=rebase ? base : origin;
     const patchFor=file=>git(directory,['diff','--no-ext-diff','--no-color',patchBase+'...HEAD','--',file]);
     const recoveryContext=pr.followThrough ? await additionalAuthorContext(pr,directory,activeFeedback) : {paths:[],related:[]};
+    if(recoveryContext.paths.length || recoveryContext.related.length) action.recoveryActions.push('context-expansion');
     const files=await filesIn(directory,[...recoveryContext.paths,...activeFeedback.map(x=>x.path).filter(Boolean),...referenced,...pr.files],false,patchFor);
     const paths=Object.keys(files);
     const prDiff=paths.length ? readOutput(await git(directory,['diff','--no-ext-diff','--no-color',patchBase+'...HEAD','--',...paths])).slice(0,26000) : '';
@@ -1062,9 +1079,10 @@ async function prepare(pr, options) {
         note,original:before.summary || before.comments[0]?.body,
         corrected:after?.summary || after?.comments[0]?.body,
       })) : [];
-    const repair=paths.length ? await authorEdits(directory,{task:'Address actionable review feedback. Large files may contain only excerpts of changed sections. Use [Unchanged lines omitted] only as a delimiter and never include it in an edit. For CI, use only the classified PR-specific check and identify the exact change in prDiff that caused it. If you cannot identify the causal change, do not make a CI fix.',
+    const repair=paths.length ? await authorEdits(directory,{task:'Address actionable review feedback. Large files may contain only excerpts of changed sections. Use [Unchanged lines omitted] only as a delimiter and never include it in an edit. For CI, use only the classified PR-specific check and identify the exact change in prDiff that caused it. If you cannot identify the causal change, do not make a CI fix. Previous local validation diagnostics are not GitHub CI results. Never change project code just to accommodate an incompatible local interpreter or missing worker tools.',
       title:pr.title, feedback:activeFeedback.slice(-12).map(x=>({id:x.id,path:x.path,body:x.body.slice(0,1800)})),
-      checks:modelChecks(logs),prDiff,files,replyGuidance,relatedPullRequests:recoveryContext.related,previousBlocker:pr.followThrough?.reason},model,()=>editablePhase(pr)) :
+      checks:modelChecks(logs),prDiff,files,replyGuidance,relatedPullRequests:recoveryContext.related,previousBlocker:pr.followThrough?.reason,localValidationFailure:pr.localValidation,
+      verifiedRecoveryRecipes:list('recoveryLesson').filter(x=>x.repo.toLowerCase()===pr.repo.toLowerCase()).slice(0,3)},model,()=>editablePhase(pr)) :
       {proposal:{note:'没有可读取的相关代码片段'},modified:[]};
     patchError=repair.patchError;
     const {proposal:result,modified=[]}=repair;
@@ -1091,6 +1109,7 @@ async function prepare(pr, options) {
   if (commit===pr.head) return {...action,patchError,note:note || '当前证据不足以自动修改',unchanged:true};
   let changed=await checkCommitted(directory,base);
   let validation=await validateOwn(pr,directory,changed,base);
+  action.recoveryActions.push('verified-local-validation');
   if (rebasedHead && commit!==rebasedHead && validation.testStatus==='failed') {
     const rejectedPatch=validation.testDetail;
     await git(directory,['checkout','--quiet','--detach',rebasedHead]);
@@ -1314,6 +1333,12 @@ async function pushCandidate(pr, candidate, automatic) {
   set(pr.id,{head:candidate.head,candidate:null,pushRetry:null,phase:'running',checked:'',error:'',lastAction:'已推送 '+candidate.head.slice(0,8)+(candidate.patchError?' · '+candidate.note:''),
     ciDiagnosis:null,nextCIAttempt:0,checks:[],ciScopeKnown:null,intervention:null,checksPending:true,conflict:false,conflictFiles:[],behind:false,merge:'UNKNOWN',
     autoCount:automatic?(previous.autoCount||0)+1:0,autoHead:candidate.head});
+  const lessonKey=pr.repo.toLowerCase()+':'+(candidate.recoveryActions || []).join(',');
+  const lesson=verifiedRecoveryLesson(pr,candidate,candidate.head,get('recoveryLesson',lessonKey),time());
+  if(lesson) {
+    put('recoveryLesson',lessonKey,lesson);
+    log('恢复策略已验证并记录 · '+lesson.recipe.join('、'),pr.id);
+  }
   log('自己的 PR 已推送 '+candidate.head.slice(0,8),pr.id);
   await deliverReplies(pr,pending,automatic);
 }
@@ -1403,6 +1428,8 @@ export async function runAuthor(id, action, automatic = false) {
         intervention:retry?null:authorHold(pr,'publish',problem)});
     } else if (permission(pr)) {
       set(id,{phase:'error',error:problem,lastAction:problem,
+        localValidation:error.validationReport?{...error.validationReport,scope:'local-candidate',source:pr.head,
+          candidate:await git(get('own',id).workspace,['rev-parse','HEAD']).catch(()=>null),base:pr.baseSha,at:time()}:null,
         intervention:retryFetch?null:authorHold(pr,error.authorKind || 'operation',problem),
         fetchRetry:retryFetch?{fingerprint,attempts}:null,
         ...((retryFetch || retryOther)?{checked:'',nextAttempt:Date.now()+5*60000}:{nextAttempt:0})});
