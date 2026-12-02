@@ -218,3 +218,9 @@ REVIEWER_TEST_CHROME=/path/to/chrome npm run test:cloud:browser
 ```
 
 更多资料：[详细功能指南（英文）](docs/user-guide.md) · [云端部署（英文）](docs/cloud-admin.md) · [架构审计（英文）](docs/reviewer-audit.md) · [图片来源与复现方法（英文）](docs/images/README.md)
+
+### PR 详情与指定 CI 跟进
+
+各 PR 列表均可打开详情，查看分页活动历史和当前提交的失败 CI。Required CI 默认持续跟进；额外勾选失败检查并保存后，会在这个 PR 后续提交中继续跟进相同检查，也可勾选检查发起一次 AI 修复。执行前会重新核对提交与 CI 运行，重跑和修复沿用已有证据、权限和验证要求。不会修改其他作者的分支；已在目标分支独立复现的公共故障，可在配置的可写 fork 中创建独立修复 PR。
+
+“我的 PR”提供 **Review now**，结果仅保存在 Reviewer，不自我批准、不向 GitHub 发布审查评论。管理员端从 MongoDB 读取历史，并通过 MongoDB 把操作交给执行器，无需安装 GitHub 或模型 CLI。旧版本已删除的活动无法恢复，新活动会独立于全局最近事件保存。

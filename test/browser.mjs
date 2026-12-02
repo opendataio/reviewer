@@ -575,6 +575,47 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   await until(()=>evaluate("document.querySelectorAll('[data-instance-group=offline] tbody tr').length===0"));
   assert.deepEqual(await evaluate('window.cleanedInstances'),['fixture-worker']);
   assert.equal(await evaluate("document.querySelectorAll('[data-instance-group=online] tbody tr').length"),1);
+  await evaluate(`(() => {
+    const original=window.fetch;
+    window.prContextCalls=[];
+    window.fetch=async (endpoint,options)=>{
+      if (['/api/pr-details','/api/pr-ci-refresh','/api/pr-ci-watch','/api/pr-ci-repair','/api/own-review'].includes(endpoint)) {
+        const input=JSON.parse(options.body);window.prContextCalls.push({endpoint,input});
+        if (endpoint!='/api/pr-details') return Response.json({ok:true});
+        return Response.json({id:input.id,head:'context-head',watch:['optional'],watchNames:{optional:'Optional test'},next:input.offset?null:50,
+          activity:[{id:'event-'+(input.offset || 0),at:'2026-12-02T00:00:00Z',text:input.offset?'Earlier PR activity':'Specific PR activity'}],
+          ci:{head:'context-head',at:'2026-12-02T00:00:00Z',checks:[
+            {id:'required',name:'Required test',result:'FAILURE',required:true},
+            {id:'optional',name:'Optional test',result:'FAILURE',required:false}]} });
+      }
+      return original(endpoint,options);
+    };
+  })()`);
+  for (const [tab,selector] of [['assigned','[data-action=detail]'],['reviewDay','[data-action=detail]'],
+    ['approvals','[data-action=approval-detail]'],['author','[data-action=own-detail]'],['failedCI','[data-action=detail]'],['queue','[data-action=detail]']]) {
+    await evaluate(`document.querySelector('#detail').close();document.querySelector('[data-tab=${tab}]').click();`);
+    await until(()=>evaluate(`Boolean(document.querySelector('#content ${selector}'))`));
+    await evaluate(`document.querySelector('#content ${selector}').click()`);
+    try {await until(()=>evaluate("document.querySelector('[data-pr-activity]')?.textContent.includes('Specific PR activity')"));} catch(error) {console.log(tab,await evaluate("({heading:document.querySelector('#breadcrumb').textContent,calls:window.prContextCalls,drawer:document.querySelector('#detail').textContent,content:document.querySelector('#content').textContent.slice(0,300)})"));throw error;}
+    assert.equal(await evaluate("document.querySelectorAll('[data-pr-context] input[name=repair]').length"),2);
+    assert.equal(await evaluate("document.querySelectorAll('[data-pr-context] input[name=watch]').length"),1);
+  }
+  await evaluate("document.querySelector('[data-action=pr-activity-more]').click()");
+  await until(()=>evaluate("document.querySelector('[data-pr-activity]')?.textContent.includes('Earlier PR activity')"));
+  assert.match(await evaluate("document.querySelector('[data-pr-activity]').textContent"),/Specific PR activity/);
+  await evaluate("document.querySelector('input[name=repair][value=optional]').click();document.querySelector('[data-action=pr-ci-repair]').click()");
+  await until(()=>evaluate("window.prContextCalls.some(call=>call.endpoint==='/api/pr-ci-repair')"));
+  assert.deepEqual(await evaluate("window.prContextCalls.find(call=>call.endpoint==='/api/pr-ci-repair').input.checks"),['optional']);
+  assert.equal(await evaluate("window.prContextCalls.find(call=>call.endpoint==='/api/pr-ci-repair').input.head"),'context-head');
+  await until(()=>evaluate("!document.querySelector('[data-action=pr-ci-watch]').disabled"));
+  await evaluate("document.querySelector('[data-action=pr-ci-watch]').click()");
+  await until(()=>evaluate("window.prContextCalls.some(call=>call.endpoint==='/api/pr-ci-watch')"));
+  assert.deepEqual(await evaluate("window.prContextCalls.find(call=>call.endpoint==='/api/pr-ci-watch').input.checks"),['optional']);
+  assert.equal(await evaluate("document.querySelector('#detail').scrollWidth<=document.querySelector('#detail').clientWidth"),true);
+  await evaluate("document.querySelector('#detail').close();document.querySelector('[data-tab=author]').click()");
+  await until(()=>evaluate("Boolean(document.querySelector('[data-action=own-review]'))"));
+  await evaluate("document.querySelector('[data-action=own-review]').click()");
+  await until(()=>evaluate("window.prContextCalls.some(call=>call.endpoint==='/api/own-review')"));
   console.log('PASS: browser filters, PR evidence, review samples, retry queue, Slack request sources, configuration transfer, and update log');
 } finally {
   socket?.close();

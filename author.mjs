@@ -1,3 +1,4 @@
+import {selectedFailures} from './pr-ci-policy.mjs';
 import {prepareLMCacheTests,missingNativeTestEnvironment} from './lmcache-test-environment.mjs';
 import {ensurePytest,pytestRequirement} from './pytest-environment.mjs';
 import {ensureRust,rustValidationScope} from './rust-validation.mjs';
@@ -95,7 +96,8 @@ async function authorFailures(pr,checks) {
   if (required?.length && (await pull(pr.repo,pr.number)).head.sha!==pr.head)
     throw Error('PR 提交刚刚变更');
   const ignored=repositoryPolicy(pr.repo)?.validation.failureNameIgnorePattern;
-  return required?.filter(check=>!ignored?.test(check.name)) ?? null;
+  const all=checks.map(item=>({name:[item.workflowName,item.name || item.context].filter(Boolean).join(' / '),jobName:item.name || item.context,result:item.conclusion || item.state || item.status,url:item.detailsUrl || item.targetUrl}));
+  return selectedFailures(pr,required?.filter(check=>!ignored?.test(check.name)) ?? null,all);
 }
 
 async function fullState(pr) {
@@ -1417,8 +1419,9 @@ async function pushCandidate(pr, candidate, automatic) {
   log('自己的 PR 已推送 '+candidate.head.slice(0,8),pr.id);
   await deliverReplies(pr,pending,automatic);
 }
-export async function runAuthor(id, action, automatic = false) {
-  const pr=get('own',id);
+export async function runAuthor(id, action, automatic = false, selectedChecks) {
+  const stored=get('own',id);
+  const pr=selectedChecks && stored ? {...stored,checks:selectedChecks,feedback:[],ciScopeKnown:true} : stored;
   if (!editablePhase(pr) || jobs.has(id) || authorStatus.running) throw Error('PR 已暂停、超出时间范围或已有操作在运行');
   if (automatic && settings().authorMode!=='auto') return;
   jobs.add(id);

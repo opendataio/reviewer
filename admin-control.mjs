@@ -4,6 +4,7 @@ import { mongoControl, sharedRuntime } from './store.mjs';
 const instance=randomUUID();
 const controls=new Set(['settings','pause','own-pause','tracking-control','review-control','project-save','project-delete']);
 const operations=new Set([
+  'pr-ci-refresh','pr-ci-watch','pr-ci-repair','own-review','own-run','own-sync','own-labels','ci-incident-scan','ci-incident-action',
   'track','generate','review-day-queue','assigned-queue','draft-save','feedback','review-history',
   'rule-save','rule-delete','proposal','reviewer-comments','reviewer-comment-feedback',
   'human-comment-confirm','human-comment-remove','identity-save','identity-delete',

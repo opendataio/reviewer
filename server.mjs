@@ -1,4 +1,5 @@
-import {authorFollowThrough,authorEvidenceWait} from './author.mjs';
+import {knownPR,prDetails,refreshPRChecks,savePRWatch,repairSelection,reviewOwnPR} from './pr-details.mjs';
+import {repairTrackedCI as actOnSelectedCIRepair,authorFollowThrough,authorEvidenceWait} from './author.mjs';
 import { watchStorage } from './storage-recovery.mjs';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -187,6 +188,32 @@ async function route(action, input, fromAdmin=false) {
   if (action==='review-day-window') { saveReviewDayWindow(input); background(syncReviewDay); return; }
   if (action==='review-day-report') { await requestReviewDayReport(true); return; }
   if (action==='review-day-report-receipt') { updateReviewDayReport(input); return; }
+  if (action==='pr-ci-refresh') return refreshPRChecks(input.id);
+  if (action==='pr-ci-watch') return savePRWatch(input);
+  if (action==='own-review') return reviewOwnPR(input.id);
+  if (action==='pr-ci-repair') {
+    const {pr,checks}=await repairSelection(input);
+    if (get('own',pr.id) && (!settings().authorEnabled || authorStatus.running)) throw Error('自己的 PR 维护未启用或已有任务在运行');
+    const authorized=()=>{
+      const current=knownPR(pr.id);
+      return !trackingPaused() && !current.paused && current.head===pr.head;
+    };
+    log('已请求 AI 分析并修复所选 CI · '+checks.map(check=>check.name).join('、'),pr.id);
+    const findings=await scanRequiredCI(pr,{force:true,selectedChecks:checks,authorized});
+    for (const finding of findings) log('CI 分析 · '+finding.name+' · '+(finding.conclusion?.origin || 'unknown')+' · '+(finding.conclusion?.action || 'hold'),pr.id);
+    if (get('own',pr.id)) {
+      if (!settings().authorEnabled || authorStatus.running) throw Error('自己的 PR 维护未启用或已有任务在运行');
+      await runAuthor(pr.id,'repair',false,checks);
+    } else {
+      // Only independently reproduced base failures may create a fix in our configured fork.
+      for (const finding of findings.filter(item=>item.conclusion?.onCurrentBase && item.signature)) {
+        if (!authorized()) break;
+        await actOnSelectedCIRepair(pr,finding,finding.signature,authorized);
+      }
+    }
+    log('所选 CI 已完成分析；修复和重跑以证据及验证结果为准',pr.id);
+    return {findings};
+  }
   if (action==='ci-incident-action') { await actOnCIIncident(input.id,input.kind); return; }
   if (action==='ci-incident-scan') {
     const current=get('pr',input.id) || get('own',input.id);
@@ -497,6 +524,7 @@ async function handleRequest(req, res, remote) {
     if (remote && ['/api/review-day-report-receipt','/api/ci-jira-receipt','/api/slack-replay'].includes(url.pathname)) return send(res,403,{error:'仅允许本机入口'});
     const action=url.pathname.slice(5);
     const input=await body(req,['config-preview','config-import','config-backup-save'].includes(action)?configTransferLimit:undefined);
+    if (action==='pr-details') {await refreshAdminStorage();return send(res,200,prDetails(input));}
     if (action==='instance-cleanup') return send(res,200,await presence.cleanup(input.ids));
     if (adminMode) {
       if (action==='diagnostic' || action==='preferences') return send(res,200,{ok:true});

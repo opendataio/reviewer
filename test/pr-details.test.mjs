@@ -1,0 +1,82 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+const run=promisify(execFile);
+const root=new URL('../',import.meta.url);
+test('PR details keep per-PR history, follow optional failures, reject stale selections and keep self-review private',async()=>{
+  const state=await mkdtemp(join(tmpdir(),'reviewer-pr-details-'));
+  try {
+    const config=JSON.parse(await readFile(new URL('config.example.json',root),'utf8'));
+    config.defaults.repos=['example/project'];
+    config.defaults.authorEnabled=true;
+    await writeFile(join(state,'config.json'),JSON.stringify(config));
+    await writeFile(join(state,'provider.json'),JSON.stringify({head:'head',failure:true,run:10}));
+    await writeFile(join(state,'gh'),`#!${process.execPath}
+const fs=require('node:fs'),args=process.argv.slice(2),p=JSON.parse(fs.readFileSync(process.env.REVIEWER_STATE+'/provider.json'));
+const url='https://github.com/example/project/actions/runs/'+p.run+'/job/11';
+if(args[0]==='pr'&&args[1]==='view') console.log(JSON.stringify({headRefOid:p.head,statusCheckRollup:[{name:'required',conclusion:'FAILURE',detailsUrl:'https://github.com/example/project/actions/runs/1/job/2'},...(p.absent?[]:[{name:'optional',conclusion:p.failure?'FAILURE':'SUCCESS',detailsUrl:url}])]}));
+else if(args[0]==='pr'&&args[1]==='checks') console.log(JSON.stringify([{name:'required',bucket:'fail',state:'FAILURE',link:'https://github.com/example/project/actions/runs/1/job/2'}]));
+else if(args.includes('repos/example/project/pulls/42')) console.log(JSON.stringify({title:'Own feature',state:'open',draft:false,changed_files:1,head:{sha:p.head},user:{login:'me'},base:{repo:{private:false}}}));
+else if(args.some(x=>x.includes('/files?'))) console.log(JSON.stringify([[{filename:'feature.js',patch:'@@ -0,0 +1 @@\\n+newCode();'}]]));
+else {fs.appendFileSync(process.env.REVIEWER_STATE+'/unexpected-writes',JSON.stringify(args));process.exit(1);}
+`,{mode:0o700});
+    await writeFile(join(state,'codex'),`#!${process.execPath}
+console.log(JSON.stringify({decision:'approve',reason:'The complete patch is consistent.',summary:'',comments:[],addressedThreads:[]}));
+`,{mode:0o700});
+    const {stdout}=await run(process.execPath,['--input-type=module','-e',`
+      import assert from 'node:assert/strict';
+      import {existsSync,writeFileSync} from 'node:fs';
+      import {get,put,log,list} from './store.mjs';
+      import {prDetails,refreshPRChecks,savePRWatch,repairSelection,reviewOwnPR} from './pr-details.mjs';
+      import {checkKey,selectedFailures} from './pr-ci-policy.mjs';
+      const id='example/project#42',pr={id,repo:'example/project',number:42,head:'head',author:'me'};
+      put('own',id,pr);
+      for(let i=0;i<180;i++) log('own-event-'+i,id);
+      for(let i=0;i<180;i++) log('other-event-'+i,'example/project#43');
+      assert.equal(list('activity').some(row=>row.pr===id),false);
+      const page=prDetails({id});assert.equal(page.activity.length,50);assert.equal(page.next,50);
+      assert.equal(prDetails({id,offset:150}).activity.length,30);
+      assert.ok(page.activity.every(row=>row.pr===id));
+      assert.throws(()=>prDetails({id:'../escape#42'}));
+      let snapshot=await refreshPRChecks(id);
+      const optional=snapshot.checks.find(check=>check.name==='optional'),required=snapshot.checks.find(check=>check.required);
+      assert.ok(required);assert.equal(optional.required,false);
+      await assert.rejects(savePRWatch({id,head:'old',checks:[optional.id]}));
+      await assert.rejects(savePRWatch({id,head:'head',checks:[required.id]}));
+      await savePRWatch({id,head:'head',checks:[optional.id]});
+      assert.deepEqual(get('prCIPolicy',id).checks,[optional.id]);
+      assert.equal(selectedFailures(pr,[required],snapshot.checks).length,2);
+      assert.equal(selectedFailures(pr,null,snapshot.checks),null);
+      assert.equal(selectedFailures({...pr,id:'example/project#43'},[required],snapshot.checks).length,1);
+      assert.deepEqual((await repairSelection({id,head:'head',checks:[optional.id]})).checks.map(check=>check.id),[optional.id]);
+      const provider=p=>writeFileSync(process.env.REVIEWER_STATE+'/provider.json',JSON.stringify(p));
+      provider({head:'head',failure:true,run:12});
+      await assert.rejects(repairSelection({id,head:'head',checks:[optional.id]}),/运行已变化/);
+      provider({head:'head',failure:false,run:12});
+      await assert.rejects(repairSelection({id,head:'head',checks:[optional.id]}),/不再失败/);
+      provider({head:'new',failure:true,run:12});
+      await assert.rejects(repairSelection({id,head:'head',checks:[optional.id]}),/过期/);
+      provider({head:'head',failure:false,run:12});
+      await savePRWatch({id,head:'head',checks:[optional.id]});
+      provider({head:'head',absent:true,run:12});
+      await savePRWatch({id,head:'head',checks:[optional.id]});
+      assert.deepEqual(get('prCIPolicy',id).checks,[optional.id]);
+      await savePRWatch({id,head:'head',checks:[]});
+      assert.equal(selectedFailures(pr,[required],[optional]).length,1);
+      provider({head:'head',failure:true,run:12});
+      await reviewOwnPR(id);
+      assert.match(get('selfReview',id).reason,/complete patch/);
+      assert.equal(get('selfReview',id).head,'head');
+      assert.equal(get('draft',id),null);
+      put('own',id,{...pr,paused:true});
+      await assert.rejects(reviewOwnPR(id),/暂停/);
+      assert.equal(existsSync(process.env.REVIEWER_STATE+'/unexpected-writes'),false);
+      console.log('PASS history, scopes, stale CI, self-review isolation');
+    `],{cwd:root,env:{...process.env,REVIEWER_STATE:state,REVIEWER_CONFIG:join(state,'config.json'),REVIEWER_MODE:'reviewer',REVIEWER_STORAGE:'sqlite',PATH:state+':'+process.env.PATH},timeout:30000});
+    assert.match(stdout,/PASS history/);
+  } finally {await rm(state,{recursive:true,force:true});}
+});

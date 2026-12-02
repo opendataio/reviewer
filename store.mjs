@@ -128,9 +128,18 @@ export function record(bucket, fields) {
   return put(bucket, key, { ...fields, id: key, at: time() });
 }
 export function log(text, pr) {
-  record('activity', { text, pr });
-  for (const entry of list('activity').slice(149)) del('activity', entry.id);
+  const write=()=>{
+    const entry=record('activity',{text,pr});
+    if (pr) put('prActivity',entry.id,entry);
+    if (!get('config','pr-activity-archived')) {
+      for (const old of list('activity')) if (old.pr) put('prActivity',old.id,old);
+      put('config','pr-activity-archived',{at:time()});
+    }
+    for (const old of list('activity').slice(149)) del('activity',old.id);
+  };
+  if (db.isTransaction) write(); else transaction(write);
 }
+
 export const settings=()=>{
   const defaults=adminMode?(adminRuntime?.defaults ?? localConfig.defaults):localConfig.defaults;
   const config={autoReviewMaxLines:500,authorAutoPushLimit:10,...defaults,...get('config','settings')};

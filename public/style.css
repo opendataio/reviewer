@@ -301,3 +301,9 @@ th[aria-sort] .column-sort span { opacity:1; }
 .instance-columns .check { display:inline-flex; margin-right:8px; }
 @media (max-width:1100px) { .instance-columns { grid-template-columns:minmax(0,1fr); } }
 @media (max-width:700px) { [data-reviewer-mode=admin] .instance-columns .instance-table { min-width:0; } }
+
+.pr-ci-check { padding: .75rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.pr-ci-check label { display: flex; align-items: baseline; gap: .5rem; }
+[data-pr-context] input[type="checkbox"] { width: auto; flex: 0 0 auto; }
+[data-pr-context] .actions { flex-wrap: wrap; }
+[data-pr-context] code, [data-pr-context] li { overflow-wrap: anywhere; }

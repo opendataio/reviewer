@@ -216,3 +216,9 @@ REVIEWER_TEST_CHROME=/path/to/chrome npm run test:cloud:browser
 ```
 
 More: [Detailed user guide](docs/user-guide.md) · [Cloud deployment](docs/cloud-admin.md) · [Architecture audit](docs/reviewer-audit.md) · [Image sources and reproduction](docs/images/README.md)
+
+### PR details and selected CI follow-up
+
+Every PR list provides details with paginated, PR-specific activity and current-head failing CI. Required CI remains in the default follow-up scope. Select additional failed checks and save the scope to follow those jobs on later commits of that PR, or select checks for a one-time AI repair request. Actions are revalidated against the current commit and CI run before execution. A rerun or code fix still requires evidence and the existing permissions and validation gates. Other authors' branches are never modified by this control; independently reproduced base failures may receive a separate fix PR in the configured writable fork.
+
+My PRs also provides **Review now**. Its findings stay private in Reviewer, without approving your own PR or posting review comments. Administrator pages read the shared history from MongoDB and send operational requests through MongoDB to the worker. They require no GitHub or model CLI installation. Activity already removed by older versions cannot be recovered; new PR activity is retained independently from the recent global feed.

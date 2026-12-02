@@ -71,6 +71,7 @@ let preferenceWrites=Promise.resolve();
 let settingsStatusMessage='';
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char]);
 const github = link => /^https:\/\/github\.com\//i.test(link || '') ? escape(link) : '';
+const external=(url,text)=>/^https:\/\/(?:github\.com|buildkite\.com)\//i.test(url || '') ? `<a href="${escape(url)}" target="_blank" rel="noreferrer">${escape(text)}</a>` : escape(text);
 const when = value => value ? new Date(value).toLocaleString(language==='en'?'en-US':'zh-CN',
   { timeZone:state?.quotaTimeZone,month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23' }) : '—';
 const chip = phase => `<span class="chip ${phase}">${phases[phase] || '读取中'}</span>`;
@@ -124,7 +125,7 @@ async function request(path, data) {
   }
   if (!response.ok) throw Error(result.error);
   if (response.status===202 && result.commandId) {
-    for (let attempt=0;attempt<24;attempt++) {
+    for (let attempt=0;attempt<(['own-review','pr-ci-repair'].includes(path)?720:24);attempt++) {
       const command=await request('admin-command-status',{id:result.commandId});
       if (command.status==='done') return command.result ?? {ok:true};
       if (command.status==='failed') throw Error(command.error);
@@ -880,7 +881,7 @@ function authorPage() {
     <td>${authorPhase(pr)}</td><td>${pr.checks?.length?`<div class="description">${pr.checks.length} · 失败检查</div>`:''}
     ${escape(pr.full?fullStatus[pr.full.state]:pr.checksPending?'等 CI':pr.checks?.length?'':'—')}</td>
     <td>${authorConflict(pr)?'<span class="chip error">有冲突</span>':pr.behind?'落后基线':'—'}</td>
-    <td>${when(pr.remoteUpdated)}</td><td><div class="row-actions">${action('详情','own-detail',pr.id,'ghost')}
+    <td>${when(pr.remoteUpdated)}</td><td><div class="row-actions">${action('详情','own-detail',pr.id,'ghost')}${!pr.paused && !['old','closed','merged','draftPR'].includes(pr.phase)?action('Review now','own-review',pr.id,'ghost'):''}
     ${['old','closed'].includes(pr.phase)?'':action(pr.paused?'恢复':'暂停','own-pause',pr.id)}</div></td></tr>`).join('');
   const mode={observe:'观察模式',labels:'自动打标',auto:'自动维护'}[state.config.authorMode];
   return hero('我的 PR',`${mode} · ${all.length} 个 PR · ${all.filter(authorNeedsAttention).length} 个待处理 · 最近 ${state.config.days} 天`,action('同步我的 PR','own-sync','','primary')) +
@@ -893,6 +894,7 @@ function authorPage() {
 function authorDetail(key) {
   const pr=state.own.find(item=>item.id===key);
   if (!pr) throw Error('找不到这个 PR');
+  const preserved=drawer.open && drawer.dataset.own===key ? drawer.querySelector('[data-pr-context]') : null;
   const published=drawer.open && drawer.dataset.own===key ? drawer.querySelector('[data-pr-reviewer-comments]') : null;
   const plan=pr.labelPlan || {add:[],remove:[]};
   const candidate=pr.candidate;
@@ -917,7 +919,7 @@ function authorDetail(key) {
       ${witnesses.join(' · ')} ${fix?`<a href="${fix}" target="_blank" rel="noreferrer">独立修复 PR ↗</a>`:ciFixState[finding.fixState] || ''}</div>`:'');
   };
   openDrawer(pr.title,external(pr.url,label(pr)),`
-    <div class="actions">${action(pr.paused?'恢复维护':'暂停维护','own-pause',key)}
+    <div class="actions">${active?action('Review now','own-review',key,'primary'):''}${action(pr.paused?'恢复维护':'暂停维护','own-pause',key)}
     ${active && pr.canPush ? action('准备 rebase','own-rebase',key)+action('准备修复','own-repair',key) : ''}
     ${active && (plan.add.length || plan.remove.length)?action('应用标签','own-labels',key):''}
     ${active && candidate?.head && candidate.source===pr.head && candidate.base===pr.baseSha && !['failed','baseline'].includes(candidate.validation?.testStatus)? action('发布候选补丁','own-publish',key,'primary'):''}</div>
@@ -940,6 +942,7 @@ function authorDetail(key) {
       ${list('候选文件',(candidate.changed||[]).map(escape))}${list('待发回复',(candidate.replies||[]).map(x=>escape(x.body)))}</div>`:''}
     `,authorPhase(pr,false));
   drawer.dataset.own=key;
+  attachPRContext(key,preserved);
   if (published) drawer.querySelector('[data-pr-reviewer-comments]').replaceWith(published);
   else loadPublishedComments(key,'author');
 }
@@ -1172,7 +1175,7 @@ function reviewDayPage() {
       <td><input type="checkbox" data-review-day-select="${escape(row.id)}" aria-label="${escape(label(row))}" ${reviewDaySelection.has(row.id)?'checked':''}></td>
       <td><a class="pr-title" href="${link}" target="_blank" rel="noreferrer" data-no-translate>${escape(row.title)} ↗</a>
         <div class="pr-meta">${escape(label(row))}${row.author?' · @'+escape(row.author):''} · ${escape(row.baseRef)}</div>
-        ${action(row.removed?'恢复显示':'移除','review-day-remove',row.id,'ghost review-day-row-remove')}</td>
+        ${action('详情','detail',row.id,'ghost')}${action(row.removed?'恢复显示':'移除','review-day-remove',row.id,'ghost review-day-row-remove')}</td>
       <td>${source?`${slackURL?`<a href="${slackURL}" target="_blank" rel="noreferrer" data-no-translate>${sourceLabel} ↗</a>`:sourceLabel}
         ${row.githubSource?' · GitHub':''}${source.name?`<div class="pr-meta">${escape(source.name)}</div>`:''}`:'GitHub'}${requestSourceMarkup(row.id)}</td>
       <td>${row.changedLines ?? '—'}</td>
@@ -1255,7 +1258,7 @@ function ciIncidentsPage() {
         return `<li>${external('https://github.com/'+row.repo+'/pull/'+row.number,escape(label(row)))}
           · <code>${escape(row.head.slice(0,8))}</code> · ${row.active?'仍记录为失败':'非当前失败'}
           · ${diagnosis} ${external(failure.url,'查看失败日志')}
-          ${requestSourceMarkup(row.pr)}
+          ${action('详情','detail',row.pr,'ghost')}${requestSourceMarkup(row.pr)}
           ${failure.step?`<div data-no-translate>${escape(failure.step)}</div>`:''}
           ${failure.test?`<div><code>${escape(failure.test)}</code></div>`:''}
           ${failure.conclusion.changedFile?`<div><code>${escape(failure.conclusion.changedFile)}</code></div>`:''}
@@ -1336,7 +1339,7 @@ function assignedPage() {
         <div class="pr-meta">${escape(label(row))}${row.author?' · @'+escape(row.author):''} · ${escape(row.baseRef)}</div>${requestSourceMarkup(row.id,'GitHub 分配')}</td>
       <td><span class="chip ${tone}">${title}</span><div class="description">${detail}</div></td>
       <td>${row.changedLines ?? '—'}</td><td>${boardReviewStatus(row)}</td><td>${boardMergeStatus(row)}</td><td>${boardCIStatus(row)}</td>
-      <td>${when(row.updated)}</td><td><div class="row-actions">${review}
+      <td>${when(row.updated)}</td><td><div class="row-actions">${action('详情','detail',row.id,'ghost')}${review}
         ${group(row)==='merge'?`<a href="${link}" target="_blank" rel="noreferrer">去 GitHub 合并 ↗</a>`:
           group(row)==='close'?`<a href="${link}" target="_blank" rel="noreferrer">去 GitHub 核对 ↗</a>`:''}</div></td>
     </tr>`;
@@ -1368,6 +1371,7 @@ function approvalDetail(id) {
   const link=github(item.url);
   openDrawer(item.title,(link?`<a href="${link}" target="_blank" rel="noreferrer">${escape(label(item))} ↗</a>`:'')+
     requestSourceMarkup(id,'GitHub'),summaryMarkup(item),chip('approved')+prStatusMarkup(state.pullRequests.find(pr=>pr.id===id) || {...item,phase:'approved'}));
+  attachPRContext(id);
   if (Object.hasOwn(item,'reviewEvidence')) void updateApprovalReviewDrawer(id).catch(error=>toast(error.message));
 }
 function connectionGuide(name) {
@@ -1449,6 +1453,7 @@ function render() {
 
 function openDrawer(title, subline, body, titleMarkup) {
   delete drawer.dataset.own;
+  delete drawer.dataset.prContext;
   drawer.innerHTML = `<header class="drawer-title"><div>${titleMarkup || ''}<h2 id="detail-title" ${titleMarkup?'data-no-translate':''}>${escape(title)}</h2>${subline || ''}</div>${action('关闭','close','','ghost')}</header><section class="drawer-body">${body}</section>`;
   displayLanguage(drawer);
   if (!drawer.open) drawer.showModal();
@@ -1461,7 +1466,13 @@ function detail(key) {
     drawer.querySelector('form').requestSubmit();
     return;
   }
-  if (!pr) throw Error('PR 不存在');
+  if (!pr) {
+    const item=[...(state.reviewDay?.rows || []),...(state.assigned?.rows || []),...state.reviewHistory].find(item=>item.id===key);
+    if (!item) throw Error('PR 不存在');
+    openDrawer(item.title || key,external(item.url || 'https://github.com/'+key.replace('#','/pull/'),key),'<p class="description">'+escape(item.reason || '')+'</p>');
+    attachPRContext(key);
+    return;
+  }
   const draft=state.drafts[key];
   const draftText=draft?.saved || draft;
   const stale = draft && (draft.head !== pr.head || draft.trigger !== pr.triggers.at(-1)?.id);
@@ -1498,7 +1509,58 @@ function detail(key) {
     ${Number.isSafeInteger(pr.changedLines)?`<p class="description">改动行数 ${pr.changedLines}${pr.reviewScope && pr.reviewScope.lines!==pr.changedLines?` · 计入自动审查范围 ${pr.reviewScope.lines}`:''} · 自动审查上限 ${state.config.autoReviewMaxLines}</p>`:''}
     ${reviewed?publishedCommentsSection('Reviewer 已发布的评论'):''}
     ${form}${summaryMarkup(state.approvals.find(x=>x.id===key))}`,chip(pr.phase)+prStatusMarkup(pr));
+  attachPRContext(key);
   if (reviewed) loadPublishedComments(key);
+}
+function attachPRContext(id,preserved) {
+  drawer.dataset.prContext=id;
+  if (preserved) {drawer.querySelector('.drawer-body').append(preserved);return;}
+  drawer.querySelector('[data-pr-context]')?.remove();
+  const section=document.createElement('section');
+  section.dataset.prContext=id;
+  section.innerHTML='<h3>PR Activity & CI</h3><p class="description">正在读取活动与 CI…</p>';
+  drawer.querySelector('.drawer-body').append(section);
+  void loadPRContext(id,{refreshCI:true}).catch(error=>{if (section.isConnected) section.textContent=error.message;});
+}
+const contextState=new Map();
+const failureResult=check=>['FAILURE','FAILED','ERROR','TIMED_OUT','STARTUP_FAILURE','CANCELLED','CANCELED','ACTION_REQUIRED'].includes(String(check.result).toUpperCase());
+async function loadPRContext(id,{offset=0,refreshCI=false}={}) {
+  const section=drawer.querySelector('[data-pr-context]');
+  if (!section || section.dataset.prContext!==id) return;
+  const data=await request('pr-details',{id,offset});
+  if (!section.isConnected || drawer.dataset.prContext!==id) return;
+  const previous=contextState.get(id);
+  if (offset) data.activity=[...(previous?.activity || []),...data.activity];
+  contextState.set(id,data);
+  const ci=data.ci,watch=new Set(data.watch),failures=(ci?.checks || []).filter(failureResult);
+  section.innerHTML=`<h3>当前失败 CI</h3>
+    <p class="description">${ci?escape(ci.head.slice(0,8))+' · '+when(ci.at):'尚未读取当前提交的 CI'} · Required CI 始终自动跟进。</p>
+    <div class="actions">${action('刷新 CI','pr-ci-refresh',id,'ghost')}</div>
+    ${ci?`<form class="form" data-pr-ci-form data-head="${escape(ci.head)}">
+      ${failures.length?failures.map(check=>`<div class="pr-ci-check">
+        <label><input type="checkbox" name="repair" value="${escape(check.id)}"> <span data-no-translate>${escape(check.name)}</span> · ${escape(check.result)} ${check.required?'(required)':''}</label>
+        ${external(check.url,'CI 日志 ↗')}
+        ${check.required?'<small>默认自动跟进</small>':`<label><input type="checkbox" name="watch" value="${escape(check.id)}" ${watch.has(check.id)?'checked':''}> 自动跟进此 CI</label>`}
+      </div>`).join(''):'<p class="description">当前提交没有已知失败 CI。</p>'}
+      ${(ci.checks || []).filter(check=>!failureResult(check) && !check.required && watch.has(check.id)).map(check=>`<label><input type="checkbox" name="watch" value="${escape(check.id)}" checked> 自动跟进 <span data-no-translate>${escape(check.name)}</span> · ${escape(check.result)}</label>`).join('')}
+      ${data.watch.filter(key=>!ci.checks.some(check=>check.id===key)).map(key=>`<label><input type="checkbox" name="watch" value="${escape(key)}" checked> 自动跟进 <span data-no-translate>${escape(data.watchNames[key] || key)}</span> · 当前提交尚未出现</label>`).join('')}
+      <div class="actions">${failures.length?action('让 AI 修复所选 CI','pr-ci-repair',id,'primary'):''}${action('保存自动跟进范围','pr-ci-watch',id)}</div>
+      <p class="description">AI 会先读取日志并归因。有证据的 flaky CI 会重跑；自己的分支沿用验证后发布流程，其他人的 PR 只会尝试独立修复，不会向作者连续留言。</p>
+    </form>`:''}
+    ${data.review?`<h3>自己的 PR 审查 · ${when(data.review.at)}</h3><p class="description">结果仅保存在系统内。</p><p data-no-translate>${escape(data.review.reason)}</p><p data-no-translate>${escape(data.review.summary)}</p>${(data.review.comments || []).map(item=>`<p data-no-translate><code>${escape(item.path)}:${escape(item.line)}</code> · ${escape(item.body)}</p>`).join('')}`:''}
+    <h3>Activity 历史</h3><ol class="activity" data-pr-activity>${data.activity.map(item=>`<li><time>${when(item.at)}</time><span data-no-translate>${escape(item.text)}</span></li>`).join('')}</ol>
+    ${data.activity.length?'':'<p class="description">暂无保留的活动记录。</p>'}
+    ${data.next!==null?action('加载更早的活动','pr-activity-more',id,'ghost'):''}`;
+  displayLanguage(section);
+  if (refreshCI) {
+    // Opening a drawer reads shared state immediately; only the worker queries GitHub.
+    try {
+      await request('pr-ci-refresh',{id});
+      if (section.isConnected && drawer.dataset.prContext===id) await loadPRContext(id);
+    } catch(error) {
+      if (section.isConnected) {const notice=document.createElement('p');notice.className='description';notice.textContent=error.message;section.append(notice);}
+    }
+  }
 }
 function publishedCommentsSection(title) {
   return `<section><h3>${title}</h3><div data-pr-reviewer-comments><p class="description">正在读取 GitHub 评论…</p></div></section>`;
@@ -1525,6 +1587,7 @@ function reviewerCommentsDrawer(query='',result) {
     <div><button class="button primary">查找</button></div>
     </form>
     ${result?`<h3 data-no-translate>${escape(result.title || result.id)}</h3>${reviewerCommentCards(result.comments)}`:''}`);
+  if (/^[\w.-]+\/[\w.-]+#\d+$/.test(result?.id || query)) attachPRContext(result?.id || query);
 }
 function reviewerCommentCards(comments,scope) {
   if (!comments.length) return `<p class="empty">${scope==='author'?'Reviewer 还没有代你回复。':'没有找到可确认由 Reviewer 发布的评论。'}</p>`;
@@ -1657,6 +1720,33 @@ document.addEventListener('click', async event => {
   if (name==='identity-new') { editIdentity('',id); return; }
   button.disabled = true;
   try {
+    if (name==='own-review') {
+      toast('正在审查自己的 PR，结果仅保存在系统内');
+      await request(name,{id});
+      if (drawer.dataset.prContext===id) await loadPRContext(id);
+      else authorDetail(id);
+      return;
+    }
+    if (name==='pr-activity-more') {await loadPRContext(id,{offset:contextState.get(id)?.next || 0});return;}
+    if (['pr-ci-refresh','pr-ci-watch','pr-ci-repair'].includes(name)) {
+      const section=drawer.querySelector('[data-pr-context]');
+      if (section?.dataset.prContext!==id) return;
+      const form=section.querySelector('[data-pr-ci-form]');
+      const current=contextState.get(id);
+      const input={id,head:form?.dataset.head};
+      if (name==='pr-ci-watch') {
+        input.checks=[...section.querySelectorAll('input[name="watch"]:checked')].map(item=>item.value);
+      }
+      if (name==='pr-ci-repair') {
+        input.checks=[...section.querySelectorAll('input[name="repair"]:checked')].map(item=>item.value);
+        if (!input.checks.length) {toast('请先勾选失败 CI');return;}
+        toast('已请求 AI 分析所选 CI');
+      }
+      await request(name,input);
+      if (drawer.dataset.prContext===id) await loadPRContext(id);
+      toast(name==='pr-ci-watch'?'自动跟进范围已保存':name==='pr-ci-repair'?'CI 分析已完成，修复结果见活动历史':'CI 已刷新');
+      return;
+    }
     if (name==='config-export' || name==='config-backup-open') {
       await settingsWrites.catch(()=>{});
       const file=await request('config-export',{});

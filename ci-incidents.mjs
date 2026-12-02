@@ -1,3 +1,5 @@
+import {knownPR} from './pr-details.mjs';
+import {selectedFailures} from './pr-ci-policy.mjs';
 import { createHash } from 'node:crypto';
 import { gh, pull } from './github.mjs';
 import { checksFor, requiredFailures } from './approval.mjs';
@@ -59,15 +61,20 @@ export function watchedFailures(checks, names, required) {
 async function reminderChecks(pr) {
   const required=await requiredFailures(pr);
   const names=repositoryPolicy(pr.repo)?.ciTriage?.remindChecks;
-  if (!Array.isArray(names) || !names.length) return required;
+  const configured=get('prCIPolicy',pr.id)?.checks || [];
+  if (!names?.length && !configured.length) return required;
   const all=await checksFor(pr);
   if (!all) return required;
-  return [...(required || []),...watchedFailures(all,names,required || [])];
+  if (required===null) return null;
+  const selected=selectedFailures(pr,required,all);
+  return [...selected,...watchedFailures(all,names || [],selected)];
 }
 
 async function context(target,checks) {
   const {repo,number}=target;
+  const policyOnly=!get('pr',target.id) && !get('own',target.id) && get('prCIPolicy',target.id)?.checks?.length;
   const first=await pull(repo,number);
+  if (!checks && policyOnly) target={...target,head:first.head.sha};
   if (!available(target) || first.state!=='open' || first.draft || first.head.sha!==target.head ||
       (first.base.repo.private && !settings().private)) return null;
   const currentChecks=checks ?? await reminderChecks(target);
@@ -82,29 +89,33 @@ async function context(target,checks) {
 }
 
 function retryAllowed(pr) {
-  const config=settings(),tracked=get('pr',pr.id);
+  const config=settings(),tracked=get('pr',pr.id) || (get('prCIPolicy',pr.id)?.checks?.length?knownPR(pr.id):null);
   return !trackingPaused() && !prTrackingPaused(pr.id) && config.scan && config.reviewMode==='running' && config.mode==='auto' &&
-    trackingTrigger(tracked) && currentOpen(tracked) && tracked.head===pr.head && projectAllowed(pr.repo,'review') &&
+    (trackingTrigger(tracked) || get('prCIPolicy',pr.id)?.checks?.length) && currentOpen(tracked) && (tracked.head===pr.head || !get('pr',pr.id) && !get('own',pr.id) && get('prCIPolicy',pr.id)?.checks?.length) && projectAllowed(pr.repo,'review') &&
     !config.ignore.some(login=>login.toLowerCase()===pr.author.toLowerCase());
 }
 
-export async function scanRequiredCI(target,{notify=true,force=false}={}) {
+export async function scanRequiredCI(target,{notify=true,force=false,selectedChecks,authorized}={}) {
   const id=keyFor(target);
-  if (scans.has(id)) return scans.get(id);
+  if (scans.has(id)) {
+    if (selectedChecks) throw Error('这个 PR 正在分析 CI，请稍后重试');
+    return scans.get(id);
+  }
   const task=(async()=>{
     const previous=get('ciScan',id);
     put('ciScan',id,{...previous,attempted:time()});
-    const result=await context(target);
+    const result=await context(target,selectedChecks);
     if (!result) return [];
     const {pr,checks,files}=result;
     const fingerprint=key(pr.head,pr.baseSha,checks);
     const cached=!force && !previous?.findings?.some(item=>['retry','awaitRetry'].includes(item.conclusion?.action)) && previous?.fingerprint===fingerprint && Date.now()-Date.parse(previous.checked)<30*60000;
     const findings=cached?previous.findings:[...await reviewRequiredFailures(pr,checks.filter(check=>check.required!==false),files,
-      ()=>Boolean(notify && retryAllowed(pr))),
-      ...await reviewRequiredFailures(pr,checks.filter(check=>check.required===false),files,()=>Boolean(notify && retryAllowed(pr)))];
+      ()=>Boolean(notify && (authorized?authorized():retryAllowed(pr)))),
+      ...await reviewRequiredFailures(pr,checks.filter(check=>check.required===false),files,()=>Boolean(notify && (authorized?authorized():retryAllowed(pr))))];
     const current=await pull(pr.repo,pr.number);
     if (trackingPaused() || prTrackingPaused(pr.id) || current.head.sha!==pr.head || current.state!=='open' || current.draft) return [];
     const observedAt=time();
+    if (selectedChecks) return findings;
     put('ciScan',id,{attempted:observedAt,checked:cached?previous.checked:observedAt,fingerprint,findings,rollup:target.ciRollup,head:pr.head});
     const active=new Set();
     for (const check of findings) {
@@ -126,7 +137,10 @@ export async function scanRequiredCI(target,{notify=true,force=false}={}) {
 export async function nextRequiredCIScan(busy=[]) {
   if (trackingPaused() || !settings().scan || scans.size) return;
   const candidates=[...new Map([...list('own').filter(pr=>settings().authorEnabled && projectAllowed(pr.repo,'author')),
-    ...list('pr').filter(pr=>trackingTrigger(pr) && projectAllowed(pr.repo,'review'))].map(pr=>[pr.id,pr])).values()]
+    ...list('pr').filter(pr=>trackingTrigger(pr) && projectAllowed(pr.repo,'review')),
+    ...list('prCIPolicy').filter(policy=>policy.checks?.length).flatMap(policy=>{
+      try {return [knownPR(policy.id)];} catch {return [];}
+    })].map(pr=>[pr.id,pr])).values()]
     .filter(pr=>pr.head && currentOpen(pr) && !busy.includes(pr.id))
     .map(pr=>{
       const previous=get('ciScan',pr.id);

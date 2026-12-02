@@ -1,4 +1,13 @@
 const phrases = {
+  '当前失败 CI':'Current failing CI','刷新 CI':'Refresh CI','让 AI 修复所选 CI':'Ask AI to fix selected CI',
+  '保存自动跟进范围':'Save automatic follow-up','自动跟进此 CI':'Automatically follow this CI',
+  '默认自动跟进':'Automatically followed','Activity 历史':'Activity history','加载更早的活动':'Load earlier activity',
+  '正在读取活动与 CI…':'Loading activity and CI…','尚未读取当前提交的 CI':'Current-head CI has not been loaded',
+  '当前提交没有已知失败 CI。':'No known failing CI on this commit.','暂无保留的活动记录。':'No retained activity yet.',
+  '结果仅保存在系统内。':'Results are kept privately in Reviewer.',
+  'Required CI 始终自动跟进。':'Required CI is always followed automatically.',
+  'AI 会先读取日志并归因。有证据的 flaky CI 会重跑；自己的分支沿用验证后发布流程，其他人的 PR 只会尝试独立修复，不会向作者连续留言。':'AI reads the logs and classifies the failure first. Evidence-backed flaky checks can be rerun. Own branches use the existing validation and publication flow. Other PRs can receive independent fixes without repeated comments to their authors.',
+
   '离线实例':'Offline instances','选择实例':'Select instance','全选离线':'Select all offline','清空选择':'Clear selection',
   '清理所选':'Clean selected','已清理离线记录':'Offline records removed',
   '离线记录仅保留最近 2 天。清理只移除记录，不停止任何服务。':'Offline records are retained for 2 days. Cleanup removes records without stopping services.',

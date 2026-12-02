@@ -275,6 +275,14 @@ process.stdin.once('end',()=>console.log(JSON.stringify({
     assert.equal((await stateAt(adminBase)).config.dailyLimit,6);
     await completed(await submit('track',{pr:'example/project#42'}));
     const id='example/project#42';
+    const detailResponse=await fetch(adminBase+'/api/pr-details',{method:'POST',headers:{'Content-Type':'application/json','x-reviewer-token':(await stateAt(adminBase)).nonce},body:JSON.stringify({id})});
+    assert.equal(detailResponse.status,200);
+    assert.ok((await detailResponse.json()).activity.some(entry=>entry.pr===id));
+    await completed(await submit('pr-ci-refresh',{id}));
+    const detailCI=await fetch(adminBase+'/api/pr-details',{method:'POST',headers:{'Content-Type':'application/json','x-reviewer-token':(await stateAt(adminBase)).nonce},body:JSON.stringify({id})}).then(response=>response.json());
+    assert.equal(detailCI.ci.head,'fresh-head');
+    await completed(await submit('pr-ci-watch',{id,head:'fresh-head',checks:[]}));
+
     await completed(await submit('generate',{id,urgent:true}));
     const generated=await until(async()=>(await stateAt(base))?.drafts[id]);
     assert.equal(generated.state,'draft');
