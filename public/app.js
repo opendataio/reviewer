@@ -800,7 +800,7 @@ const fullStatus = {waiting:'等 Full Build',running:'Full Build 运行中',pass
   incomplete:'Full Build 不完整',draft:'Draft，等待 Full Build',unknown:'Full Build 待核对'};
 const authorNeedsAttention=pr=>Boolean(pr.attention);
 const authorAttentionText={
-  conflict:'冲突需要你处理',noFix:'需要你判断如何修改',patchScope:'候选改动需要你确认',
+  signoff:'需要原作者补签或重新签名',conflict:'冲突需要你处理',noFix:'需要你判断如何修改',patchScope:'候选改动需要你确认',
   tests:'本机测试环境未就绪',publish:'Git 推送未完成',operation:'自动维护遇到问题',fetch:'Git 拉取失败',branch:'分支无法由 Reviewer 更新',
   limit:'已达本轮自动推送上限',ci:'CI 需要你核对',ciScope:'无法确认哪些 CI 是必需的',
   candidate:'候选补丁待你发布',manual:'有待你处理的改动',protected:'专项验证需要你处理',
@@ -828,7 +828,7 @@ function authorStatusText(pr) {
   return phases[pr.phase];
 }
 function authorFailureReason(pr) {
-  if(pr.localValidation?.summary) return pr.localValidation.summary;
+  if(pr.localValidation?.summary && pr.localValidation.source===pr.head && pr.localValidation.base===pr.baseSha) return pr.localValidation.summary;
   const detail=pr.followThroughStatus?.detail || pr.error || '';
   return /pre-commit 未通过/.test(detail) && /Passed/.test(detail) && !/Failed/.test(detail)
     ? '上次本地候选校验受阻，正在重新采集失败项' : detail;

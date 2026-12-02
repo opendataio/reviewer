@@ -1,3 +1,4 @@
+import {ensureRust,rustValidationScope} from './rust-validation.mjs';
 import {verifiedRecoveryLesson} from './recovery-learning.mjs';
 import {preCommitFailure,ownUnsignedTip} from './validation-report.mjs';
 import {followThrough,contextSymbols} from './follow-through.mjs';
@@ -297,8 +298,8 @@ export async function applyLabels(id, automatic = false) {
 
 const gitEnv = { ...process.env, GIT_TERMINAL_PROMPT:'0', GIT_SEQUENCE_EDITOR:'true', GIT_EDITOR:'true' };
 const gitArgs = ['-c','core.hooksPath=/dev/null','-c','credential.helper=','-c','credential.helper=!gh auth git-credential'];
-async function git(cwd,args,timeout = 120000) {
-  return (await run('git',[...gitArgs,...args],{cwd,env:gitEnv,timeout,maxBuffer:5*1024*1024})).stdout.trim();
+async function git(cwd,args,timeout = 120000,env = gitEnv) {
+  return (await run('git',[...gitArgs,...args],{cwd,env,timeout,maxBuffer:5*1024*1024})).stdout.trim();
 }
 const remoteURL = repo => 'https://github.com/'+repo+'.git';
 export function authorFetchFailure(error, branch) {
@@ -729,12 +730,55 @@ export async function reviewRequiredFailures(pr, checks, files, authorized) {
 const safeReply = text => typeof text==='string' && text.trim().length>0 && text.length<=440 &&
   text.trim().split(/\s+/).length<=55 && !/[;；\p{Script=Han}]|\bP[0-3]\b|<!--/iu.test(text) &&
   !/\b(?:I (?:ran|tested|verified)|tests (?:passed|pass))\b/i.test(text);
+async function signOffOwnCommits(pr,directory,base) {
+  const commits=(await git(directory,['rev-list','--reverse','--topo-order',base+'..HEAD'])).split('\n').filter(Boolean);
+  const rewritten=new Map();
+  for(const commit of commits) {
+    const raw=await git(directory,['cat-file','commit',commit]);
+    const boundary=raw.indexOf('\n\n');
+    if(boundary<0) throw Error('无法核对提交元数据');
+    const headers=raw.slice(0,boundary);
+    const parents=[...headers.matchAll(/^parent ([a-f0-9]+)$/gm)].map(match=>match[1]);
+    let message=raw.slice(boundary+2);
+    let addSignOff=false;
+    if(parents.length<=1 && !/^Signed-off-by: .+ <[^>]+>$/im.test(message)) {
+      const metadata=await gh('repos/'+pr.headRepo+'/commits/'+commit);
+      if(metadata.sha!==commit || !ownUnsignedTip(metadata,status.login))
+        throw Object.assign(Error('提交缺少 Signed-off-by，需由原作者补签 · '+commit.slice(0,8)),{authorKind:'signoff'});
+      const {name,email}=metadata.commit.author;
+      message+='\n\nSigned-off-by: '+name+' <'+email+'>';
+      addSignOff=true;
+    }
+    if(!addSignOff && !parents.some(parent=>rewritten.has(parent))) continue;
+    if(!editablePhase(pr)) throw Error('PR 已暂停');
+    // Replacing a signed commit would invalidate its cryptographic signature.
+    if(/^gpgsig(?:-sha256)? /m.test(headers))
+      throw Object.assign(Error('补签会使现有 Git 签名失效 · '+commit.slice(0,8)),{authorKind:'signoff'});
+    const identity=(kind)=>{
+      const match=headers.match(new RegExp('^'+kind+' (.*) <([^<>]+)> (\\d+ [+-]\\d{4})$','m'));
+      if(!match) throw Error('无法核对提交身份');
+      return match.slice(1);
+    };
+    const [authorName,authorEmail,authorDate]=identity('author');
+    const [committerName,committerEmail,committerDate]=identity('committer');
+    const tree=headers.match(/^tree ([a-f0-9]+)$/m)[1];
+    const replacement=await git(directory,['commit-tree',tree,...parents.flatMap(parent=>['-p',rewritten.get(parent)||parent]),'-m',message],
+      120000,{...gitEnv,GIT_AUTHOR_NAME:authorName,GIT_AUTHOR_EMAIL:authorEmail,GIT_AUTHOR_DATE:authorDate,
+        GIT_COMMITTER_NAME:committerName,GIT_COMMITTER_EMAIL:committerEmail,GIT_COMMITTER_DATE:committerDate});
+    rewritten.set(commit,replacement);
+  }
+  const head=rewritten.get(pr.head);
+  if(!head) return false;
+  await git(directory,['checkout','--quiet','--detach',head]);
+  return true;
+}
+
 async function checkCommitted(directory,base) {
   await git(directory,['diff','--check',base+'...HEAD']);
   const changed=(await git(directory,['diff','--name-only',base+'...HEAD'])).split('\n').filter(Boolean);
   if (changed.some(path=>/(^|\/)AGENTS\.md$/i.test(path))) throw Error('PR diff 包含 AGENTS.md');
-  const commits=(await git(directory,['rev-list',base+'..HEAD'])).split('\n').filter(Boolean);
-  if (!commits.length) throw Error('没有需要发布的改动');
+  const commits=(await git(directory,['rev-list','--no-merges',base+'..HEAD'])).split('\n').filter(Boolean);
+  if (!changed.length && !commits.length) throw Error('没有需要发布的改动');
   for (const commit of commits) {
     const message=await git(directory,['show','-s','--format=%B',commit]);
     if (!/^Signed-off-by: .+ <[^>]+>$/im.test(message)) throw Error('提交缺少 Signed-off-by · '+commit.slice(0,8));
@@ -802,6 +846,18 @@ async function validateOwn(pr,directory,changed,base=pr.baseSha) {
   const policy=repositoryPolicy(pr.repo)?.validation || {};
   let env=validatorEnv(directory,changed,policy);
   env=await validationPython(stateDir,{cwd:directory,env},policy.minimumPython || [3,12]);
+  const hookConfig=await git(directory,['show','HEAD:.pre-commit-config.yaml']).catch(()=> '');
+  // Include removed paths and both sides of renames when deciding whether Rust matters.
+  const allPaths=(await git(directory,['diff','--no-renames','--name-only',base+'...HEAD'])).split('\n');
+  const rust=rustValidationScope(allPaths,hookConfig);
+  const skip=new Set((env.SKIP || '').split(',').filter(Boolean));
+  for(const hook of rust.hooks) {
+    if(rust.required) skip.delete(hook);
+    else skip.add(hook);
+  }
+  if(skip.size) env.SKIP=[...skip].join(',');
+  else delete env.SKIP;
+  if(rust.required) env=await ensureRust(stateDir,{cwd:directory,env,maxBuffer:3*1024*1024});
   await mkdir(env.HOME,{recursive:true,mode:0o700});
   const snippets=[];
   const tests=changed.filter(path=>/^tests\/.+\.py$/.test(path) && /(?:^|\/)test[^/]*\.py$/.test(path)).slice(0,8);
@@ -1002,18 +1058,10 @@ async function prepare(pr, options) {
   await fetchAuthorBranch(directory,pr.headRepo,pr.headRef);
   if (await git(directory,['rev-parse','FETCH_HEAD'])!==pr.head) throw Error('作者分支提交已经更新');
   await git(directory,['checkout','--quiet','--detach',pr.head]);
-  // Only certify the authenticated owner's own tip; preserve every parent/tree.
-  let signedOwnTip=false;
-  const tip=await gh('repos/'+pr.headRepo+'/commits/'+pr.head);
-  if(ownUnsignedTip(tip,status.login)) {
-    if(!editablePhase(pr)) throw Error('PR 已暂停');
-    await git(directory,['-c','user.name='+tip.commit.author.name,'-c','user.email='+tip.commit.author.email,
-      'commit','--amend','--no-edit','-s']);
-    signedOwnTip=true;
-  }
+  const signedOwnHistory=await signOffOwnCommits(pr,directory,base);
   const origin=await git(directory,['merge-base',base,pr.head]);
   const action={directory,source:pr.head,base,created:time(),preexisting:pr.files,
-    recoveryActions:signedOwnTip?['signoff-own-tip']:[]};
+    recoveryActions:signedOwnHistory?['signoff-own-commits']:[]};
   let manualPatch=false;
   const rebase=origin!==base && (options.rebase || hasConflict(pr) || (options.allowRebase && pr.behind));
   if (rebase) {
@@ -1392,7 +1440,7 @@ export async function runAuthor(id, action, automatic = false) {
         saveCI(pr,logs);
       }
     }
-    if (action!=='rebase' && !(hasConflict(pr) || (allowRebase && pr.behind)) && !pr.feedback.length && !actionable.length) {
+    if (action!=='rebase' && !/^提交缺少 Signed-off-by/.test(pr.intervention?.detail || pr.error || '') && !(hasConflict(pr) || (allowRebase && pr.behind)) && !pr.feedback.length && !actionable.length) {
       set(id,{phase:'watching',fetchRetry:null,lastAction:logs.length?'已完成 CI 归因':'暂无需要处理的改动'});
       return;
     }

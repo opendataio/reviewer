@@ -1,4 +1,4 @@
-const actions=new Set(['signoff-own-tip','rebase','context-expansion','verified-local-validation','scoped-format']);
+const actions=new Set(['signoff-own-tip','signoff-own-commits','rebase','context-expansion','verified-local-validation','scoped-format']);
 // Learn only an observed, validated and confirmed publication, never a plan.
 export function verifiedRecoveryLesson(pr,candidate,remoteHead,previous,at) {
   if(previous?.verifiedHead===remoteHead || !pr.followThrough || remoteHead!==candidate?.head || !candidate.validation?.checks ||

@@ -1,7 +1,7 @@
 export function preCommitFailure(error) {
   const output=[error.stdout,error.stderr].filter(Boolean).join('\n').replace(/\x1b\[[0-9;]*m/g,'');
   const lines=output.split('\n');
-  const failures=lines.filter(line=>/\.{3,}\s*(?:Failed|Error)\b|^- hook id:|^- exit code:|files were modified by this hook/.test(line));
+  const failures=lines.filter(line=>/\.{3,}\s*(?:Failed|Error)\b|^- hook id:|^- exit code:|files were modified by this hook|command not found|No such file or directory/.test(line));
   if(error.killed) failures.push('执行超时或被终止，整轮校验未完成');
   if(error.code==='ERR_CHILD_PROCESS_STDIO_MAXBUFFER') failures.push('校验输出超过上限，整轮结果未确认');
   const summary=failures.length ? failures.join(' · ') :
@@ -11,7 +11,7 @@ export function preCommitFailure(error) {
     details:output.slice(-24000),exitCode:error.code ?? null,timedOut:Boolean(error.killed)};
 }
 export function ownUnsignedTip(commit,login) {
-  return commit?.author?.login?.toLowerCase()===login?.toLowerCase() &&
+  return Boolean(login) && commit?.author?.login?.toLowerCase()===login.toLowerCase() &&
     commit?.commit?.author?.name && commit?.commit?.author?.email &&
     !/[\r\n<>]/.test(commit.commit.author.name+commit.commit.author.email) &&
     !/^Signed-off-by: .+ <[^>]+>$/im.test(commit.commit.message || '');

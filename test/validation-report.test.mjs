@@ -28,3 +28,42 @@ test('recovery knowledge requires actual validation and the confirmed candidate 
  assert.equal(verifiedRecoveryLesson({...pr,followThrough:null},candidate,'candidate',null,'now'),null);
  assert.equal(verifiedRecoveryLesson(pr,{...candidate,validation:{checks:'pre-commit',testStatus:'failed'}},'candidate',null,'now'),null);
 });
+
+test('only Rust hooks are skipped on unrelated candidates; deleted or renamed Rust inputs still require Rust', async()=>{
+  const {rustValidationScope}=await import('../rust-validation.mjs');
+  const config='    - id: rust-fmt\n    - id: "rust-clippy"\n    - id: ruff\n';
+  assert.deepEqual(rustValidationScope(['docs/example.md','lmcache/worker.py'],config),
+    {hooks:['rust-fmt','rust-clippy'],required:false});
+  for(const path of ['rust/raw_block/build.rs','other/build.rs','Cargo.lock','.cargo/config.toml','rust-toolchain.toml','.pre-commit-config.yaml'])
+    assert.equal(rustValidationScope([path],config).required,true,path);
+  assert.deepEqual(rustValidationScope(['rust/build.rs'],'    - id: ruff\n'),{hooks:[],required:false});
+});
+
+test('failed Rust hooks show the missing command instead of the passing prefix',()=>{
+  const report=preCommitFailure({stdout:'Check types........Passed\nrust-fmt........Failed\n- hook id: rust-fmt\n- exit code: 127\ncargo: command not found',code:1});
+  assert.match(report.summary,/rust-fmt.*cargo: command not found/);
+  assert.doesNotMatch(report.summary,/Check types/);
+});
+
+test('missing Rust provisions an isolated toolchain and verifies both hook components',async()=>{
+  const {ensureRust}=await import('../rust-validation.mjs');
+  const {mkdtemp,rm}=await import('node:fs/promises');
+  const {tmpdir}=await import('node:os');
+  const {join}=await import('node:path');
+  const state=await mkdtemp(join(tmpdir(),'reviewer-rust-test-'));
+  const calls=[];
+  let installed=false;
+  try {
+    const env=await ensureRust(state,{cwd:'/candidate',env:{PATH:'/usr/bin'}},async(tool,args,options)=>{
+      calls.push([tool,args]);
+      assert.notEqual(options.cwd,'/candidate');
+      if(tool==='/bin/sh') installed=true;
+      if(tool==='cargo' && !installed) throw Object.assign(Error('missing'),{code:'ENOENT'});
+      return {stdout:'cargo 1.90.0'};
+    });
+    assert.equal(env.CARGO_HOME,join(state,'validation-tools','rust','cargo'));
+    assert.match(env.PATH,/cargo\/bin/);
+    assert.ok(calls.some(([tool,args])=>tool==='/bin/sh' && args.includes('rustfmt') && args.includes('clippy')));
+    assert.deepEqual(calls.slice(-3),[['cargo',['--version']],['cargo',['fmt','--version']],['cargo',['clippy','--version']]]);
+  } finally {await rm(state,{recursive:true,force:true});}
+});
