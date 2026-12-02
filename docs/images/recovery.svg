@@ -1,0 +1,35 @@
+<?xml version="1.0" ?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="500" viewBox="0 0 1200 500" role="img" aria-label="Recover automatically after a MongoDB outage">
+  <title>Recover automatically after a MongoDB outage</title>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto">
+      <path d="M0 1 L9 5 L0 9" fill="none" stroke="#52647c" stroke-width="1.5"/>
+    </marker>
+  </defs>
+  <rect width="100%" height="100%" rx="20" fill="#f5f7fb"/>
+  <text x="40" y="51" font-family="Arial, Helvetica, sans-serif" font-size="30" font-weight="700" fill="#11243b">Recover automatically after a MongoDB outage</text>
+  <text x="40" y="83" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#52647c">Fresh state before new work. Never blindly replay an unconfirmed write.</text>
+  <rect x="40" y="145" width="235" height="164" rx="14" fill="#ffe4de" stroke="#c4cedc"/>
+  <text x="62" y="180" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="700" fill="#11243b">1 / DETECT</text>
+  <text x="62" y="212" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#21364f">Write fails or times out</text>
+  <text x="62" y="239" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#21364f">Stop serving stale state</text>
+  <rect x="335" y="145" width="235" height="164" rx="14" fill="#fff0d8" stroke="#c4cedc"/>
+  <text x="357" y="180" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="700" fill="#11243b">2 / ISOLATE</text>
+  <text x="357" y="212" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#21364f">Exit affected service child</text>
+  <text x="357" y="239" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#21364f">End its tool subprocesses</text>
+  <rect x="630" y="145" width="235" height="164" rx="14" fill="#dcecff" stroke="#c4cedc"/>
+  <text x="652" y="180" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="700" fill="#11243b">3 / RETRY</text>
+  <text x="652" y="212" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#21364f">Supervisor stays alive</text>
+  <text x="652" y="239" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#21364f">Backoff: 2s up to 60s</text>
+  <rect x="925" y="145" width="235" height="164" rx="14" fill="#dff1e7" stroke="#c4cedc"/>
+  <text x="947" y="180" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="700" fill="#11243b">4 / RESUME</text>
+  <text x="947" y="212" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#21364f">Reload MongoDB state</text>
+  <text x="947" y="239" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#21364f">Resume eligible work</text>
+  <path d="M275 226 L335 226" stroke="#52647c" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+  <path d="M570 226 L630 226" stroke="#52647c" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+  <path d="M865 226 L925 226" stroke="#52647c" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+  <rect x="40" y="357" width="1120" height="105" rx="14" fill="#ffffff" stroke="#c4cedc"/>
+  <text x="62" y="392" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="700" fill="#11243b">TWO LAUNCHERS, SAME RECOVERY BOUNDARY</text>
+  <text x="62" y="424" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#21364f">Worker / local admin: npm start supervisor. Hosted admin: cloud gateway reconnect controller.</text>
+  <text x="62" y="451" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#21364f">Sent-review receipts and uncertain CI retry intents remain in MongoDB for reconciliation.</text>
+</svg>

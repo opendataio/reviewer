@@ -1,0 +1,206 @@
+# Reviewer
+
+[English](README.md) · **简体中文**
+
+管理 GitHub PR 审查、CI 跟进和自己提交的 PR。把 **worker（执行器）** 部署在具备工具和账号的机器上，通过电脑或手机上的 **administrator（管理员端）** 管理它。
+
+![Reviewer 桌面工作台：展示分配给自己的 PR](docs/images/workspace-desktop.png)
+
+*以下截图均由真实界面和隔离的演示数据生成，不包含生产账号或数据库信息。两份 README 共用英文架构图和英文界面截图。*
+
+[架构与角色](#架构与角色) · [开始使用](#开始使用) · [日常操作](#日常操作) · [故障恢复](#断网与故障恢复) · [详细功能指南（英文）](docs/user-guide.md)
+
+## 能做什么
+
+- 从 GitHub 和可选的 Slack 桥接收集审查请求，按仓库规则、优先级、配额和暂停设置调度。
+- 按配置生成草稿或自动发布审查，避免在同一个对话里连续回复自己。
+- required CI 未通过时静默等待，通过后恢复符合条件的审查；有瞬时故障证据时才重跑失败检查。
+- 分开展示审查结论、当前 commit 的 required CI 和 auto-merge，避免把“已批准”误认为“可以合并”。
+- 跟进自己提交的 PR；启用作者自动维护后，在执行器的临时 checkout 中准备和验证改动。
+- 在浏览器里管理共享设置、审查画像、请求队列和部署实例。
+
+## 架构与角色
+
+![英文架构图：浏览器、管理员端、MongoDB、执行器与外部服务的关系](docs/images/architecture.svg)
+
+### Worker 与 administrator 的职责
+
+界面中的 **Worker** 对应环境变量 `REVIEWER_MODE=reviewer`，管理员端对应 `REVIEWER_MODE=admin`。
+
+| 职责或依赖 | Worker（执行器） | Administrator（管理员端） |
+| --- | --- | --- |
+| 发现 PR、读取 GitHub、发布审查 | 使用执行器自己的 GitHub 账号执行 | 不执行 |
+| 调用模型、Git checkout、本地验证、作者维护 | 按配置执行 | 不执行 |
+| `gh` 和 GitHub 凭据 | 执行 GitHub 操作时需要 | **不需要** |
+| Codex CLI 和登录 | 选择 Codex provider 时需要 | **不需要** |
+| Claude Code | 当前没有内置 provider | **不需要** |
+| MongoDB | 共享部署需要；独立使用也可选 SQLite | 必须使用 |
+| 读取共享结果、提交受支持的管理请求 | 支持 | 支持，通过 MongoDB |
+| 浏览器登录、HTTPS 网关 | 默认提供本机 loopback 工作台 | 托管入口提供登录，可置于 HTTPS 后面 |
+| 本地文件 | 配置、凭据、日志、验证工作目录 | 自身配置与运行文件；托管模式还保存登录密钥和加密连接配置 |
+
+**管理员端不执行 GitHub 或模型任务。** 它把受支持的执行请求写入 MongoDB，由 worker 领取并把结果写回数据库。两端不需要直接 HTTP 通信、SSH 连接或共享文件系统，只需访问同一个数据库；外部 GitHub、模型等服务由 worker 访问。
+
+“管理员只读写数据库”是对其**执行能力边界**的概括，不代表它完全不操作本地文件。托管管理员还要提供静态页面、验证登录，并保存自身的密钥和配置。实例清理直接操作 MongoDB，不等待 worker；配置导出、导入预览在管理员端处理；浏览器偏好、登录、数据库连接配置也不是发给 worker 的命令。不受支持的执行请求会被拒绝，不会退回管理员本地执行。
+
+当前内置模型实现是 **Codex CLI 或豆包 API**，尚未内置 Claude Code 接入。管理员端不依赖其中任何一种。
+
+### 一条指令如何执行
+
+![英文指令流程图：管理员写入队列、worker 领取、执行结果经数据库返回](docs/images/command-flow.svg)
+
+| MongoDB 集合 | 保存的内容 |
+| --- | --- |
+| `reviewer.records` | PR、草稿、设置、画像、历史、发布回执和重试记录 |
+| `reviewer.admin_commands` | 允许的管理请求及 pending/running/done/failed 状态 |
+| `reviewer.runtime` | worker 心跳和共享运行状态快照 |
+| `reviewer.instances` | 各部署实例的角色、版本与心跳 |
+
+每个数据库只运行 **一个 worker**，可以连接多个管理员端。worker 离线时，只要 MongoDB 可达，管理员仍可读取已有记录、提交受支持的请求。待处理请求会等待 worker 恢复；已中断或结果不确定的操作不会盲目重放。
+
+## 开始使用
+
+### 1. 先运行独立 worker
+
+安装 **Node.js 24+**、Git 和 GitHub CLI，登录 Reviewer 要使用的 GitHub 账号。如果选择 Codex provider，还需安装 Codex CLI 并登录；另一种内置选择是豆包 API。
+
+```sh
+git clone https://github.com/opendataio/reviewer.git
+cd reviewer
+npm ci
+gh auth login
+# 已安装 Codex CLI 时：
+codex login
+npm run setup
+npm start
+```
+
+打开 **http://127.0.0.1:4317/**。先在 **项目** 中添加仓库，再到 **连接与设置** 选择模型和发布模式。
+
+新安装默认使用 **SQLite、草稿模式**，后台扫描和作者自动维护关闭。需要哪些自动化功能，再明确开启。自动发布还要求启用扫描且自动审查处于运行状态；只把发布模式改成自动，并不会自动启动队列。
+
+使用 `npm run setup -- /absolute/path/to/worker-state` 和 `npm start -- /absolute/path/to/worker-state` 可以指定独立状态目录。SQLite 模式也可以不安装 npm 依赖运行；MongoDB 模式需要先安装驱动。
+
+### 2. 把 worker 连接到 MongoDB
+
+需要远程管理时，先把 worker 的存储切换到 MongoDB。在它的状态目录创建 `connections.env`，权限设为 `600`：
+
+```dotenv
+REVIEWER_MODE=reviewer
+REVIEWER_STORAGE=mongodb
+REVIEWER_MONGODB_URI="mongodb+srv://<user>:<percent-encoded-password>@<cluster-host>/?retryWrites=true&w=majority"
+```
+
+必要时先执行 `npm ci`，再通过 `npm start` 重启。检查 `/health` 返回 `"storage":"mongodb"` 和 `"mode":"reviewer"`。使用数据库服务提供的连接串，允许 worker 和管理员部署机器访问数据库。Atlas 的 `reviewer` 数据库 `readWrite` 权限即可；保留 TLS 证书验证。
+
+切换存储会打开另一套记录，**不会自动把 SQLite 数据迁移到 MongoDB**。GitHub 和模型凭据继续保留在 worker 机器上。
+
+### 3. 部署支持网页登录的管理员端
+
+托管入口是 **`cloud-admin.mjs`**，使用 `npm run start:cloud` 或仓库提供的 Docker 镜像运行。它需要 Node、MongoDB 访问和管理员登录密钥，**不需要 `gh`、Codex、Claude Code，也不需要 GitHub 或模型凭据**。部署时可以用 Git 获取源码，但 Git 不是管理员运行时的执行依赖。
+
+准备支持 Docker Compose 的服务器、指向服务器的域名，以及开放的 80/443 入站端口：
+
+```sh
+# 在本仓库目录中执行：
+docker run --rm -it -v "$PWD:/app" -w /app node:24-bookworm-slim node cloud-init.mjs
+mkdir -p data
+```
+
+初始化命令会提示输入密码，在 `cloud-secrets/` 中创建密码哈希和独立加密密钥。创建 `cloud.env`：
+
+```dotenv
+REVIEWER_DOMAIN=reviewer.example.com
+REVIEWER_ADMIN_USERNAME=admin
+```
+
+在 Linux Docker 主机上设置挂载目录权限，然后启动 HTTPS 代理和管理员服务：
+
+```sh
+sudo chown -R 1000:1000 cloud-secrets data
+sudo chmod 700 cloud-secrets data
+sudo chmod 600 cloud-secrets/encryption-key cloud-secrets/password-hash
+docker compose --env-file cloud.env -f compose.cloud.yml up -d --build
+```
+
+打开 `https://reviewer.example.com/admin/` → 登录 → 输入与 worker **相同的 MongoDB 连接** → **测试并保存连接** → **打开工作台**。Caddy 负责 HTTPS。手机不在 worker 所在局域网时，也可以访问这个 HTTPS 地址；worker 无需开放公网入站端口。这些配置不会自动提供免费的服务器、域名或数据库。
+
+![管理员网页登录界面，英文 UI](docs/images/admin-login.png)
+
+![管理员 MongoDB 连接配置界面，英文 UI](docs/images/admin-database.png)
+
+MongoDB 凭据使用 AES-256-GCM 加密保存，加密密钥与密文配置分开存放。升级时保留它们，不要提交状态或密钥文件。网关使用部署时配置的单一管理员账号，不是多用户账号系统。
+
+反向代理、原生 Node 预览、TLS 要求、环境变量、备份与密码恢复见 [云端管理员部署指南（英文）](docs/cloud-admin.md)。
+
+### 4. 可选：不带网页登录的本机管理员端
+
+在另一台可信电脑上，使用独立 checkout 和状态目录：
+
+```sh
+npm ci
+npm run setup -- "$PWD/../admin-state"
+```
+
+创建 `../admin-state/connections.env`，使用同一个数据库连接：
+
+```dotenv
+REVIEWER_MODE=admin
+REVIEWER_STORAGE=mongodb
+REVIEWER_MONGODB_URI="mongodb+srv://<user>:<percent-encoded-password>@<cluster-host>/?retryWrites=true&w=majority"
+REVIEWER_PORT=4318
+```
+
+将文件权限设为 `600`，执行 `npm start -- "$PWD/../admin-state"`，打开 `http://127.0.0.1:4318/`。这个 loopback 工作台**不提供托管网关的网页登录能力**。需要远程网页登录时，使用上一节的托管入口。
+
+## 日常操作
+
+| 页面或控制项 | 用途 |
+| --- | --- |
+| **项目** | 配置仓库范围、审查与作者维护选项、活动时间窗口 |
+| **审查队列 / 分配给我** | 跟踪请求、查看证据、发起优先审查 |
+| **连接与设置** | 选择 provider、模型、配额、并发数、发布模式和暂停选项 |
+| **批准总结 / 已审查 PR** | 结合 required CI 和 auto-merge 查看审查结果 |
+| **Failed CI** | 聚合失败并查看重跑和诊断证据 |
+| **我的 PR** | 跟进自己提交的 PR，按需开启作者自动维护 |
+| **审查画像** | 管理后续审查使用的规则与反馈 |
+| **部署实例** | 查看 worker 在线状态、角色、版本及在线/离线实例 |
+
+建议先使用草稿模式，按 URL 或 `owner/repo#123` 添加 PR，再点击 **立即审查**。查看生成的草稿后，再决定是否启用自动发布。在管理员端点击该操作只会提交请求，不会在管理员机器上调用模型。worker 的 CLI 连接和相关凭据仍需在 worker 主机上配置。
+
+Reviewer 会避免同一个 PR 对话或行内线程中连续两个自己的回复。机器人消息、新 commit 和 CI 变化不会让它再次抢话。required CI 失败时静默等待，通过后恢复符合条件的审查；有证据的瞬时故障重跑按 head/check 限制次数，并保留结果不确定的重试记录。
+
+![部署实例页面：在线和离线分栏，明确区分管理员与 worker 角色](docs/images/deployments-desktop.png)
+
+实例每 5 秒上报心跳，超过 20 秒没有心跳后显示离线。读取实例列表时，会清理离线超过 48 小时的记录。勾选清理会在 MongoDB 中再次检查心跳，只删除记录、不停止服务；worker 离线时也可以操作。
+
+### 手机访问
+
+打开管理员端的 HTTPS 地址并登录。窄屏下，PR 和实例行会转换为卡片。Android Chrome 可以把管理员页面安装到主屏幕。手机和 worker 不需要处于同一个局域网，但管理员到 MongoDB、worker 到所需外部服务的网络都必须可用。
+
+<img src="docs/images/workspace-mobile.png" alt="手机宽度下的英文管理员工作台" width="320">
+
+## 断网与故障恢复
+
+![英文恢复原理图：发现故障、隔离旧任务、退避重试、重新读库并恢复](docs/images/recovery.svg)
+
+- 通过 **`npm start`** 启动的 MongoDB 服务有常驻监管进程。状态写入失败或无法确认时，隔离的服务子进程及工具子进程会退出；监管进程以 2～60 秒退避重连。MongoDB 恢复后，新子进程重新读取持久状态，再继续符合条件的工作。
+- **托管管理员网关**有独立的重连控制器。网关 `/health` 正常只表示网关仍在运行；数据库是否就绪需要登录后查看。
+- 待处理命令可以跨越断网继续等待。已中断的命令或结果不确定的 GitHub 写入需要核对结果，不能无条件重试。恢复过程保留发布回执和不确定的 CI 重试意图。
+- 自动恢复和管理员角色都不能替代 worker 所需的有效 GitHub/模型凭据，以及持续可用的执行机器。
+
+## 配置、更新与验证
+
+`config.json` 提供运行配置和初始默认值。界面设置保存在所选数据库里，并覆盖文件中的默认值。`connections.env` 保存本机相关凭据，权限应设为 `600`。更改文件中的运行或连接配置后需要重启。同机部署不同角色时，分别使用独立状态目录和端口。
+
+更新时保留状态与密钥，安装选定版本，运行 `npm ci`，再重启原角色的启动入口。worker/本机管理员使用 `npm start`，托管网关使用 `npm run start:cloud`。不要为了测试新版，再启动一个连接生产 MongoDB 的 worker。在干净源码 checkout 中运行 `node version.mjs` 可以生成可校验的版本戳；复制部署文件后，也可以在重启前运行 `node version.mjs /path/to/deployment`。
+
+```sh
+npm test
+# 可选集成验证，只使用可丢弃的测试数据库：
+REVIEWER_TEST_MONGOD=/path/to/mongod npm run test:mongodb
+REVIEWER_TEST_CHROME=/path/to/chrome npm run test:browser
+REVIEWER_TEST_CHROME=/path/to/chrome npm run test:cloud:browser
+```
+
+更多资料：[详细功能指南（英文）](docs/user-guide.md) · [云端部署（英文）](docs/cloud-admin.md) · [架构审计（英文）](docs/reviewer-audit.md) · [图片来源与复现方法（英文）](docs/images/README.md)
