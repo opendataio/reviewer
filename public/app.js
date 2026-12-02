@@ -1459,6 +1459,7 @@ function openDrawer(title, subline, body, titleMarkup) {
   if (!drawer.open) drawer.showModal();
 }
 function detail(key) {
+  if (state.own.some(item=>item.id===key)) {authorDetail(key);return;}
   const pr=state.pullRequests.find(item=>item.id===key);
   const reviewed=state.reviewHistory.some(item=>item.id===key);
   if (!pr && reviewed) {
@@ -1651,7 +1652,7 @@ document.addEventListener('click', async event => {
     content.querySelector('input[name=pr]')?.focus();
     return;
   }
-  if (name==='detail') { if (!state.pullRequests.some(x=>x.id===id) && state.own.some(x=>x.id===id)) authorDetail(id); else detail(id); return; }
+  if (name==='detail') { if (state.own.some(x=>x.id===id)) authorDetail(id); else detail(id); return; }
   if (name==='show-reviewed' || name==='history-back') {
     leaveLinkedSearch();
     active='queue'; filter=name==='show-reviewed'?'reviewed':'all';
