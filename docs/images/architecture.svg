@@ -1,0 +1,53 @@
+<?xml version="1.0" ?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="855" viewBox="0 0 1200 855" role="img" aria-label="Two roles. One shared database.">
+  <title>Two roles. One shared database.</title>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto">
+      <path d="M0 1 L9 5 L0 9" fill="none" stroke="#52647c" stroke-width="1.5"/>
+    </marker>
+  </defs>
+  <rect width="100%" height="100%" rx="20" fill="#f5f7fb"/>
+  <text x="40" y="51" font-family="Arial, Helvetica, sans-serif" font-size="30" font-weight="700" fill="#11243b">Two roles. One shared database.</text>
+  <text x="40" y="83" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#52647c">Browser access is independent of the machine that executes reviews.</text>
+  <rect x="370" y="116" width="460" height="100" rx="14" fill="#e9e3ff" stroke="#c4cedc"/>
+  <text x="392" y="151" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="700" fill="#11243b">Desktop / phone browser</text>
+  <text x="392" y="183" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#21364f">HTTPS sign-in and workspace</text>
+  <path d="M600 216 L600 253" stroke="#52647c" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+  <text x="620" y="241" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="600" fill="#41556f">HTTPS</text>
+  <rect x="315" y="263" width="570" height="177" rx="14" fill="#dcecff" stroke="#c4cedc"/>
+  <text x="337" y="298" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="700" fill="#11243b">ADMINISTRATOR  ·  cloud-admin.mjs</text>
+  <text x="337" y="330" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#21364f">Serve the UI, authenticate, read shared state</text>
+  <text x="337" y="357" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#21364f">Queue supported requests; poll command receipts</text>
+  <text x="337" y="384" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#21364f">No GitHub credentials, gh, Codex or Claude Code</text>
+  <rect x="40" y="280" width="245" height="158" rx="14" fill="#ffffff" stroke="#c4cedc"/>
+  <text x="62" y="315" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="700" fill="#11243b">Local admin files</text>
+  <text x="62" y="347" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#21364f">Login hash + encryption key</text>
+  <text x="62" y="374" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#21364f">Encrypted MongoDB URI</text>
+  <text x="62" y="401" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#21364f">Config + runtime files</text>
+  <path d="M315 351 L285 351" stroke="#52647c" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+  <path d="M505 440 L505 486" stroke="#52647c" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+  <text x="320" y="470" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="600" fill="#41556f">commands / presence</text>
+  <path d="M680 486 L680 440" stroke="#52647c" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+  <text x="702" y="470" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="600" fill="#41556f">state / receipts</text>
+  <rect x="315" y="496" width="570" height="120" rx="14" fill="#dff1e7" stroke="#c4cedc"/>
+  <text x="337" y="531" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="700" fill="#11243b">MONGODB  ·  reviewer database</text>
+  <text x="337" y="563" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#21364f">records  |  admin_commands  |  runtime  |  instances</text>
+  <text x="337" y="590" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#21364f">Durable state, command queue and heartbeats</text>
+  <rect x="40" y="664" width="560" height="155" rx="14" fill="#fff0d8" stroke="#c4cedc"/>
+  <text x="62" y="699" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="700" fill="#11243b">WORKER  ·  REVIEWER_MODE=reviewer</text>
+  <text x="62" y="731" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#21364f">Discover PRs, review code, follow up and publish</text>
+  <text x="62" y="758" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#21364f">Run model / Git / validation tools on this host</text>
+  <text x="62" y="785" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#21364f">Claim commands; persist results and worker status</text>
+  <path d="M430 616 L430 664" stroke="#52647c" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+  <text x="448" y="647" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="600" fill="#41556f">claim</text>
+  <path d="M220 664 L220 556" stroke="#52647c" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+  <path d="M220 556 L315 556" stroke="#52647c" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+  <text x="231" y="545" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="600" fill="#41556f">results</text>
+  <rect x="670" y="664" width="490" height="155" rx="14" fill="#ffffff" stroke="#c4cedc"/>
+  <text x="692" y="699" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="700" fill="#11243b">EXTERNAL SERVICES + WORKER FILES</text>
+  <text x="692" y="731" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#21364f">GitHub via gh  |  CI providers  |  optional Slack</text>
+  <text x="692" y="758" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#21364f">Codex CLI OR Doubao API (current providers)</text>
+  <text x="692" y="785" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#21364f">Worker credentials, logs and disposable checkouts</text>
+  <path d="M600 742 L670 742" stroke="#52647c" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+  <text x="40" y="848" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="600" fill="#52647c">ONE worker per database. Multiple administrator instances can share that database.</text>
+</svg>

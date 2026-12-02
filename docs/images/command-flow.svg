@@ -1,0 +1,44 @@
+<?xml version="1.0" ?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="865" viewBox="0 0 1200 865" role="img" aria-label="How a browser request becomes a review">
+  <title>How a browser request becomes a review</title>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto">
+      <path d="M0 1 L9 5 L0 9" fill="none" stroke="#52647c" stroke-width="1.5"/>
+    </marker>
+  </defs>
+  <rect width="100%" height="100%" rx="20" fill="#f5f7fb"/>
+  <text x="40" y="51" font-family="Arial, Helvetica, sans-serif" font-size="30" font-weight="700" fill="#11243b">How a browser request becomes a review</text>
+  <text x="40" y="83" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#52647c">Example: Review now. MongoDB is the hand-off; administrator never calls worker tools.</text>
+  <rect x="50" y="115" width="250" height="65" rx="14" fill="#e9e3ff" stroke="#c4cedc"/>
+  <text x="72" y="150" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="700" fill="#11243b">BROWSER</text>
+  <path d="M175 180 L175 775" stroke="#c4cedc" stroke-dasharray="5 6"/>
+  <rect x="330" y="115" width="250" height="65" rx="14" fill="#dcecff" stroke="#c4cedc"/>
+  <text x="352" y="150" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="700" fill="#11243b">ADMINISTRATOR</text>
+  <path d="M455 180 L455 775" stroke="#c4cedc" stroke-dasharray="5 6"/>
+  <rect x="610" y="115" width="250" height="65" rx="14" fill="#dff1e7" stroke="#c4cedc"/>
+  <text x="632" y="150" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="700" fill="#11243b">MONGODB</text>
+  <path d="M735 180 L735 775" stroke="#c4cedc" stroke-dasharray="5 6"/>
+  <rect x="890" y="115" width="250" height="65" rx="14" fill="#fff0d8" stroke="#c4cedc"/>
+  <text x="912" y="150" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="700" fill="#11243b">WORKER</text>
+  <path d="M1015 180 L1015 775" stroke="#c4cedc" stroke-dasharray="5 6"/>
+  <path d="M175 235 L455 235" stroke="#52647c" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+  <text x="187" y="223" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="600" fill="#41556f">1. Authenticated request</text>
+  <path d="M455 310 L735 310" stroke="#52647c" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+  <text x="467" y="298" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="600" fill="#41556f">2. Enqueue allowed action</text>
+  <path d="M735 383 L455 383" stroke="#52647c" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+  <text x="467" y="371" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="600" fill="#41556f">3. Accepted + command ID</text>
+  <path d="M1015 456 L735 456" stroke="#52647c" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+  <text x="747" y="444" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="600" fill="#41556f">4. Claim pending command</text>
+  <rect x="836" y="486" width="325" height="116" rx="14" fill="#fff0d8" stroke="#c4cedc"/>
+  <text x="858" y="521" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="700" fill="#11243b">Execute on worker</text>
+  <text x="858" y="553" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#21364f">Read GitHub / call model</text>
+  <text x="858" y="580" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#21364f">Validate / publish if allowed</text>
+  <path d="M1015 650 L735 650" stroke="#52647c" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+  <text x="747" y="638" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="600" fill="#41556f">5. Persist result + status</text>
+  <path d="M455 714 L735 714" stroke="#52647c" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+  <text x="467" y="702" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="600" fill="#41556f">6. Read state + receipt</text>
+  <path d="M455 775 L175 775" stroke="#52647c" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+  <text x="187" y="763" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="600" fill="#41556f">7. Display updated result</text>
+  <text x="50" y="824" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="600" fill="#21364f">Worker offline? Commands remain pending. Administrator can still read MongoDB.</text>
+  <text x="50" y="850" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="400" fill="#52647c">Interrupted / uncertain operations are not blindly replayed. Instance cleanup runs directly in MongoDB.</text>
+</svg>
