@@ -1,4 +1,4 @@
-import {authorFollowThrough} from './author.mjs';
+import {authorFollowThrough,authorEvidenceWait} from './author.mjs';
 import { watchStorage } from './storage-recovery.mjs';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -113,7 +113,7 @@ function snapshot(deployments) {
     const patchStatus=authorView.running===pr.id?null:authorPatchStatus({...pr,phase},mode);
     const validationStatus=authorView.running===pr.id?null:authorValidationStatus({...pr,phase},mode);
     const publishRetry=authorView.running===pr.id?null:authorPublishRetry({...pr,phase},mode);
-    return {...pr,phase,attention,followThroughStatus:authorFollowThrough({...pr,phase},mode),retryingFetch,patchStatus,validationStatus,publishRetry,candidate:pr.candidate && {...pr.candidate,directory:undefined},workspace:undefined};
+    return {...pr,phase,attention,awaitingEvidence:authorEvidenceWait({...pr,phase}),followThroughStatus:authorFollowThrough({...pr,phase},mode),retryingFetch,patchStatus,validationStatus,publishRetry,candidate:pr.candidate && {...pr.candidate,directory:undefined},workspace:undefined};
   });
   const budget=worker?.budget ?? quota();
   const {scheduled,deferred,retrying}=reviewQueue(budget);

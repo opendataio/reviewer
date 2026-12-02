@@ -1,7 +1,7 @@
 import {ensureRust,rustValidationScope} from './rust-validation.mjs';
 import {verifiedRecoveryLesson} from './recovery-learning.mjs';
 import {preCommitFailure,ownUnsignedTip} from './validation-report.mjs';
-import {followThrough,contextSymbols} from './follow-through.mjs';
+import {followThrough,contextSymbols,awaitingAuthorEvidence,authorCheckEvidence,retainAuthorHold} from './follow-through.mjs';
 import {preCommitCommand,validationPython} from './validation-tools.mjs';
 import { execFile } from 'node:child_process';
 import { get as httpsGet } from 'node:https';
@@ -201,10 +201,11 @@ async function inspect(target, data, force = false) {
     labels.add.length || labels.remove.length?'labels':fields.draft?'draftPR':full?.state==='running'?'running':'watching';
   if (!permission(fields)) return;
   const latest={...fields,behind,feedback:feedback.slice(-30),checks:checksFailed};
-  const intervention=previous?.intervention?.fingerprint===actionFingerprint(latest)?previous.intervention:null;
+  const checkEvidence=authorCheckEvidence(checks,full);
+  const intervention=retainAuthorHold(previous?.intervention,actionFingerprint(latest),checkEvidence);
   const outdatedNoFix=previous?.intervention?.kind==='noFix' && !intervention;
-  set(id,{...latest,phase,approved,labels:current,labelPlan:labels,full,ciScopeKnown:required!==null,intervention,
-    ...(previous?.phase==='working'?{attempt:null}:{}),
+  set(id,{...latest,phase,approved,labels:current,labelPlan:labels,full,checkEvidence,ciScopeKnown:required!==null,intervention,
+    ...(previous?.phase==='working' || outdatedNoFix?{attempt:null}:{}),
     ...(outdatedNoFix && previous.candidate?.unchanged?{candidate:null}:{}),
     error:changed?'':previous?.error || '',
     conflictFiles:changed?[]:previous?.conflictFiles || [],
@@ -1183,7 +1184,8 @@ function actionFingerprint(pr) {
   return JSON.stringify([pr.conflict?5:4,pr.head,pr.baseSha,pr.baseRef,Boolean(pr.conflict),Boolean(pr.behind),(pr.feedback || []).map(x=>x.id).sort(),checkFingerprint(pr.checks)]);
 }
 const authorPushLimitReached = (pr,limit=settings().authorAutoPushLimit) => (pr.autoCount||0)>=limit;
-const authorHold = (pr, kind, detail = '') => ({kind,detail,fingerprint:actionFingerprint(pr)});
+const authorHold = (pr, kind, detail = '') => ({kind,detail,fingerprint:actionFingerprint(pr),
+  ...(kind==='noFix'?{checkEvidence:pr.checkEvidence}:{})});
 const legacyTestError = pr => /^本机 UT 未通过 · /.test(pr.intervention?.detail || pr.error || pr.lastAction || '');
 export function recoveredValidationImport(pr) {
   const candidate=pr.candidate;
@@ -1232,9 +1234,10 @@ export function authorFetchRetry(pr,mode) {
 export const authorFollowThrough=(pr,mode,now=Date.now())=>followThrough(pr,mode,{
   fingerprint:actionFingerprint(pr),now,limit:settings().authorAutoPushLimit,
 });
+export const authorEvidenceWait=pr=>awaitingAuthorEvidence(pr,actionFingerprint(pr));
 export function authorAttention(pr,mode) {
   if (pr.paused || ['paused','old','closed','private','disabled','checking','working'].includes(pr.phase)) return null;
-  if (authorFollowThrough(pr,mode)) return null;
+  if (authorEvidenceWait(pr) || authorFollowThrough(pr,mode)) return null;
   if (authorFetchRetry(pr,mode) || authorPatchStatus(pr,mode) || authorPublishRetry(pr,mode)) return null;
   const validation=authorValidationStatus(pr,mode);
   if (validation && (validation.status!=='unavailable' || validation.detail)) return null;
@@ -1527,7 +1530,7 @@ export async function nextAuthor() {
       await runAuthor(pr.id,'revalidate',true).catch(()=>{});
       return;
     }
-    const eligible=pullRequests.filter(pr=>pr.canPush && pr.checked && (['needs','error'].includes(pr.phase) || legacyFetch(pr)) && !authorPushLimitReached(pr) &&
+    const eligible=pullRequests.filter(pr=>!authorEvidenceWait(pr) && pr.canPush && pr.checked && (['needs','error'].includes(pr.phase) || legacyFetch(pr)) && !authorPushLimitReached(pr) &&
       (legacyFetch(pr) || legacyModelPatch(pr) || legacyTestError(pr) || actionFingerprint(pr)!==pr.attempt || (pr.nextAttempt && pr.nextAttempt<=now) ||
         (pr.nextCIAttempt && pr.nextCIAttempt<=now && pr.checks.length && !pr.behind && !hasConflict(pr))));
     const candidate=eligible.find(hasConflict) ||

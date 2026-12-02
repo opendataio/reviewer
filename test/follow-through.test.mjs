@@ -3,14 +3,15 @@ import {test} from 'node:test';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {followThrough,contextSymbols,transientPublicationFailure} from '../follow-through.mjs';
+import {followThrough,contextSymbols,transientPublicationFailure,awaitingAuthorEvidence,authorCheckEvidence,retainAuthorHold} from '../follow-through.mjs';
 import {preCommitCommand} from '../validation-tools.mjs';
 const pr={phase:'needs',canPush:true,behind:true,intervention:{kind:'operation',detail:'pre-commit 未通过 · spawn pre-commit ENOENT',fingerprint:'head/base'}};
 const options={fingerprint:'head/base',now:1000};
 test('missing tool and insufficient-context holds continue with fresh evidence and bounded backoff',()=>{
   assert.equal(followThrough(pr,'auto',options).action,'rebase');
   const noFix={...pr,behind:false,intervention:{...pr.intervention,kind:'noFix',detail:'Missing `ping_registered` context'}};
-  assert.equal(followThrough(noFix,'auto',options).action,'repair');
+  assert.equal(followThrough(noFix,'auto',options),null);
+  assert.equal(awaitingAuthorEvidence(noFix,options.fingerprint),true);
   const waiting={...pr,followThrough:{fingerprint:'head/base',attempts:3,nextAt:2000}};
   assert.equal(followThrough(waiting,'auto',options).due,false);
   assert.equal(followThrough(waiting,'auto',{...options,now:2000}).due,true);
@@ -94,4 +95,18 @@ test('obsolete truncated pre-commit evidence gets one immediate retry, then resp
   assert.equal(followThrough({...candidate,localValidation:{summary:'new failure'}},'auto',options).due,false);
   candidate.followThrough.retryRevision=recovered.retryRevision;
   assert.equal(followThrough(candidate,'auto',options).due,false);
+});
+
+
+test('a no-fix result sleeps across poll ticks and wakes on new completed evidence',()=>{
+  const running={name:'k3',status:'IN_PROGRESS',detailsUrl:'run/1'};
+  const passed={...running,status:'COMPLETED',conclusion:'SUCCESS'};
+  const hold={kind:'noFix',fingerprint:'head/base',detail:'No actionable changes'};
+  const waiting=authorCheckEvidence([running],{state:'running'});
+  const migrated=retainAuthorHold(hold,'head/base',waiting);
+  assert.equal(migrated.checkEvidence,waiting);
+  assert.deepEqual(retainAuthorHold(migrated,'head/base',authorCheckEvidence([{...running,status:'QUEUED'}])),migrated);
+  assert.equal(retainAuthorHold(migrated,'head/base',authorCheckEvidence([passed])),null);
+  assert.equal(retainAuthorHold(migrated,'new-head',waiting),null);
+  assert.equal(authorCheckEvidence([passed,running,passed]),authorCheckEvidence([running,passed]));
 });

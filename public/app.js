@@ -820,6 +820,7 @@ const authorValidationText={
 function authorStatusText(pr) {
   if (pr.retryingFetch) return 'Git 拉取待重试';
   if (pr.publishRetry) return 'Git 推送待重试';
+  if (pr.awaitingEvidence) return '等待新证据';
   if (pr.followThroughStatus) return '等待自动复查';
   if (pr.attention) return '需要你介入';
   if (pr.validationStatus) return authorValidationText[pr.validationStatus.status];
@@ -837,6 +838,8 @@ function authorPhase(pr,showReason=true) {
   if (pr.retryingFetch) return '<span class="chip reviewing">Git 拉取待重试</span>';
   if (pr.publishRetry) return `<span class="chip reviewing">Git 推送待重试</span>
     ${showReason && pr.publishRetry.detail?`<div class="description">${escape(pr.publishRetry.detail)}</div>`:''}`;
+  if (pr.awaitingEvidence) return `<span class="chip checking">等待新证据</span>
+    ${showReason && pr.intervention?.detail?`<div class="description">${escape(pr.intervention.detail)}</div>`:''}`;
   if (pr.followThroughStatus) {
     const reason=authorFailureReason(pr);
     const {at,due}=pr.followThroughStatus;
@@ -920,7 +923,7 @@ function authorDetail(key) {
     ${active && candidate?.head && candidate.source===pr.head && candidate.base===pr.baseSha && !['failed','baseline'].includes(candidate.validation?.testStatus)? action('发布候选补丁','own-publish',key,'primary'):''}</div>
     <p class="description">${escape(pr.headRef)} · ${escape(pr.head?.slice(0,8))}${(pr.approved||pr.decision==='APPROVED')?' · 已批准':''}
     ${authorConflict(pr)?' · 有冲突':(pr.merge==='BEHIND'||pr.behind)?' · 落后基线':''}</p>
-    ${pr.retryingFetch?'<div class="notice">Git 拉取待重试</div>':pr.attention?`<div class="notice">${authorIntervention(pr)}</div>`:(pr.followThroughStatus||pr.patchStatus||pr.validationStatus||pr.publishRetry)?`<div class="notice">${authorPhase(pr)}</div>`:pr.error?`<div class="notice">${escape(pr.error)}</div>`:''}
+    ${pr.retryingFetch?'<div class="notice">Git 拉取待重试</div>':pr.attention?`<div class="notice">${authorIntervention(pr)}</div>`:(pr.awaitingEvidence||pr.followThroughStatus||pr.patchStatus||pr.validationStatus||pr.publishRetry)?`<div class="notice">${authorPhase(pr)}</div>`:pr.error?`<div class="notice">${escape(pr.error)}</div>`:''}
     ${pr.lastAction?`<p class="description">${escape(pr.lastAction)}</p>`:''}
     ${pr.full?`<p>${external(pr.full.url,fullStatus[pr.full.state] || 'Full Build')}</p>`:''}
     ${list('当前标签',(pr.labels||[]).map(escape))}

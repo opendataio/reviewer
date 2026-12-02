@@ -308,6 +308,7 @@ const phrases = {
   '上次校验日志不完整':'Previous validation log was incomplete',
   '下次复查':'Next reassessment',
   '等待执行器接单':'Waiting for worker pickup',
+  '等待新证据':'Waiting for new evidence',
   '等待自动复查':'Automatic reassessment queued','等待执行器继续处理':'Waiting for worker follow-up',
   '等我处理':'Needs attention','候选已验证':'Candidate verified','等 CI':'Waiting for CI','跟进中':'Watching',
   '有标签建议':'Labels suggested','处理中':'In progress','需查看现场':'Needs investigation','专项验证':'Special-purpose validation',

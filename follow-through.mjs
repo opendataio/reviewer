@@ -1,3 +1,27 @@
+// A no-fix outcome is a wait for input, not a failed operation to retry on a timer.
+export function awaitingAuthorEvidence(pr,fingerprint) {
+  return !pr.paused && pr.phase==='needs' &&
+    pr.intervention?.kind==='noFix' && pr.intervention.fingerprint===fingerprint;
+}
+
+export function authorCheckEvidence(checks,full) {
+  const completed=checks.flatMap(check=>{
+    const result=check.conclusion || check.state;
+    if(!result || ['QUEUED','IN_PROGRESS','PENDING','WAITING','REQUESTED','EXPECTED','SKIPPED','CANCELLED'].includes(result))
+      return [];
+    return [JSON.stringify([check.workflowName || '',check.name || check.context || '',result,check.detailsUrl || check.targetUrl || ''])];
+  });
+  return JSON.stringify([[...new Set(completed)].sort(),full?.state==='passed' || full?.state==='failed'
+    ? [full.state,full.url || ''] : null]);
+}
+
+export function retainAuthorHold(hold,fingerprint,checkEvidence) {
+  if(hold?.fingerprint!==fingerprint) return null;
+  if(hold.kind!=='noFix') return hold;
+  if(hold.checkEvidence!==undefined && hold.checkEvidence!==checkEvidence) return null;
+  return {...hold,checkEvidence};
+}
+
 // Recovery decisions never grant permission to publish, exceed quotas, or unpause.
 export function followThrough(pr,mode,{fingerprint,now=Date.now(),limit=10}={}) {
   if(mode!=='auto' || pr.paused || pr.protectedIntent || !pr.canPush ||
@@ -9,7 +33,7 @@ export function followThrough(pr,mode,{fingerprint,now=Date.now(),limit=10}={}) 
   // These need real authorization or a decision, not another speculative run.
   if(['branch','protected','patchScope','limit','candidate','manual','publish'].includes(kind) ||
     /permission denied|authentication failed|(?:GitHub|HTTP) (?:401|403)|workflow scope|PR diff 包含 AGENTS\.md|仅能在属于/i.test(detail)) return null;
-  if(!['needs','error'].includes(pr.phase) || !['operation','environment','fetch','noFix','conflict','ci','ciScope'].includes(kind)) return null;
+  if(!['needs','error'].includes(pr.phase) || !['operation','environment','fetch','conflict','ci','ciScope'].includes(kind)) return null;
   // The new validator can recover old failures whose hook output was clipped
   // before the failing checks. Reassess those once without the old backoff.
   const recheckLegacyValidation=!pr.localValidation && /^pre-commit 未通过 · /.test(detail) &&
