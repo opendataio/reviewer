@@ -116,7 +116,7 @@ async function controlRequest(action,input) {
 
 function messageFor(action, error) {
   if (error.code === 'ERR_MODULE_NOT_FOUND') return 'Install the MongoDB driver with npm ci before using MongoDB storage.';
-  if (action === 'commit') return 'MongoDB state write was not confirmed. Restart Reviewer to reload it.';
+  if (action === 'commit') return 'MongoDB state write was not confirmed. Reconnecting automatically.';
   if (error.code === 18 || error.code === 13 || error.code === 8000)
     return 'MongoDB authentication or authorization failed. Check the database user and access to reviewer.records.';
   if ([85, 86, 11000].includes(error.code))

@@ -114,7 +114,7 @@ export function transaction(write) {
     return result;
   } catch (error) {
     if (committingMongo)
-      storageError = mongo.failure() ?? Error('MongoDB state could not be confirmed. Restart Reviewer to reload it.');
+      storageError = mongo.failure() ?? Object.assign(Error('MongoDB state could not be confirmed. Reconnecting automatically.'),{code:'REVIEWER_STORAGE_UNAVAILABLE'});
     if (db.isTransaction) db.exec('ROLLBACK');
     throw storageError ?? error;
   } finally {

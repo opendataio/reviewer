@@ -23,7 +23,7 @@ async function availablePort() {
 }
 
 test('SQLite default and MongoDB persistence, ordering, rollback, and failed writes', {
-  skip:!mongod && 'Set REVIEWER_TEST_MONGOD to an installed mongod executable', timeout:90_000,
+  skip:!mongod && 'Set REVIEWER_TEST_MONGOD to an installed mongod executable', timeout:180_000,
 }, async () => {
   const {MongoClient} = await import('mongodb');
   const temporary = await mkdtemp(join(tmpdir(), 'reviewer-mongo-'));
@@ -36,11 +36,12 @@ test('SQLite default and MongoDB persistence, ordering, rollback, and failed wri
   const port = await availablePort();
   const host = '127.0.0.1:'+port;
   const uri = 'mongodb://'+host+'/?replicaSet=reviewer-test';
-  const daemon = spawn(mongod, [
+  const daemonArgs = [
     '--dbpath', data, '--port', String(port), '--bind_ip', '127.0.0.1',
     '--replSet', 'reviewer-test', '--logpath', join(temporary, 'mongod.log'),
-  ], {stdio:'ignore'});
-  const daemonExit = once(daemon, 'exit');
+  ];
+  let daemon = spawn(mongod, daemonArgs, {stdio:'ignore'});
+  let daemonExit = once(daemon, 'exit');
   let client;
   let app;
   let appExit;
@@ -115,7 +116,7 @@ test('SQLite default and MongoDB persistence, ordering, rollback, and failed wri
         put('rejected','id',{n:9});
       }), /write was not confirmed/);
       assert.ok(storageFailure());
-      assert.throws(() => list('fixture'), /Restart Reviewer/);
+      assert.throws(() => list('fixture'), /Reconnecting automatically/);
     `, atlas);
     assert.equal(await records.countDocuments({bucket:'fixture',id:'partial'}), 0);
     assert.equal(await records.countDocuments({bucket:'rejected'}), 0);
@@ -136,7 +137,7 @@ test('SQLite default and MongoDB persistence, ordering, rollback, and failed wri
     }});
     adminExit=once(adminApp,'exit');
     async function until(check) {
-      for (let attempt=0;attempt<120;attempt++) {
+      for (let attempt=0;attempt<900;attempt++) {
         const result=await check();
         if (result) return result;
         await sleep(100);
@@ -348,6 +349,48 @@ process.stdin.once('end',()=>console.log(JSON.stringify({
     assert.equal((await changeTheme()).status, 503);
     assert.equal((await fetch(base+'/health')).status, 503);
     assert.equal((await fetch(base+'/api/state')).status, 503);
+    await client.db('reviewer').command({collMod:'records', validator:{}});
+    const recovered=await until(async()=>{
+      const response=await fetch(base+'/health').catch(()=>null);
+      if(!response?.ok) return false;
+      const value=await response.json();
+      return value.pid!==health.pid?value:false;
+    });
+    assert.equal(recovered.mode,'reviewer');
+    assert.equal(app.exitCode,null,'supervisor stays alive');
+    const durableBefore=await records.find().sort({sequence:1}).toArray();
+    const restored=await stateAt(base);
+    assert.equal(restored.config.dailyLimit,6);
+    assert.equal(restored.pullRequests.find(pr=>pr.id===id).phase,'paused');
+    assert.equal(restored.drafts[id].state,'sent');
+    // Lose the actual database, including existing connections, then trigger a
+    // synchronous write timeout. Restore the same database without touching app.
+    daemon.kill();
+    await daemonExit;
+    const interrupted=await fetch(base+'/api/preferences',{method:'POST',headers:{
+      'Content-Type':'application/json','X-Reviewer-Token':restored.nonce,
+    },body:JSON.stringify({theme:'light'})}).catch(()=>null);
+    assert.ok(!interrupted || interrupted.status===503);
+    await sleep(1500);
+    assert.equal(app.exitCode,null);
+    daemon=spawn(mongod,daemonArgs,{stdio:'ignore'});
+    daemonExit=once(daemon,'exit');
+    const reconnected=await until(async()=>{
+      const response=await fetch(base+'/health').catch(()=>null);
+      if(!response?.ok) return false;
+      const value=await response.json();
+      return value.pid!==recovered.pid?value:false;
+    });
+    assert.equal(reconnected.mode,'reviewer');
+    assert.equal(app.exitCode,null,'network recovery does not require restarting supervisor');
+    assert.deepEqual(await records.find().sort({sequence:1}).toArray(),durableBefore,
+      'unconfirmed preference write and sent review are not replayed');
+    const fresh=await stateAt(base);
+    assert.equal(fresh.config.dailyLimit,6);
+    assert.equal(fresh.drafts[id].state,'sent');
+    assert.equal(fresh.workerOnline,true);
+    await assert.rejects(readFile(unexpectedGithub),{code:'ENOENT'});
+
   } catch (error) {
     if (daemon.exitCode!==null) {
       const log = await readFile(join(temporary, 'mongod.log'), 'utf8').catch(()=>'');
