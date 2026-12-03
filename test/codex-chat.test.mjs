@@ -45,6 +45,14 @@ const fs=require('node:fs');let text='';process.stdin.on('data',s=>text+=s);proc
       await send('independent',false);await nextLocalChat();
       calls=readFileSync(process.env.REVIEWER_STATE+'/calls','utf8').trim().split('\\n').map(JSON.parse);
       assert.deepEqual(calls.at(-1).data.previous,[]);
+      const override={id:randomUUID(),text:'override',context:false,mode:'task',provider:'codex',model:'chosen',effort:'high'};
+      await submitChat(override);
+      await assert.rejects(submitChat({...override,effort:'medium'}),/编号/);
+      await nextLocalChat();
+      calls=readFileSync(process.env.REVIEWER_STATE+'/calls','utf8').trim().split('\\n').map(JSON.parse);
+      assert.ok(calls.at(-1).args.includes('chosen'));
+      assert.ok(calls.at(-1).args.includes('model_reasoning_effort="high"'));
+      assert.equal((await chatHistory())[0].effort,'high');
       await send('failure');await nextLocalChat();
       assert.equal((await chatHistory())[0].status,'failed');
 

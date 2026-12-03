@@ -109,7 +109,15 @@ let prompt='';process.stdin.on('data',s=>prompt+=s);process.stdin.on('end',()=>{
       assert.equal(taskAgentCapabilities(env).find(row=>row.id===provider).available,true);
     }
     assert.throws(()=>taskInvocation('missing',{workspace:root,output:'unused',prompt:'task'}),/未配置/);
-    assert.throws(()=>taskInvocation('doubao',{workspace:root,output:'unused',prompt:'task',model:'codex-model'}),/默认模型/);
+    const options={workspace:root,output:'unused',prompt:'task',model:'custom-local:fixture',effort:'high'};
+    const doubao=taskInvocation('doubao',options);
+    assert.deepEqual(doubao.args,['--model','custom-local:fixture','--effort','high','-p','-']);
+    assert.equal(doubao.stdin,'task');
+    for (const provider of ['workbuddy','claude']) {
+      assert.deepEqual(taskInvocation(provider,options).args.slice(-4),['--model','custom-local:fixture','--effort','high']);
+    }
+    const codex=taskInvocation('codex',{...options,model:'',effort:'',settings:{codexModel:'old-model',reasoningEffort:'medium'}});
+    assert.ok(!codex.args.includes('--model') && !codex.args.some(arg=>arg.startsWith('model_reasoning_effort=')));
     assert.equal(taskAgentCapabilities({...process.env,REVIEWER_CLAUDE_BIN:'/missing/claude'}).find(row=>row.id==='claude').available,false);
     const fail=join(root,'failure');
     await writeFile(fail,`#!${process.execPath}\nprocess.stdin.resume();process.stdin.on('end',()=>console.log(JSON.stringify({type:'result',is_error:true,result:'Please log in'})));\n`,{mode:0o700});

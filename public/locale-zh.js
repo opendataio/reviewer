@@ -1,4 +1,9 @@
 export const messages = {
+  "taskOptions.followSettings": "跟随 Reviewer 设置",
+  "taskOptions.arkUsesCLI": "火山方舟用于 PR 审查。AI 任务使用执行器上的豆包 CLI。",
+  "taskOptionsUpdateWorker": "更新执行器后，即可为单次任务选择模型和思考深度。",
+  "taskModelUnavailable": "此任务执行工具无法使用所选模型。",
+  "taskEffortUnavailable": "此任务执行工具或模型不支持所选思考深度。",
   "doubaoReviewInvalidOutput": "豆包 CLI 未返回有效的结构化审查结果。",
   "doubaoReviewToolRequest": "豆包在纯文本审查中尝试调用工具，本次审查已终止。",
   "doubaoReviewUnavailable": "豆包 CLI 未能启动审查会话。请在应用连接中检查登录。",

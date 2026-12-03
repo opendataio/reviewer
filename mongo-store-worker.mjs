@@ -1,3 +1,4 @@
+import {sameChatRequest} from './task-agents.mjs';
 import {mongoRetention} from './mongo-retention.mjs';
 import { instanceOfflineAfter, instanceRetention, instanceCleanupIDs } from './instance-policy.mjs';
 import { workerData } from 'node:worker_threads';
@@ -109,7 +110,7 @@ async function controlRequest(action,input) {
   }
   if (action==='chat-enqueue') {
     const existing=await commands.findOne({_id:input.id});
-    if (existing && (existing.action!=='codex-chat-run' || (existing.input?.provider || 'codex')!==(input.provider || 'codex') || existing.input?.text!==input.text || existing.input?.context!==input.context || existing.input?.mode!==input.mode || existing.input?.directory!==input.directory || existing.input?.timeoutMinutes!==input.timeoutMinutes || existing.input?.model!==input.model))
+    if (existing && (existing.action!=='codex-chat-run' || !sameChatRequest(existing.input,input)))
       throw Object.assign(Error('Chat request conflict'),{chatError:'请求编号已被使用'});
     if (!existing) {
       await retention.admit(Buffer.byteLength(JSON.stringify(input)));
@@ -119,7 +120,7 @@ async function controlRequest(action,input) {
         await commands.updateOne({_id:input.id},{$setOnInsert:{action:'codex-chat-run',input,priority:false,status:'pending',createdAt:new Date()}},{upsert:true});
       } catch(error) {if(error.code!==11000) throw error;}
       const admitted=await commands.findOne({_id:input.id});
-      if ((admitted.input.provider || 'codex')!==(input.provider || 'codex') || admitted.input.text!==input.text || admitted.input.context!==input.context || admitted.input.mode!==input.mode || admitted.input.directory!==input.directory || admitted.input.timeoutMinutes!==input.timeoutMinutes || admitted.input.model!==input.model) throw Object.assign(Error('Chat request conflict'),{chatError:'请求编号已被使用'});
+      if (admitted?.action!=='codex-chat-run' || !sameChatRequest(admitted.input,input)) throw Object.assign(Error('Chat request conflict'),{chatError:'请求编号已被使用'});
     }
     await trimChat();
     return {chatId:input.id};
@@ -127,7 +128,7 @@ async function controlRequest(action,input) {
   if (action==='chat-history') {
     const runtime=await control.findOne({_id:'worker'});
     const rows=await commands.find({action:'codex-chat-run'}).sort({createdAt:-1,_id:-1}).limit(20).toArray();
-    return {messages:rows.map(row=>({id:row._id,provider:row.input?.provider || 'codex',text:row.input?.text || '',context:row.input?.context,directory:row.input?.directory,timeoutMinutes:row.input?.timeoutMinutes,cancelRequested:Boolean(row.cancelRequested),at:row.createdAt.toISOString(),
+    return {messages:rows.map(row=>({id:row._id,provider:row.input?.provider || 'codex',text:row.input?.text || '',context:row.input?.context,directory:row.input?.directory,timeoutMinutes:row.input?.timeoutMinutes,model:row.input?.model,effort:row.input?.effort,cancelRequested:Boolean(row.cancelRequested),at:row.createdAt.toISOString(),
       status:row.status==='running' && runtime?.worker!==row.worker && runtime?.seenAt>row.startedAt?'interrupted':row.status,
       ...row.result,reply:row.result?.reply || row.progress?.reply,progress:row.progress,error:row.error || row.result?.error}))};
   }

@@ -646,27 +646,62 @@ function deploymentsPage() {
     }).join('')}</div>`;
 
 }
-let chatMessages=[],chatDraft='',chatContext=true,chatRequestId,chatLoading=false,chatSending=false,chatDirectory='',chatTimeout=60,chatModel='',chatProvider='codex';
+let chatMessages=[],chatDraft='',chatContext=true,chatRequestId,chatLoading=false,chatSending=false,chatDirectory='',chatTimeout=60,chatModel,chatEffort,chatProvider='';
 const chatStatus={pending:uiCopy("ui.waiting-for-worker"),running:uiCopy("ui.ai-is-executing"),done:uiCopy("ui.execution-finished"),failed:uiCopy("ui.execution-failed"),interrupted:uiCopy("ui.interrupted"),cancelled:uiCopy("ui.cancelled")};
+function chatModelSelection() {
+  const provider=chatProvider || state.configuredTaskAgent || 'codex';
+  const agent=state.taskAgents?.find(item=>item.id===provider);
+  const model=chatModel ?? agent?.defaults?.model ?? '';
+  const choice=agent?.models?.find(item=>item.id===model);
+  const efforts=choice?.efforts || [];
+  const savedEffort=model===agent?.defaults?.model?agent.defaults.effort:'';
+  const requested=chatEffort ?? savedEffort;
+  const effort=efforts.includes(requested) || (!choice && requested===savedEffort)?requested:'';
+  return {provider,agent,model,effort,efforts};
+}
+
+function chatModelFields({agent,model,effort,efforts}) {
+  if (!agent?.modelOptions) {
+    return agent?`<p class="description">${uiCopy('taskOptionsUpdateWorker')}</p>`:'';
+  }
+  if (!agent.acceptsModel) return '';
+  const models=agent.models || [];
+  return `<label>${uiCopy('ui.task-model')}${models.length?`<select name="model">
+    <option value="">${uiCopy('settings.model.providerDefault')}</option>
+    ${model && !models.some(item=>item.id===model)?`<option value="${escape(model)}" selected>${escape(model)}</option>`:''}
+    ${models.filter(item=>item.id!=='default').map(item=>`<option value="${escape(item.id)}" ${item.id===model?'selected':''}>${escape(item.name || item.id)}</option>`).join('')}
+    </select>`:`<input name="model" maxlength="120" value="${escape(model)}" placeholder="${uiCopy('settings.model.providerDefault')}">`}</label>
+    ${efforts.length?`<label>${uiCopy('ui.reasoning-effort')}<select name="effort">
+    <option value="">${uiCopy('settings.model.providerDefault')}</option>
+    ${effortOptions({efforts},effort)}</select></label>`:''}`;
+}
+
 function codexChatPage() {
+  const selection=chatModelSelection();
+  const configured=state.taskAgents?.find(agent=>agent.id===(state.configuredTaskAgent || 'codex'));
   return hero(uiCopy("ui.ai-tasks"),uiCopy("ui.send-tasks-through-mongodb-to-an-ai-agent-on"))+
     `<section class="panel"><form class="form codex-chat-form" data-form="codex-chat">
-      <label>${uiCopy("ui.ai-agent")}<select name="provider">${(state.taskAgents?.length?state.taskAgents:[{id:'codex',label:'Codex',available:false},{id:'claude',label:'Claude Code',available:false},{id:'doubao',label:'Doubao CLI',available:false},{id:'workbuddy',label:'WorkBuddy Code',available:false}]).map(agent=>`<option value="${escape(agent.id)}" ${chatProvider===agent.id?'selected':''} ${!agent.available?'disabled':''}>${escape(agent.label)}${agent.available?'':uiCopy("ui.not-installed-or-configured-on-worker")}</option>`).join('')}</select></label>
+      <label>${uiCopy("ui.ai-agent")}<select name="provider">
+      <option value="">${uiCopy('taskOptions.followSettings')}${configured?' · '+escape(configured.label):''}</option>
+      ${(state.taskAgents || []).map(agent=>`<option value="${escape(agent.id)}" ${chatProvider===agent.id?'selected':''} ${!agent.available?'disabled':''}>${escape(agent.label)}${agent.available?'':uiCopy("ui.not-installed-or-configured-on-worker")}</option>`).join('')}</select></label>
+      ${chatModelFields(selection)}
+      ${state.config.provider==='doubao' && !chatProvider?`<p class="description">${uiCopy('taskOptions.arkUsesCLI')}</p>`:''}
       <p class="description">${uiCopy("ui.available-means-the-worker-found-the-executable-sign-in")}</p>
       <label>${uiCopy("ui.task-instruction")}<textarea name="message" maxlength="16000" rows="5" required placeholder="${uiCopy("ui.describe-the-task-to-execute-on-the-worker")}">${escape(chatDraft)}</textarea></label>
       <label>${uiCopy("ui.worker-directory-optional")}<input name="directory" value="${escape(chatDirectory)}" maxlength="2000" placeholder="${uiCopy("ui.leave-empty-for-a-separate-task-workspace")}"></label>
-      <label>${uiCopy("ui.task-model")}<input name="model" list="task-models" value="${escape(chatModel)}" maxlength="80" placeholder="${chatProvider==='codex'?uiCopy("ui.use-reviewer-settings")+escape(state.config.codexModel || 'default'):uiCopy("ui.leave-blank-to-use-the-agent-s-default-model")}"><datalist id="task-models">${(chatProvider==='codex'?state.codexModels || []:[]).map(model=>`<option value="${escape(model.id)}">${escape(model.name || model.id)}</option>`).join('')}</datalist></label>
+
       <label>${uiCopy("ui.timeout-minutes")}<input name="timeoutMinutes" type="number" min="1" max="1440" value="${chatTimeout}" required></label>
       <label class="checkbox-label"><input type="checkbox" name="context" ${chatContext?'checked':''}> ${uiCopy("ui.include-recent-conversation")}</label>
       <p class="description">${uiCopy("ui.the-selected-ai-agent-executes-with-the-worker-user")}</p>
       ${state.aiTasksSupported===false?`<p class="notice">${uiCopy("ui.the-worker-version-does-not-support-ai-tasks-update")}</p>`:!state.workerOnline?`<p class="notice">${uiCopy("ui.the-worker-is-offline-sent-messages-will-be-queued")}</p>`:''}
-      <div class="actions"><button type="submit" class="button primary" ${chatSending || state.aiTasksSupported===false?'disabled':''}>${uiCopy("ui.send-to-worker")}</button>${action(uiCopy("ui.refresh-chat"),'codex-chat-refresh','','ghost')}</div>
+      <div class="actions"><button type="submit" class="button primary" ${chatSending || state.aiTasksSupported===false || !selection.agent?.available?'disabled':''}>${uiCopy("ui.send-to-worker")}</button>${action(uiCopy("ui.refresh-chat"),'codex-chat-refresh','','ghost')}</div>
       <p role="status" data-chat-notice></p>
     </form></section><section class="panel"><div class="panel-heading"><h2>${uiCopy("ui.latest-20-tasks")}</h2></div><div data-chat-history aria-live="polite">${chatHistoryMarkup()}</div></section>`;
 }
 function chatHistoryMarkup() {
   return chatMessages.length?chatMessages.map(row=>`<article class="codex-chat-message" data-chat-id="${escape(row.id)}">
     <header><time>${when(row.at)}</time> <span class="chip">${escape(row.agent || row.progress?.agent || row.provider || 'Codex')}</span> <span class="chip ${row.status==='failed' || row.status==='interrupted'?'error':row.status==='done'?'approved':'checking'}">${chatStatus[row.status] || uiCopy("ui.waiting-for-worker")}</span></header>
+    ${row.model && row.model!=='default'?`<p class="description" data-no-translate>${escape(row.model)}${row.effort?' · '+escape(row.effort):''}</p>`:''}
     <h3>${uiCopy("ui.you")}</h3><pre data-no-translate>${escape(row.text)}</pre>
     ${row.reply?`<h3>${escape(row.agent || row.progress?.agent || ({codex:'Codex',claude:'Claude Code',doubao:'Doubao CLI',workbuddy:'WorkBuddy Code'}[row.provider || 'codex']) || row.provider)}</h3><pre data-no-translate>${escape(row.reply)}</pre>`:''}
     ${row.workspace || row.progress?.workspace?`<p class="description">${uiCopy("ui.worker-directory")} <code>${escape(row.workspace || row.progress.workspace)}</code></p>`:''}
@@ -2345,13 +2380,27 @@ content.addEventListener('input',event=>{
   if (!event.target.closest('[data-form=codex-chat]')) return;
   if (event.target.name==='message') chatDraft=event.target.value;
   if (event.target.name==='model') chatModel=event.target.value;
+  if (event.target.name==='effort') chatEffort=event.target.value;
   if (event.target.name==='directory') chatDirectory=event.target.value;
   if (event.target.name==='timeoutMinutes') chatTimeout=Number(event.target.value);
   if (event.target.name==='context') chatContext=event.target.checked;
   chatRequestId=undefined;
 });
 content.addEventListener('change',event=>{
-  if(event.target.name==='provider' && event.target.closest('[data-form=codex-chat]')) {chatProvider=event.target.value;chatModel='';chatRequestId=undefined;render();}
+  if(event.target.closest('[data-form=codex-chat]')) {
+    if (event.target.name==='provider') {
+      chatProvider=event.target.value;
+      chatModel=chatEffort=undefined;
+      chatRequestId=undefined;
+      render();
+    }
+    if (event.target.name==='model' && event.target.tagName==='SELECT') {
+      chatModel=event.target.value;
+      chatEffort=undefined;
+      chatRequestId=undefined;
+      render();
+    }
+  }
   if(event.target.matches('[data-storage-id]')) {if(event.target.checked) selectedStorage.add(event.target.dataset.storageId);else selectedStorage.delete(event.target.dataset.storageId);}
   if(event.target.matches('[data-storage-source]')) {
     const value=event.target.value;storageSource=value.startsWith('records:')?'records':value;
@@ -2376,14 +2425,22 @@ document.addEventListener('submit',async event => {
     chatRequestId ??= crypto.randomUUID();
     chatSending=true;button.disabled=true;
     try {
-      await request('ai-task-send',{id:chatRequestId,text,context,provider:chatProvider,mode:'task',directory:form.elements.directory.value,timeoutMinutes:Number(form.elements.timeoutMinutes.value),model:form.elements.model.value});
+      const {provider,model,effort,agent}=chatModelSelection();
+      await request('ai-task-send',{id:chatRequestId,text,context,provider,mode:'task',
+        directory:form.elements.directory.value,timeoutMinutes:Number(form.elements.timeoutMinutes.value),
+        ...(agent?.modelOptions?{model,effort}:{})});
       if (chatDraft===text) {chatDraft='';form.elements.message.value='';}
       chatRequestId=undefined;
+      chatProvider='';chatModel=chatEffort=undefined;
       toast(uiCopy("ui.task-saved-waiting-for-the-worker-to-execute"));
-      await loadCodexChat();
+      render();
     } catch(error) {
-      const notice=form.querySelector('[data-chat-notice]');if (notice) notice.textContent=error.message;
-    } finally {chatSending=false;button.disabled=false;}
+      const notice=form.querySelector('[data-chat-notice]');if (notice) notice.textContent=translate(error.message);
+    } finally {
+      chatSending=false;
+      const send=content.querySelector('[data-form=codex-chat] button[type=submit]');
+      if (send) send.disabled=state.aiTasksSupported===false || !chatModelSelection().agent?.available;
+    }
     return;
   }
   if (form.dataset.form==='review-day-slack') {

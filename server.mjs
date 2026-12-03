@@ -2,7 +2,7 @@ import {messages as shellCopy} from './public/locale-zh.js';
 import {connectionInstallers,installConnectionTool,installedToolPaths,addToolPaths,connectionAuthState,refreshToolAuth,refreshConnectionAuth,openConnectionLogin} from './connection-tools.mjs';
 import {reviewProviderCapabilities,reviewProviderIds,refreshReviewCatalogs} from './model.mjs';
 import {goodSecondParent,saveGoodSecondParent} from './ci-good-second.mjs';
-import {taskAgentCapabilities} from './task-agents.mjs';
+import {configuredTaskModel,taskAgentCapabilities} from './task-agents.mjs';
 import {chatHistory,submitChat,answerChat,nextLocalChat,recoverLocalChat,activeCodexChat,cancelChat} from './codex-chat.mjs';
 import {knownPR,prDetails,refreshPRChecks,savePRWatch,repairSelection,reviewOwnPR} from './pr-details.mjs';
 import {repairTrackedCI as actOnSelectedCIRepair,authorFollowThrough,authorEvidenceWait} from './author.mjs';
@@ -95,6 +95,15 @@ function connectionState() {
     buildkiteConfigured:Boolean(process.env.BUILDKITE_API_TOKEN),slackMembers:process.env.SLACK_USER_IDS || '',
     doubao:Boolean(runtime.doubaoEndpoint && process.env.ARK_API_KEY && process.env.ARK_MODEL)};
 }
+function taskModelContext(config,worker) {
+  const providers=adminMode?worker?.reviewProviders || []:reviewProviderCapabilities();
+  const agents=adminMode?worker?.taskAgents || []:taskAgentCapabilities();
+  const configured=config.provider==='doubao-cli' || config.provider==='doubao'?'doubao':config.provider || 'codex';
+  return {configured,agents:agents.map(agent=>({
+    ...agent,models:agent.acceptsModel?providers.find(provider=>provider.id===(agent.id==='doubao'?'doubao-cli':agent.id))?.models || []:[],
+    defaults:agent.acceptsModel?configuredTaskModel(agent.id,config):{model:'',effort:''},
+  }))};
+}
 function snapshot(deployments) {
   const config = settings();
   const worker=adminMode?sharedRuntime():null;
@@ -125,6 +134,7 @@ function snapshot(deployments) {
     const publishRetry=authorView.running===pr.id?null:authorPublishRetry({...pr,phase},mode);
     return {...pr,phase,attention,awaitingEvidence:authorEvidenceWait({...pr,phase}),followThroughStatus:authorFollowThrough({...pr,phase},mode),retryingFetch,patchStatus,validationStatus,publishRetry,candidate:pr.candidate && {...pr.candidate,directory:undefined},workspace:undefined};
   });
+  const tasks=taskModelContext(config,worker);
   const budget=worker?.budget ?? quota();
   const {scheduled,deferred,retrying}=reviewQueue(budget);
   return { nonce, config, configBackup:backupSettings(), codexModels:worker?.codexModels ?? codexModels,
@@ -132,7 +142,7 @@ function snapshot(deployments) {
     version, storageTarget, mode:serviceMode, trackingPaused:trackingPaused(), deployments,
     aiTasksSupported:!adminMode || Boolean(worker?.taskAgents?.length),
     reviewProviders:adminMode?worker?.reviewProviders ?? null:reviewProviderCapabilities(),
-    taskAgents:adminMode?worker?.taskAgents || []:taskAgentCapabilities(),
+    taskAgents:tasks.agents,configuredTaskAgent:tasks.configured,
     databaseUsage:adminMode?worker?.databaseUsage || null:databaseUsage,
     workerOnline:adminMode?adminWorkerOnline():true,codexChatRunning:adminMode?worker?.codexChatRunning || null:activeCodexChat(),
     updateLog:{history:release?.history || [],repository:release?.repository ?? null}, status:worker?.status ?? status,
@@ -605,8 +615,20 @@ async function handleRequest(req, res, remote) {
     if (action==='codex-chat-cancel') return send(res,200,await cancelChat(input.id));
     if (action==='codex-chat-history') return send(res,200,{messages:await chatHistory()});
     if (action==='codex-chat-send') {
-      if(adminMode && !sharedRuntime()?.taskAgents?.length) throw Error('当前 Worker 版本不支持 AI 任务，请先更新执行器；管理员端无需切换角色');
-      if(input.provider && input.provider!=='codex' && !(adminMode?sharedRuntime()?.taskAgents:taskAgentCapabilities())?.some(agent=>agent.id===input.provider && agent.available)) throw Error('Worker 未安装所选工具或尚未更新，请先更新 Worker 并完成工具登录');
+      const tasks=taskModelContext(settings(),adminMode?sharedRuntime():null);
+      if (adminMode && !tasks.agents.length) throw Error('当前 Worker 版本不支持 AI 任务，请先更新执行器；管理员端无需切换角色');
+      const agent=tasks.agents.find(item=>item.id===(input.provider || 'codex'));
+      if (!agent?.available && (input.effort!==undefined || input.provider && input.provider!=='codex'))
+        throw Error('Worker 未安装所选工具或尚未更新，请先更新 Worker 并完成工具登录');
+      if (input.effort!==undefined) {
+        if (!agent?.modelOptions) throw Error('taskOptionsUpdateWorker');
+        const choice=agent.models.find(model=>model.id===input.model);
+        if (input.model && (!agent.acceptsModel || (agent.models.length && !choice && input.model!==agent.defaults.model)))
+          throw Error('taskModelUnavailable');
+        if (input.effort && (!agent.acceptsEffort || !(choice?.efforts.includes(input.effort) ||
+            (!choice && input.model===agent.defaults.model && input.effort===agent.defaults.effort))))
+          throw Error('taskEffortUnavailable');
+      }
       const result=await submitChat(input);
       if (!adminMode) void nextLocalChat().catch(error=>console.error('AI task:',error.message));
       return send(res,202,result);

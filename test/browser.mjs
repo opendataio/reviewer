@@ -689,6 +689,18 @@ lines.on('line',line=>{
   assert.equal(await evaluate("document.querySelector('[data-chat-id] pre').textContent"),'<img src=x onerror="window.chatXSS=1">');
   assert.equal(await evaluate("document.querySelectorAll('[data-chat-history] img,[data-chat-history] script').length"),0);
   assert.equal(await evaluate("Boolean(window.chatXSS)"),false);
+  assert.equal(await evaluate("document.querySelector('[data-form=codex-chat] [name=provider]').value"),'');
+  assert.match(await evaluate("document.querySelector('[data-form=codex-chat] [name=provider]').selectedOptions[0].textContent"),/Follow Reviewer settings/);
+  const changeTaskOption=(name,value)=>evaluate(`(()=>{
+    const field=document.querySelector('[data-form=codex-chat] [name='+${JSON.stringify(name)}+']');
+    field.value=${JSON.stringify(value)};
+    field.dispatchEvent(new Event('input',{bubbles:true}));
+    field.dispatchEvent(new Event('change',{bubbles:true}));
+  })()`);
+  await changeTaskOption('provider','workbuddy');
+  await changeTaskOption('model','buddy-two');
+  assert.deepEqual(await evaluate("Array.from(document.querySelector('[data-form=codex-chat] [name=effort]').options,o=>o.value)"),['','low','max']);
+  await changeTaskOption('effort','max');
   await evaluate(`(() => {
     const form=document.querySelector('[data-form=codex-chat]');
     form.elements.message.value='A multiline message\\n第二行';form.elements.message.dispatchEvent(new Event('input',{bubbles:true}));
@@ -702,6 +714,9 @@ lines.on('line',line=>{
   assert.equal(await evaluate("window.chatCalls[1].context"),false);
   assert.equal(await evaluate("window.chatCalls[1].mode"),'task');
   assert.equal(await evaluate("window.chatCalls[1].timeoutMinutes"),60);
+  assert.deepEqual(await evaluate("(({provider,model,effort})=>({provider,model,effort}))(window.chatCalls[1])"),
+    {provider:'workbuddy',model:'buddy-two',effort:'max'});
+  assert.equal(await evaluate("document.querySelector('[data-form=codex-chat] [name=provider]').value"),'');
   assert.equal(await evaluate("document.querySelector('[data-form=codex-chat] textarea').value"),'');
   await until(()=>evaluate("document.querySelector('[data-chat-id] header .chip:last-child').textContent==='Waiting for worker'"));
   await evaluate("window.chatFixture[0].status='running';document.querySelector('[data-action=codex-chat-refresh]').click()");

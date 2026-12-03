@@ -1,4 +1,9 @@
 export const messages = {
+  "taskOptions.followSettings": "Follow Reviewer settings",
+  "taskOptions.arkUsesCLI": "Volcano Ark is a review API. AI tasks use the Doubao CLI on the worker.",
+  "taskOptionsUpdateWorker": "Update the worker to set a model or reasoning effort for individual tasks.",
+  "taskModelUnavailable": "The selected model is unavailable for this task agent.",
+  "taskEffortUnavailable": "This task agent or model does not support the selected reasoning effort.",
   "doubaoReviewInvalidOutput": "Doubao CLI did not return a valid structured review.",
   "doubaoReviewToolRequest": "Doubao attempted to use a tool during a text-only review.",
   "doubaoReviewUnavailable": "Doubao CLI could not start a review session. Verify sign-in from App connections.",

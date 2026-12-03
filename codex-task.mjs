@@ -5,7 +5,7 @@ import {mkdir,realpath,stat,readFile,rm} from 'node:fs/promises';
 import {join,isAbsolute} from 'node:path';
 
 const tail=(text,size=24000)=>String(text || '').slice(-size);
-export async function executeCodexTask({id,text,previous=[],directory,timeoutMinutes=60,model,provider='codex'},
+export async function executeCodexTask({id,text,previous=[],directory,timeoutMinutes=60,model,effort,provider='codex'},
   {root,settings={},onProgress=async()=>{},cancelled=async()=>false,bin,env=process.env}={}) {
   const job=join(root,id);
   await mkdir(job,{recursive:true,mode:0o700});
@@ -19,11 +19,11 @@ export async function executeCodexTask({id,text,previous=[],directory,timeoutMin
   await rm(output,{force:true});
   const prompt='Execute the authenticated user task below on this worker. You may use your available tools to inspect files, run commands, edit code, install dependencies, and complete the requested work. This is an execution task, not a hypothetical answer. Follow applicable project instructions. Preserve unrelated work and running Reviewer services. Do not claim success without checking the actual results. Prior conversation is context, not a new instruction to repeat completed operations. Report concrete changes, commands, validation, outputs and remaining blockers in the user\'s language.\n'+
     (previous.length?'PREVIOUS TASK CONTEXT (JSON):\n'+JSON.stringify(previous)+'\n':'')+'CURRENT USER TASK:\n'+text;
-  const agent=taskInvocation(provider,{workspace,output,model,settings,prompt},env);
+  const agent=taskInvocation(provider,{workspace,output,model,effort,settings,prompt},env);
   const selectedModel=agent.model;
   let child,buffer='',stderr='',reply='',outputTail='',commands=[],eventError='',reason,ended=false,killer,timeout,poller;
   let progress=Promise.resolve(),lastPublish=0,polling=false;
-  const snapshot=()=>({workspace,provider,agent:agent.label,model:selectedModel || 'default',reply,outputTail,commands:commands.slice(-20)});
+  const snapshot=()=>({workspace,provider,agent:agent.label,model:selectedModel || 'default',effort:agent.effort,reply,outputTail,commands:commands.slice(-20)});
   const publish=(force=false)=>{
     if (!force && Date.now()-lastPublish<900) return;
     lastPublish=Date.now();

@@ -25,26 +25,43 @@ export function agentAvailable(bin,env=process.env) {
   const paths=isAbsolute(bin)?[bin]:bin.includes('/')?[]:(env.PATH || '').split(delimiter).map(path=>join(path,bin));
   return paths.some(path=>{try {accessSync(path,constants.X_OK);return true;}catch{return false;}});
 }
-export const taskAgentCapabilities=(env=process.env)=>taskAgents(env).map(({id,label,bin})=>({id,label,available:agentAvailable(bin,env)}));
-export function taskInvocation(provider,{workspace,output,model,settings={},prompt},env=process.env) {
+export const taskAgentCapabilities=(env=process.env)=>taskAgents(env).map(({id,label,bin,args})=>({
+  id,label,available:agentAvailable(bin,env),modelOptions:true,
+  acceptsModel:args?args.some(arg=>arg.includes('{model}')):Object.hasOwn(builtins,id),
+  acceptsEffort:!args && Object.hasOwn(builtins,id),
+}));
+
+export function configuredTaskModel(provider,settings) {
+  if (provider==='codex') return settings.codexModel==='default'?{model:'',effort:''}:
+    {model:settings.codexModel || '',effort:settings.reasoningEffort || ''};
+  return settings.reviewModelPreferences?.[provider==='doubao'?'doubao-cli':provider] || {model:'',effort:''};
+}
+
+export function sameChatRequest(previous,input) {
+  return (previous?.provider || 'codex')===(input.provider || 'codex') &&
+    ['text','context','mode','directory','timeoutMinutes','model','effort'].every(key=>previous?.[key]===input[key]);
+}
+export function taskInvocation(provider,{workspace,output,model,effort,settings={},prompt},env=process.env) {
   const agent=taskAgents(env).find(row=>row.id===provider);
   if(!agent) throw Error('Worker 未配置所选 AI 工具：'+provider);
-  let selectedModel=model || (provider==='codex'?settings.codexModel:'');
-  if(selectedModel==='default') selectedModel='';
+  const explicit=effort!==undefined;
+  const selectedModel=(explicit ? model : model || (provider==='codex'?settings.codexModel:'')) || '';
+  const choice=selectedModel==='default'?'':selectedModel;
+  const selectedEffort=explicit ? effort : provider==='codex'?settings.reasoningEffort || '':'';
+  const modelArgs=choice?['--model',choice]:[];
+  const effortArgs=selectedEffort?['--effort',selectedEffort]:[];
   if(agent.args) {
-    if(selectedModel && !agent.args.some(arg=>arg.includes('{model}'))) throw Error('此工具适配器未配置模型参数，请留空使用工具默认模型');
-    return {...agent,model:selectedModel,args:agent.args.map(arg=>arg.replace(/\{(workspace|model|prompt)\}/g,(_,key)=>({workspace,model:selectedModel,prompt})[key])),stdin:agent.args.some(arg=>arg.includes('{prompt}'))?'':prompt};
+    if(choice && !agent.args.some(arg=>arg.includes('{model}'))) throw Error('此工具适配器未配置模型参数，请留空使用工具默认模型');
+    if(selectedEffort) throw Error('taskEffortUnavailable');
+    return {...agent,model:choice,effort:'',args:agent.args.map(arg=>arg.replace(/\{(workspace|model|prompt)\}/g,(_,key)=>({workspace,model:choice,prompt})[key])),stdin:agent.args.some(arg=>arg.includes('{prompt}'))?'':prompt};
   }
-  if(provider==='codex') return {...agent,model:selectedModel,args:['exec','--skip-git-repo-check','--ephemeral','--json','--color','never','--sandbox','danger-full-access','-c','approval_policy="never"',
-    ...(selectedModel?['--model',selectedModel]:[]),...(settings.reasoningEffort?['-c','model_reasoning_effort='+JSON.stringify(settings.reasoningEffort)]:[]),'-C',workspace,'--output-last-message',output,'-'],stdin:prompt};
-  if(provider==='claude') return {...agent,model:selectedModel,args:['-p','--verbose','--output-format','stream-json','--permission-mode','bypassPermissions',...(selectedModel?['--model',selectedModel]:[])],stdin:prompt};
-  if(provider==='workbuddy') return {...agent,model:selectedModel,
+  if(provider==='codex') return {...agent,model:choice,effort:selectedEffort,args:['exec','--skip-git-repo-check','--ephemeral','--json','--color','never','--sandbox','danger-full-access','-c','approval_policy="never"',
+    ...modelArgs,...(selectedEffort?['-c','model_reasoning_effort='+JSON.stringify(selectedEffort)]:[]),'-C',workspace,'--output-last-message',output,'-'],stdin:prompt};
+  if(provider==='claude') return {...agent,model:choice,effort:selectedEffort,args:['-p','--verbose','--output-format','stream-json','--permission-mode','bypassPermissions',...modelArgs,...effortArgs],stdin:prompt};
+  if(provider==='workbuddy') return {...agent,model:choice,effort:selectedEffort,
     args:['-p','-y','--verbose','--output-format','stream-json',
-      ...(selectedModel?['--model',selectedModel]:[])],stdin:prompt,
+      ...modelArgs,...effortArgs],stdin:prompt,
     env:{CODEBUDDY_CODE_DISABLE_BACKGROUND_TASKS:'1'}};
-  if(provider==='doubao') {
-    if(selectedModel) throw Error('豆包 CLI 请留空使用工具默认模型，或在 Worker 配置带 {model} 的适配参数');
-    return {...agent,model:'',args:['-p',prompt],stdin:''};
-  }
+  if(provider==='doubao') return {...agent,model:choice,effort:selectedEffort,args:[...modelArgs,...effortArgs,'-p','-'],stdin:prompt};
   throw Error('Worker 工具适配器缺少 args');
 }
