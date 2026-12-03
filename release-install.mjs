@@ -17,7 +17,9 @@ const state=async(status,error)=>{
   if (current.commit===commit)
     await writeUpdateFile(directory,'release-notice',{...current,status,error});
 };
-const gitEnv={PATH:process.env.PATH,HOME:process.env.HOME,GIT_TERMINAL_PROMPT:'0'};
+const gitEnv={PATH:process.env.PATH,HOME:process.env.HOME,GIT_TERMINAL_PROMPT:'0',NODE_USE_SYSTEM_CA:'1',
+  ...(process.env.SSL_CERT_FILE?{SSL_CERT_FILE:process.env.SSL_CERT_FILE}:{}),
+  ...(process.env.NODE_EXTRA_CA_CERTS?{NODE_EXTRA_CA_CERTS:process.env.NODE_EXTRA_CA_CERTS}:{})};
 const restart=()=>run('/bin/launchctl',['kickstart','-k',launch],{timeout:20000});
 async function healthy(expected) {
   for (let i=0;i<40;i++) {
@@ -38,7 +40,7 @@ try {
   await command('git',['merge-base','--is-ancestor',previous,commit]);
   await command('git',['merge-base','--is-ancestor',commit,'origin/main']);
   await command('git',['checkout','--detach',commit]);
-  await command('npm',['ci','--ignore-scripts']);
+  await command('npm',['ci','--ignore-scripts','--prefer-offline','--no-audit','--no-fund','--fetch-retries=1']);
   await command(process.execPath,['smoke.mjs']);
   await command(process.execPath,['version.mjs']);
   const target=join(root,commit);
