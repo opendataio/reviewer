@@ -949,7 +949,7 @@ async function loadStorage() {
     const policy=source==='records'?groups.find(group=>group.bucket===bucket)?.policy:
       summary.collections.find(group=>group.collection===source)?.policy;
     const form=section.querySelector('[data-form=retention]');form.hidden=!policy;
-    form.elements.maxEntries.max=source==='records'?10000:100;
+    form.elements.maxEntries.max=source==='records'?10000:source==='ai_tasks'?20:100;
     if(policy) {form.elements.maxEntries.value=policy.maxEntries;form.elements.ttlDays.value=policy.ttlDays;form.elements.ttlDays.disabled=policy.manualExpiry;}
     section.querySelector('[data-storage-rows]').innerHTML=page.rows.map(row=>`<tr><td><input type="checkbox" data-storage-id="${escape(row.id)}" aria-label="${escape(row.id)}" ${selectedStorage.has(row.id)?'checked':''}></td>
       <td><code>${escape(row.id)}</code><div data-no-translate>${escape(row.label)}</div>${row.status?`<small>${escape(row.status)}</small>`:''}${row.pinned?`<small>${uiCopy("ui.protected-from-automatic-cleanup")}</small>`:''}</td><td>${mb(row.bytes)}</td><td>${when(row.at)}</td></tr>`).join('');
@@ -2099,7 +2099,7 @@ document.addEventListener('click', async event => {
   if (name==='ci-jira-config') { editCIJira();return; }
   if(name==='open-storage') {
     const buckets={queue:'pr',author:'own',approvals:'approval',activity:'activity',profile:'profile',identity:'identity',projects:'repositoryPolicy',failedCI:'ciOccurrence',reviewDay:'reviewDayBoard',assigned:'assignedPRs',codexChat:'codexChat'};
-    storageSource=active==='deployments'?'instances':active==='codexChat' && state.mode==='admin'?'admin_commands':'records';
+    storageSource=active==='deployments'?'instances':active==='codexChat' && state.mode==='admin'?'ai_tasks':'records';
     storageBucket=buckets[active] || storageBucket;active='storage';storageOffset=0;selectedStorage.clear();render();return;
   }
   if(name?.startsWith('storage-')) {

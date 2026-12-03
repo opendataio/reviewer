@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {policyFor,pruneIDs,day,recordBytes} from '../retention-policy.mjs';
+import {collectionPolicy,validCollectionPolicy,policyFor,pruneIDs,day,recordBytes} from '../retention-policy.mjs';
 const run=promisify(execFile),root=new URL('../',import.meta.url);
 test('every bucket has a finite cap and expiration never evicts running work or durable barriers',()=>{
   for(const bucket of ['unknownFutureBucket','pr','own','activity','prActivity','config','event','ciTriageReceipt']) {
@@ -67,4 +67,14 @@ test('quota metrics include indexes and all Atlas databases, cache queries and r
   assert.equal((await fallback.metrics()).scope,'database');assert.equal((await fallback.metrics()).usedBytes,150);
   const missing=mongoRetention({database:{command:async()=>{throw Error('permission denied');}}});
   const unknown=await missing.metrics();assert.equal(unknown.available,false);assert.equal(unknown.usedBytes,undefined);
+});
+
+
+test('MongoDB collection retention keeps finite caps and configurable TTL',()=>{
+  assert.deepEqual(collectionPolicy('instances'),{maxEntries:100,ttlDays:2});
+  assert.deepEqual(collectionPolicy('ai_tasks'),{maxEntries:20,ttlDays:30});
+  assert.deepEqual(validCollectionPolicy({collection:'admin_commands',maxEntries:30,ttlDays:0}),
+    {maxEntries:30,ttlDays:0});
+  assert.throws(()=>validCollectionPolicy({collection:'ai_tasks',maxEntries:21,ttlDays:0}),/retentionCollectionInvalid/);
+  assert.throws(()=>validCollectionPolicy({collection:'runtime',maxEntries:100,ttlDays:4}),/retentionCollectionInvalid/);
 });

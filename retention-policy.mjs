@@ -21,6 +21,7 @@ export function policyFor(bucket,overrides={}) {
 }
 const collectionDefaults={
   admin_commands:{maxEntries:100,ttlDays:7},
+  ai_tasks:{maxEntries:20,ttlDays:30},
   instances:{maxEntries:100,ttlDays:2},
 };
 export function collectionPolicy(collection,overrides={}) {
@@ -28,7 +29,7 @@ export function collectionPolicy(collection,overrides={}) {
   return {...collectionDefaults[collection],...overrides[collection]};
 }
 export function validCollectionPolicy({collection,maxEntries,ttlDays}) {
-  if (!collectionPolicy(collection) || !Number.isInteger(maxEntries) || maxEntries<1 || maxEntries>100 ||
+  if (!collectionPolicy(collection) || !Number.isInteger(maxEntries) || maxEntries<1 || maxEntries>collectionDefaults[collection].maxEntries ||
       !Number.isInteger(ttlDays) || ttlDays<0 || ttlDays>365) throw Error('retentionCollectionInvalid');
   return {maxEntries,ttlDays};
 }

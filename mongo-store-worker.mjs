@@ -77,10 +77,6 @@ async function commit(changes) {
   return {};
 }
 
-async function trimChat() {
-  const old=await commands.find({action:'codex-chat-run'},{projection:{_id:1}}).sort({createdAt:-1,_id:-1}).skip(20).toArray();
-  if (old.length) await commands.deleteMany({_id:{$in:old.map(row=>row._id)},status:{$in:['done','failed','interrupted','cancelled']}});
-}
 async function controlRequest(action,input) {
   if(action==='storage-summary') return retention.summary(input.force===true);
   if(action==='storage-list') return retention.list(input);
@@ -129,12 +125,13 @@ async function controlRequest(action,input) {
       const admitted=await commands.findOne({_id:input.id});
       if (admitted?.action!=='codex-chat-run' || !sameChatRequest(admitted.input,input)) throw Object.assign(Error('Chat request conflict'),{chatError:'请求编号已被使用'});
     }
-    await trimChat();
+    await retention.sweepChat();
     return {chatId:input.id};
   }
   if (action==='chat-history') {
     const runtime=await control.findOne({_id:'worker'});
-    const rows=await commands.find({action:'codex-chat-run'}).sort({createdAt:-1,_id:-1}).limit(20).toArray();
+    const {maxEntries}=await retention.chatPolicy();
+    const rows=await commands.find({action:'codex-chat-run'}).sort({createdAt:-1,_id:-1}).limit(maxEntries).toArray();
     return {messages:rows.map(row=>({id:row._id,provider:row.input?.provider || 'codex',text:row.input?.text || '',context:row.input?.context,directory:row.input?.directory,timeoutMinutes:row.input?.timeoutMinutes,model:row.input?.model,effort:row.input?.effort,cancelRequested:Boolean(row.cancelRequested),at:row.createdAt.toISOString(),
       status:row.status==='running' && runtime?.worker!==row.worker && runtime?.seenAt>row.startedAt?'interrupted':row.status,
       ...row.result,reply:row.result?.reply || row.progress?.reply,progress:row.progress,error:row.error || row.result?.error}))};
@@ -142,7 +139,7 @@ async function controlRequest(action,input) {
   if (action==='chat-cancel') {
     await commands.updateOne({_id:input.id,action:'codex-chat-run',status:'pending'},{$set:{status:'cancelled',cancelRequested:true}});
     await commands.updateOne({_id:input.id,action:'codex-chat-run',status:'running'},{$set:{cancelRequested:true}});
-    await trimChat();return {ok:true};
+    await retention.sweepChat();return {ok:true};
   }
   if (!admin && action==='chat-cancel-state') {
     const row=await commands.findOne({_id:input.id,action:'codex-chat-run'},{projection:{cancelRequested:1,status:1}});
@@ -178,7 +175,6 @@ async function controlRequest(action,input) {
       if(Buffer.byteLength(JSON.stringify(input))>512*1024) throw Error('运行状态超过上限');
       await control.updateOne({_id:'worker'},{$set:{...input,revision,seenAt:new Date()}},{upsert:true});
       await commands.updateMany({action:'codex-chat-run',status:'running',worker:{$ne:input.worker}},{$set:{status:'interrupted',error:'执行服务已重启，请手动重新发送'},$unset:{expiresAt:''}});
-      await trimChat();
       return {};
     }
     if (action==='claim') {
@@ -195,7 +191,6 @@ async function controlRequest(action,input) {
       await commands.updateOne({_id:input.id,status:'running',worker:input.worker},
         {$set:{status:input.error?'failed':input.result?.status || 'done',error:input.error ?? null,result:input.result ?? null,finishedAt:new Date()},
          $unset:chat?{expiresAt:''}:{input:'',expiresAt:''}});
-      if (chat) await trimChat();
       await retention.sweep();
       return {};
     }
