@@ -1,13 +1,19 @@
+import {validPolicy,policyFor} from './retention-policy.mjs';
 import { randomBytes } from 'node:crypto';
-import { cleanVipNames, githubId } from './identity.mjs';
+import { cleanVipNames, githubId, normalizeSlack } from './identity.mjs';
 import { codexModels } from './model-options.mjs';
 import { checkedProject, validRepo } from './projects.mjs';
 import { rawRepositoryPolicy } from './repository-policy.mjs';
-import { get, list, put, record, settings, transaction } from './store.mjs';
+import { get, list, put, record, settings, transaction,storageRecords } from './store.mjs';
 
 const format='reviewer-settings';
 export const configTransferLimit=256000;
 const limits={days:365,dailyLimit:100,autoReviewMaxLines:100000,reviewConcurrency:20,authorAutoPushLimit:Number.MAX_SAFE_INTEGER};
+const booleanSettings=['scan','learn','notify','private','authorEnabled'];
+const enumSettings={mode:['draft','auto'],provider:['codex','doubao'],authorMode:['observe','labels','auto'],maintenance:['off','recover','repair'],reviewMode:['running','paused']};
+const settingKeys=['repos',...Object.keys(limits),'ignore','allowedActors','restrictActors','codexModel','reasoningEffort',...booleanSettings,...Object.keys(enumSettings),'preferences'];
+function bucketEntries(bucket) {let offset=0,result=[];do {const page=storageRecords({bucket,offset});result.push(...page.rows.map(({id})=>({bucket,id,value:get(bucket,id)})));if(page.next===null) break;offset=page.next;}while(result.length<10000);return result;}
+const sectionIDs={config:['retention','trackingPaused','githubBackup'],reviewDayBoard:['window','slack'],identity:null,prCIPolicy:null,ciJiraConfig:null};
 const paths=['documentationPattern','packagingPattern','focusedPathPattern','reviewSizeExcludePattern'];
 const fullKeys=['label','workflow','jobs','basePattern','sourcePattern'];
 const skipKeys=['label','overrideLabels','smokePattern','smokeBlockPattern'];
@@ -22,7 +28,7 @@ const validPattern=(value,flags='')=>{
 
 function portablePolicy(raw) {
   return {
-    ...keys(raw,[...paths,'labels']),
+    ...keys(raw,[...paths,'labels','ciTriage','validation']),
     ...(object(raw.full)?{full:keys(raw.full,fullKeys)}:{}),
     ...(object(raw.skip)?{skip:keys(raw.skip,skipKeys)}:{}),
   };
@@ -46,6 +52,10 @@ function checkedPolicy(raw) {
         value[listKey].some(entry=>!string(entry,160)))) invalid();
     if (name==='full' && Object.hasOwn(value,'workflow') && !string(value.workflow,160)) invalid();
   }
+  for(const name of ['ciTriage','validation']) if(policy[name]!==undefined) {
+    if(!object(policy[name]) || JSON.stringify(policy[name]).length>40000) invalid();
+    for(const [key,value] of Object.entries(policy[name])) if(key.endsWith('Pattern') && !validPattern(value)) invalid();
+  }
   return policy;
 }
 
@@ -57,15 +67,23 @@ export function exportConfiguration() {
     return {repo,days:item?.days ?? null,review:item?.review!==false,author:item?.author!==false,
       policy:portablePolicy(rawRepositoryPolicy(repo))};
   });
-  return {format,version:1,settings:keys(config,[...Object.keys(limits),'ignore','allowedActors','restrictActors','codexModel','reasoningEffort']),
-    projects,rules:list('profile').map(rule=>keys(rule,['category','text'])).reverse()};
+  return {format,version:2,settings:keys(config,settingKeys),
+    projects,rules:list('profile').map(rule=>keys(rule,['category','text'])).reverse(),
+    sections:Object.entries(sectionIDs).flatMap(([bucket,ids])=>ids?ids.flatMap(id=>{const value=get(bucket,id);return value?[{bucket,id,value}]:[];}):bucketEntries(bucket)).filter(row=>row.id)};
 }
 
 function checkedConfiguration(file) {
-  if (!object(file) || file.format!==format || file.version!==1) throw Error('不支持这个配置文件版本');
+  if (!object(file) || file.format!==format || ![1,2].includes(file.version)) throw Error('不支持这个配置文件版本');
   const {settings:input,projects,rules}=file;
   if (!object(input) || !Array.isArray(projects) || projects.length>40 || !Array.isArray(rules) || rules.length>400) invalid();
   const changes=keys(input,Object.keys(limits));
+  if(file.version===2) {
+    if(input.repos!==undefined) {if(!Array.isArray(input.repos) || input.repos.length>40 || input.repos.some(repo=>repo!=='*' && !validRepo.test(repo))) invalid();changes.repos=input.repos;}
+    if(Object.keys(input).some(key=>!settingKeys.includes(key))) throw Error('配置含不支持的设置项，请更新 Reviewer 后导入');
+    for(const key of booleanSettings) if(Object.hasOwn(input,key)) {if(typeof input[key]!=='boolean') invalid();changes[key]=input[key];}
+    for(const [key,values] of Object.entries(enumSettings)) if(Object.hasOwn(input,key)) {if(!values.includes(input[key])) invalid();changes[key]=input[key];}
+    if(input.preferences!==undefined) {if(!object(input.preferences) || JSON.stringify(input.preferences).length>32000 || !['en','zh'].includes(input.preferences.language) || !['light','dark'].includes(input.preferences.theme)) invalid();changes.preferences=input.preferences;}
+  }
   for (const [key,max] of Object.entries(limits)) {
     if (!Object.hasOwn(changes,key)) continue;
     if (!Number.isSafeInteger(changes[key]) || changes[key]<1 || changes[key]>max) invalid();
@@ -93,8 +111,30 @@ function checkedConfiguration(file) {
     if (!object(rule) || !string(rule.category,30) || !string(rule.text,500)) invalid();
     return {category:rule.category.trim(),text:rule.text.trim()};
   });
-  if (!Object.keys(changes).length && !normalized.length && !profile.length) throw Error('请至少选择一项配置');
-  return {settings:changes,projects:normalized,rules:profile};
+  const sections=file.version===2?(file.sections || []):[];
+  if(!Array.isArray(sections) || sections.length>2000) invalid();
+  for(const section of sections) {
+    if(!object(section) || !Object.hasOwn(sectionIDs,section.bucket) || typeof section.id!=='string' || !section.id || section.id.length>300 ||
+      sectionIDs[section.bucket] && !sectionIDs[section.bucket].includes(section.id) || !object(section.value) || JSON.stringify(section.value).length>64000) invalid();
+    const value=section.value;
+    if(section.bucket==='config' && section.id==='githubBackup' && (typeof value.repo!=='string' || value.repo && !validRepo.test(value.repo))) invalid();
+    if(section.bucket==='prCIPolicy' && (!/^[\w.-]+\/[\w.-]+#\d+$/.test(section.id) || !Array.isArray(value.checks) || value.checks.length>100 || value.checks.some(check=>!string(check,200)))) invalid();
+    if(section.bucket==='identity' && (!Array.isArray(value.github) || !value.github.length || value.github.some(id=>typeof id!=='string' || !githubId.test(id)) || !Array.isArray(value.slack) || value.slack.some(id=>!normalizeSlack(id)) || value.aliases!==undefined && (!Array.isArray(value.aliases) || value.aliases.some(alias=>!string(alias,200))) || !['manual','email','profile'].includes(value.source))) invalid();
+    if(section.bucket==='ciJiraConfig' && (!validRepo.test(section.id) || !/^https:\/\/[\w-]+\.atlassian\.net$/i.test(value.url) || !/^[A-Z][A-Z0-9_]{1,30}$/.test(value.project) || !string(value.issueType,60))) invalid();
+    if(section.bucket==='reviewDayBoard' && section.id==='slack' && (typeof value.enabled!=='boolean' || typeof value.workspace!=='string' || value.workspace.length>80 || typeof value.channel!=='string' || value.channel.length>100 || value.startTime!==undefined && !/^([01]\d|2[0-3]):[0-5]\d$/.test(value.startTime) || value.endTime!==undefined && !/^([01]\d|2[0-3]):[0-5]\d$/.test(value.endTime))) invalid();
+    if(section.bucket==='reviewDayBoard' && section.id==='window') {
+      try {new Intl.DateTimeFormat('en',{timeZone:value.timezone});}catch {invalid();}
+      if(!string(value.id,80) || !Number.isFinite(Date.parse(value.windowStart)) || !(Date.parse(value.windowEnd)>Date.parse(value.windowStart)) || typeof value.autoReport!=='boolean') invalid();
+      for(const key of ['wiki','destination']) if(value[key] && !/^https:\/\/[\w-]+\.atlassian\.net\/wiki\//.test(value[key])) invalid();
+    }
+    if(section.bucket==='config' && section.id==='trackingPaused' && typeof section.value.paused!=='boolean') invalid();
+    if(section.bucket==='config' && section.id==='retention') {
+      if(!object(section.value.policies)) invalid();
+      for(const [bucket,policy] of Object.entries(section.value.policies)) {validPolicy({bucket,...policy});if(policyFor(bucket).manualExpiry && policy.ttlDays) invalid();}
+    }
+  }
+  if (!sections.length && !Object.keys(changes).length && !normalized.length && !profile.length) throw Error('请至少选择一项配置');
+  return {settings:changes,projects:normalized,rules:profile,...(file.version===2?{sections}:{} )};
 }
 
 export function importConfiguration(file, apply=false) {
@@ -104,11 +144,11 @@ export function importConfiguration(file, apply=false) {
   if (!apply) return {...preset,modelAvailable};
   return transaction(()=>{
     const current=settings();
-    const repos=new Map(current.repos.map(repo=>[repo.toLowerCase(),repo]));
+    const repos=new Map((preset.settings.repos || current.repos).map(repo=>[repo.toLowerCase(),repo]));
     for (const {repo} of preset.projects) repos.set(repo.toLowerCase(),repo);
     if (repos.size>40) throw Error('导入后仓库数量不能超过 40 个');
     const {codexModel,reasoningEffort,...changes}=preset.settings;
-    if (modelAvailable) {
+    if (modelAvailable || file.version===2 && codexModel!==undefined) {
       Object.assign(changes,{codexModel,reasoningEffort});
       if (codexModel!==current.codexModel || reasoningEffort!==current.reasoningEffort)
         changes.reviewEpoch=randomBytes(8).toString('hex');
@@ -119,7 +159,9 @@ export function importConfiguration(file, apply=false) {
       projects[key]=project;
       if (Object.keys(policy).length) put('repositoryPolicy',key,{...get('repositoryPolicy',key),...policy});
     }
+    if(changes.mode!==undefined) changes.autoSince=changes.mode==='auto'?(current.mode==='auto' && current.autoSince || new Date().toISOString()):null;
     put('config','settings',{...current,...changes,repos:[...repos.values()],projects});
+    for(const section of preset.sections || []) put(section.bucket,section.id,section.value);
     const ruleKey=({category,text})=>JSON.stringify([category,text]);
     const existing=new Set(list('profile').map(ruleKey));
     for (const rule of preset.rules) {

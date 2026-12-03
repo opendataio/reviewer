@@ -205,6 +205,8 @@ LMCache 在 macOS 上的临时测试 checkout 会将未改动的基线 build/com
 
 ## 配置、更新与验证
 
+配置导出使用 v2，包含自动化开关、发布方式、模型、界面偏好、项目策略、身份映射、关注的 CI、Jira 目标、Review Day 和保留策略；仍兼容 v1 导入。预览中勾选后应用，所选自动化开关将生效。主机运行配置、凭据与 CLI 适配环境不导出。
+
 `config.json` 提供运行配置和初始默认值。界面设置保存在所选数据库里，并覆盖文件中的默认值。`connections.env` 保存本机相关凭据，权限应设为 `600`。更改文件中的运行或连接配置后需要重启。同机部署不同角色时，分别使用独立状态目录和端口。
 
 更新时保留状态与密钥，安装选定版本，运行 `npm ci`，再重启原角色的启动入口。worker/本机管理员使用 `npm start`，托管网关使用 `npm run start:cloud`。不要为了测试新版，再启动一个连接生产 MongoDB 的 worker。在干净源码 checkout 中运行 `node version.mjs` 可以生成可校验的版本戳；复制部署文件后，也可以在重启前运行 `node version.mjs /path/to/deployment`。

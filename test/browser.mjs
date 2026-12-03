@@ -475,7 +475,7 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   await send('DOM.setFileInputFiles',{nodeId,files:[transferPath]});
   await evaluate("document.querySelector('[data-form=config-preview]').requestSubmit()");
   await until(()=>evaluate("document.querySelector('[data-form=config-import] [type=submit]')?.textContent==='Confirm import'"));
-  assert.match(await evaluate("document.querySelector('#detail').textContent"),/current model settings will be kept/);
+  assert.match(await evaluate("document.querySelector('#detail').textContent"),/selected model will be restored/);
   assert.notEqual(settings().dailyLimit,17);
   const originalProjectDays=settings().projects[repo.toLowerCase()]?.days;
   await evaluate(`for (const selector of ['[value=authorAutoPushLimit]','[value=codexModel]','[name=project][value="0"]','[name=rule][value="1"]'])

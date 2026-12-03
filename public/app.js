@@ -829,6 +829,9 @@ function settingsPage() {
     <div class="actions"><span class="description" role="status" data-settings-status>${escape(settingsStatusMessage)}</span><button class="button">保存全部</button></div></form></section>`;
 }
 const shareableSettings=[
+  ['repos','仓库范围'],
+  ['mode','发布方式'],['provider','模型提供方'],['authorMode','我的 PR'],['maintenance','工作台自维护'],['reviewMode','审查模式'],
+  ['scan','接收 GitHub / Slack 触发并更新 PR 状态'],['learn','根据我的反馈和历史评论主动提出规则'],['notify','macOS 通知'],['private','允许模型审查名单内的私有仓库'],['authorEnabled','跟进我自己的 PR'],['preferences','界面偏好'],
   ['days','关注时间范围'],['dailyLimit','每日审查上限'],['autoReviewMaxLines','自动审查行数上限'],
   ['reviewConcurrency','审查并发度'],['authorAutoPushLimit','每个 PR 的自动推送上限'],
   ['ignore','忽略名单'],['allowedActors','VIP 成员与接收规则','restrictActors'],
@@ -853,15 +856,16 @@ function configurationChoices(file, importing, fileName='', destination) {
     const detail=Array.isArray(value)?String(value.length):key==='codexModel'?`${value} · ${file.settings.reasoningEffort}`:String(value);
     return choice('setting',key,`<span>${label} <small data-no-translate>${escape(detail)}</small></span>`);
   });
+  const sections=(file.sections || []).map((row,index)=>choice('section',index,`<span data-no-translate>${escape(row.bucket+' · '+row.id)}</span>`));
   const projects=file.projects.map(({repo},index)=>choice('project',index,`<span data-no-translate>${escape(repo)}</span>`));
   const rules=file.rules.map(({category,text},index)=>choice('rule',index,`<span data-no-translate><strong>${escape(category)}</strong> · ${escape(text)}</span>`));
   openDrawer(title,fileName?`<p class="description" data-no-translate>${escape(fileName)}</p>`:'',
     `<form class="form config-selection" data-form="${kind}" data-destination="${escape(destination || '')}">
-      <p class="description">${importing?'只导入勾选的内容。重复的画像规则只保留一条。':backingUp?'勾选内容将替换仓库中的当前备份。历史版本保留在 GitHub 提交记录中。':'只导出勾选的内容。'}</p>
+      <p class="description">${importing?'只导入勾选的内容。发布方式、自动跟进和自动维护开关将按所选配置恢复。重复的画像规则只保留一条。':backingUp?'勾选内容将替换仓库中的当前备份。历史版本保留在 GitHub 提交记录中。':'只导出勾选的内容。'}</p>
       <div class="actions">${action('全选','config-select','all')}${action('取消全选','config-select','none')}</div>
-      ${group('设置',values)}${group('项目',projects)}${group('画像规则',rules)}
-      ${file.modelAvailable===false?`<div class="notice" data-config-model-warning>当前设备没有文件中指定的模型或思考深度，将保留现有模型设置。</div>`:''}
-      <details><summary>查看全部配置内容</summary><pre class="config-preview" data-no-translate>${escape(JSON.stringify({settings:file.settings,projects:file.projects,rules:file.rules},null,2))}</pre></details>
+      ${group('设置',values)}${group('项目',projects)}${group('画像规则',rules)}${group('其它配置',sections)}
+      ${file.modelAvailable===false?`<div class="notice" data-config-model-warning>${file.version===2?'模型可用性未确认；导入会保留所选模型，执行前请确认 Worker 支持。':'当前设备没有文件中指定的模型或思考深度，将保留现有模型设置。'}</div>`:''}
+      <details><summary>查看全部配置内容</summary><pre class="config-preview" data-no-translate>${escape(JSON.stringify({settings:file.settings,projects:file.projects,rules:file.rules,sections:file.sections},null,2))}</pre></details>
       <div class="actions"><button type="submit" class="button primary">${submitLabel}</button>
       ${importing?action('选择其他文件','config-picker'):''}</div></form>`);
   configFile=file;
@@ -880,7 +884,7 @@ function selectedConfiguration(file, data) {
   const settings=Object.fromEntries(fields.filter(key=>Object.hasOwn(file.settings,key)).map(key=>[key,file.settings[key]]));
   return {format:file.format,version:file.version,settings,
     projects:data.getAll('project').map(index=>file.projects[index]),
-    rules:data.getAll('rule').map(index=>file.rules[index])};
+    rules:data.getAll('rule').map(index=>file.rules[index]),...(file.version===2?{sections:data.getAll('section').map(index=>file.sections[index])}:{})};
 }
 
 function downloadConfiguration(file) {
@@ -2304,7 +2308,7 @@ document.addEventListener('submit',async event => {
       configFile=undefined;
       drawer.close();
       await refresh(true);
-      toast(result.modelAvailable===false?'已导入共享配置，保留本机模型设置':'已导入共享配置');
+      toast(result.modelAvailable===false && selected.version===1?'已导入共享配置，保留本机模型设置':'已导入共享配置');
       return;
     }
     if (kind==='reviewer-comments') {

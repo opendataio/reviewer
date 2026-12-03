@@ -8,6 +8,9 @@ const phrases = {
 
   '任务模型':'Task model',
 
+  '其它配置':'Other configuration','界面偏好':'Interface preferences','审查模式':'Review mode',
+  '只导入勾选的内容。发布方式、自动跟进和自动维护开关将按所选配置恢复。重复的画像规则只保留一条。':'Import selected entries. Publishing and automatic tracking and maintenance switches will be restored. Duplicate profile rules are merged.',
+  '模型可用性未确认；导入会保留所选模型，执行前请确认 Worker 支持。':'Model availability is unconfirmed. The selected model will be restored; check worker support before executing.',
   'AI 任务':'AI tasks','AI 工具':'AI agent','AI 正在执行':'AI is executing','Worker 未安装或未配置':'Not installed or configured on worker',
   '可用表示 Worker 已找到命令行工具；使用前需在 Worker 登录对应账号。':'Available means the worker found the executable; sign in to that tool on the worker before use.',
   '通过 MongoDB 把任务交给 Worker 的 AI 工具执行，保存最近 20 条任务及结果。':'Send tasks through MongoDB to an AI agent on the worker. Keep the latest 20 tasks and results.',
