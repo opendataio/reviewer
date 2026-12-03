@@ -1,4 +1,4 @@
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 import { strict as assert } from 'node:assert';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
@@ -60,6 +60,41 @@ assert.deepEqual(pendingHandoffReviewers(handoff,{requested_reviewers:[{login:'M
 const store=await import('./store.mjs');
 const ids=await import('./identity.mjs');
 const checks = ['verified author fixes can leave Draft, wait for current CI and request review once'];
+const {seedAuthorGitObjects}=await import('./author-git-cache.mjs');
+const authorGitRoot=await realpath(await mkdtemp(join(temporary,'git-jobs-')));
+const gitFixture=async (cwd,args,trace=false)=>{
+  const {stdout,stderr,status}=spawnSync('git',['-c','core.hooksPath=/dev/null','-c','protocol.file.allow=always',...args],{
+    cwd,encoding:'utf8',env:{...process.env,GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1',...(trace?{GIT_TRACE_PACKET:'1'}:{})},
+  });
+  assert.equal(status,0,stderr);
+  return trace?stderr:stdout.trim();
+};
+const remoteGitFixture=await mkdtemp(join(temporary,'git-remote-'));
+await gitFixture(remoteGitFixture,['init','--quiet','-b','main']);
+const makeFixtureCommit=async text=>{
+  await writeFile(join(remoteGitFixture,'example.txt'),text);
+  await gitFixture(remoteGitFixture,['add','example.txt']);
+  await gitFixture(remoteGitFixture,['-c','user.name=Fixture','-c','user.email=test@example.com','commit','-qm',text]);
+};
+await makeFixtureCommit('base');
+const gitFetchFixture=['-c','protocol.version=2','fetch','--no-tags',pathToFileURL(remoteGitFixture).href,'refs/heads/main'];
+const coldGitWorkspace=await mkdtemp(join(authorGitRoot,'pr-1-'));
+await gitFixture(coldGitWorkspace,['init','--quiet']);
+assert.match(await gitFixture(coldGitWorkspace,gitFetchFixture,true),/fetch> want [a-f0-9]+/);
+const initialGitCommit=await gitFixture(coldGitWorkspace,['rev-parse','FETCH_HEAD']);
+await gitFixture(coldGitWorkspace,['update-ref','refs/reviewer/source/base',initialGitCommit]);
+const warmGitWorkspace=await mkdtemp(join(authorGitRoot,'pr-2-'));
+await gitFixture(warmGitWorkspace,['init','--quiet']);
+assert.equal(await seedAuthorGitObjects(gitFixture,warmGitWorkspace,authorGitRoot,[remoteGitFixture,coldGitWorkspace]),true);
+assert.doesNotMatch(await gitFixture(warmGitWorkspace,gitFetchFixture,true),/fetch> want [a-f0-9]+/);
+assert.equal(await gitFixture(warmGitWorkspace,['rev-parse','FETCH_HEAD']),initialGitCommit);
+await makeFixtureCommit('advanced');
+const gitUpdateTrace=await gitFixture(warmGitWorkspace,gitFetchFixture,true);
+assert.match(gitUpdateTrace,new RegExp('fetch> have '+initialGitCommit));
+assert.equal(await gitFixture(warmGitWorkspace,['rev-parse','FETCH_HEAD']),await gitFixture(remoteGitFixture,['rev-parse','HEAD']));
+assert.equal(await seedAuthorGitObjects(gitFixture,warmGitWorkspace,authorGitRoot,[remoteGitFixture]),false);
+checks.push('author Git fetch reuses local objects, requests only updates, and verifies the remote tip');
+
 const {localWindowInstant,pendingReviewDayReport,queueReviewDayReport,reviewDayReportActive,reviewDayWindow,
   saveReviewDayWindow,updateReviewDayReport}=await import('./review-day-window.mjs');
 assert.equal(localWindowInstant('2026-11-27 16:00','Asia/Shanghai'),'2026-11-27T08:00:00.000Z');

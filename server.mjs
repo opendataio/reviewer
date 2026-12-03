@@ -148,7 +148,7 @@ function snapshot(deployments,releaseUpdate) {
     const patchStatus=authorView.running===pr.id?null:authorPatchStatus({...pr,phase},mode);
     const validationStatus=authorView.running===pr.id?null:authorValidationStatus({...pr,phase},mode);
     const publishRetry=authorView.running===pr.id?null:authorPublishRetry({...pr,phase},mode);
-    return {...pr,phase,attention,awaitingEvidence:authorEvidenceWait({...pr,phase}),followThroughStatus:authorFollowThrough({...pr,phase},mode),retryingFetch,patchStatus,validationStatus,publishRetry,candidate:pr.candidate && {...pr.candidate,directory:undefined},workspace:undefined};
+    return {...pr,phase,attention,awaitingEvidence:authorEvidenceWait({...pr,phase}),followThroughStatus:authorFollowThrough({...pr,phase},mode),retryingFetch,patchStatus,validationStatus,publishRetry,candidate:pr.candidate && {...pr.candidate,directory:undefined},workspace:undefined,gitWorkspace:undefined};
   });
   const ownIds=new Set(own.map(pr=>pr.id));
   const login=(worker?.status ?? status).login?.toLowerCase();

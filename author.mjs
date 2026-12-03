@@ -1,3 +1,4 @@
+import {seedAuthorGitObjects} from './author-git-cache.mjs';
 import {currentCheckRuns,selectedFailures} from './pr-ci-policy.mjs';
 import {captureTrouble} from './evolution.mjs';
 import {prepareLMCacheTests,missingNativeTestEnvironment} from './lmcache-test-environment.mjs';
@@ -322,6 +323,15 @@ async function fetchAuthorBranch(directory,repo,branch) {
   try { await git(directory,['-c','http.lowSpeedLimit=1024','-c','http.lowSpeedTime=45',
     'fetch','--no-tags',remoteURL(repo),'refs/heads/'+branch],600000); }
   catch(error) { throw authorFetchFailure(error,branch); }
+}
+async function seedAuthorCheckout(pr,directory,roots) {
+  if (repositoryPolicy(pr.repo)?.validation.reuseGitObjects===false) return;
+  const related=list('own').filter(row=>row.id!==pr.id && row.repo.toLowerCase()===pr.repo.toLowerCase() &&
+    Boolean(row.private)===Boolean(pr.private));
+  related.sort((a,b)=>(b.updated || '').localeCompare(a.updated || ''));
+  const sources=[pr.gitWorkspace,pr.workspace,pr.candidate?.directory,
+    ...related.slice(0,3).map(row=>row.gitWorkspace || row.workspace)];
+  await seedAuthorGitObjects(git,directory,roots,sources);
 }
 const unresolvedConflict = message => Object.assign(Error(message),{authorKind:'conflict'});
 const blockedPath = /(^|\/)(?:AGENTS\.md|CODEOWNERS|\.git|\.env(?:\..*)?|\.pre-commit-config\.yaml)(?:$|\/)/i;
@@ -821,7 +831,7 @@ async function runAuthorTests(directory, revision, base, tests, env, policy,repo
   await git(directory,['worktree','add','--detach',checkout,revision]);
   try {
     const options={cwd:checkout,env:{...env,PYTHONPATH:checkout},timeout:360000,maxBuffer:3*1024*1024};
-    try {options.env=await prepareLMCacheTests(repo,base,options);}
+    try {options.env=await prepareLMCacheTests(repo,base,{...options,reuseDependencies:policy.reusePythonDependencies!==false});}
     catch(error) {
       return {testStatus:error.testEnvironmentFailure?'unavailable':'failed',
         ...(error.testEnvironmentFailure?{missingTestImport:'lmcache_native_bootstrap',retryAfter:Date.now()+5*60000}:{}),
@@ -1001,7 +1011,8 @@ async function openSharedCIFix(pr, logs, {authorized=()=>automaticAuthor(pr),ver
     await mkdir(roots,{recursive:true,mode:0o700});
     const directory=await mkdtemp(join(roots,'shared-ci-'+suffix+'-'));
     await git(directory,['init','--quiet']);
-    await git(directory,['fetch','--no-tags',remoteURL(pr.repo),'refs/heads/'+pr.baseRef]);
+    await seedAuthorCheckout(pr,directory,roots);
+    await fetchAuthorBranch(directory,pr.repo,pr.baseRef);
     if (await git(directory,['rev-parse','FETCH_HEAD'])!==pr.baseSha) throw updatedBase();
     await git(directory,['checkout','--quiet','--detach',pr.baseSha]);
     const policy=repositoryPolicy(pr.repo)?.validation || {};
@@ -1102,11 +1113,15 @@ async function prepare(pr, options) {
   const directory=await mkdtemp(join(roots,'pr-'+pr.number+'-'));
   set(pr.id,{workspace:directory});
   await git(directory,['init','--quiet']);
+  await seedAuthorCheckout(pr,directory,roots);
   await fetchAuthorBranch(directory,pr.repo,pr.baseRef);
   const base=await git(directory,['rev-parse','FETCH_HEAD']);
   if (base!==pr.baseSha) throw updatedBase();
+  await git(directory,['update-ref','refs/reviewer/source/base',base]);
+  set(pr.id,{gitWorkspace:directory});
   await fetchAuthorBranch(directory,pr.headRepo,pr.headRef);
   if (await git(directory,['rev-parse','FETCH_HEAD'])!==pr.head) throw Error('作者分支提交已经更新');
+  await git(directory,['update-ref','refs/reviewer/source/head',pr.head]);
   await git(directory,['checkout','--quiet','--detach',pr.head]);
   const signedOwnHistory=await signOffOwnCommits(pr,directory,base);
   const origin=await git(directory,['merge-base',base,pr.head]);

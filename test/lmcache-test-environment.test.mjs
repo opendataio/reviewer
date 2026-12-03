@@ -15,6 +15,7 @@ async function fixture(body) {
 }
 test('CPU recipe installs declared dependencies and builds inside each exact test checkout',()=>fixture(async directory=>{
  const env={VIRTUAL_ENV:join(directory,'private-python'),PATH:'/private/python/bin',SSL_CERT_FILE:'/trusted-ca'};
+ await mkdir(env.VIRTUAL_ENV);
  const calls=[];
  const execute=async(binary,args,options)=>{calls.push({binary,args,options});return {stdout:''};};
  const ready=await prepareLMCacheTests('LMCache/LMCache','base',{cwd:directory,env},execute,'darwin');
@@ -25,6 +26,34 @@ test('CPU recipe installs declared dependencies and builds inside each exact tes
  assert.ok(calls.some(x=>x.args.includes('--no-deps') && x.args.includes('--no-build-isolation') && x.args.includes('-e')));
  assert.ok(calls.some(x=>x.args.some(a=>a.includes('commonpath'))),'native origin is checked against this test checkout');
  assert.equal(env.NO_GPU_EXT,undefined,'caller environment is not mutated');
+}));
+test('identical requirements reuse installed dependencies but rebuild the native module',()=>fixture(async directory=>{
+ const env={VIRTUAL_ENV:join(directory,'private-python')};
+ await mkdir(env.VIRTUAL_ENV);
+ let tree='tree-a',installed='packages-a',fail=false;
+ const calls=[];
+ const execute=async(binary,args)=>{
+  calls.push(args);
+  if (args.includes('HEAD:requirements')) return {stdout:tree};
+  if (args.some(arg=>arg.includes('importlib.metadata'))) return {stdout:installed};
+  if (fail && args.includes('-r')) throw Error('interrupted install');
+  return {stdout:''};
+ };
+ const prepare=extra=>prepareLMCacheTests('LMCache/LMCache','base',{cwd:directory,env,...extra},execute,'darwin');
+ await prepare();
+ await prepare();
+ assert.equal(calls.filter(args=>args.includes('-r')).length,1);
+ assert.equal(calls.filter(args=>args.includes('-e')).length,2);
+ installed='packages-b';
+ await prepare();
+ assert.equal(calls.filter(args=>args.includes('-r')).length,2);
+ tree='tree-b';fail=true;
+ await assert.rejects(prepare(),/interrupted install/);
+ tree='tree-a';fail=false;
+ await prepare();
+ assert.equal(calls.filter(args=>args.includes('-r')).length,4);
+ await prepare({reuseDependencies:false});
+ assert.equal(calls.filter(args=>args.includes('-r')).length,5);
 }));
 test('changed build configuration is rejected before pip runs',()=>fixture(async directory=>{
  let pip=false;

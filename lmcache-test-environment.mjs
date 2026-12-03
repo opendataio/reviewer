@@ -1,10 +1,29 @@
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {readFile,realpath} from 'node:fs/promises';
+import {readFile,realpath,rm,writeFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 const run=promisify(execFile);
 export const missingNativeTestEnvironment = validation =>
   /Skipped:\s*lmcache\.lmcache_native extension is not available/.test(validation?.testDetail || '');
+
+async function installLMCacheDependencies(requirements,options,execute,reuse) {
+  const receipt=join(options.env.VIRTUAL_ENV,'.reviewer-lmcache-dependencies');
+  const fingerprint=async()=>{
+    // The requirements tree includes files referenced by -r or -c.
+    const {stdout:tree}=await execute('git',['rev-parse','HEAD:requirements'],options);
+    const {stdout:installed}=await execute('python3',['-I','-c',
+      'import importlib.metadata as m,json,sys; print(json.dumps([sys.version,sorted((d.metadata.get("Name",""),d.version) for d in m.distributions() if d.metadata.get("Name","").lower()!="lmcache")]))'],options);
+    return createHash('sha256').update(JSON.stringify([tree,installed])).digest('hex');
+  };
+  const previous=reuse && await readFile(receipt,'utf8').catch(()=>null);
+  if (previous && previous===await fingerprint()) return;
+  // A partial install can change packages even when pip exits unsuccessfully.
+  await rm(receipt,{force:true});
+  await execute('python3',['-I','-m','pip','install','--disable-pip-version-check','--no-cache-dir','--progress-bar','off',
+    ...requirements.flatMap(file=>['-r',file])],options);
+  if (reuse) await writeFile(receipt,await fingerprint(),{mode:0o600});
+}
 
 // This CPU recipe was validated on the exact LMCache candidate. It executes
 // inside each disposable test checkout; no compiled module is borrowed from a
@@ -28,8 +47,7 @@ export async function prepareLMCacheTests(repo,base,options,execute=run,platform
     SETUPTOOLS_SCM_PRETEND_VERSION_FOR_LMCACHE:'0.0.0'};
   const local={...options,env,timeout:360000,maxBuffer:3*1024*1024};
   try {
-    await execute('python3',['-I','-m','pip','install','--disable-pip-version-check','--no-cache-dir','--progress-bar','off',
-      ...requirements.flatMap(file=>['-r',file])],local);
+    await installLMCacheDependencies(requirements,local,execute,options.reuseDependencies!==false);
   } catch(error) {throw Object.assign(error,{testEnvironmentFailure:true});}
   await execute('python3',['-I','-m','pip','install','--disable-pip-version-check','--no-deps','--no-build-isolation','-e','.'],local);
   const generator='lmcache/v1/transport/grpc/_proto_gen/_generate.py';
