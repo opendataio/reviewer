@@ -240,6 +240,17 @@ assert.equal(suggestPRFilters('label:ne',8,[filterRow]).options[0].value,'label:
 const middle=suggestPRFilters('cache ci:fa -is:draft',11,[filterRow]);
 assert.deepEqual([middle.start,middle.end,middle.options[0].value],[6,11,'ci:failed']);
 assert.equal(suggestPRFilters('assignee:',9,[filterRow]).options[0].value,'assignee:@me');
+for (const key of ['author','reviewer','assignee']) {
+  const accounts=[...Array.from({length:14},(_,i)=>({[key]:['account-al-'+i]})),{[key]:['alice']}];
+  for (const fragment of ['al','@al']) {
+    const query=key+':'+fragment;
+    assert.equal(suggestPRFilters(query,query.length,accounts).options[0].value,key+':alice');
+  }
+  const query=key+':@m';
+  const suggested=suggestPRFilters(query,query.length,accounts).options[0].value;
+  assert.equal(suggested,key+':@me');
+  assert.ok(compilePRFilter(suggested,'Alice')(accounts.at(-1)));
+}
 checks.push('composable PR filters, quoted values, exclusions, and exact IDs');
 const {runBackground}=await import('./background.mjs');
 const workerFailures=[];
