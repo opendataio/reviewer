@@ -374,3 +374,14 @@ th[aria-sort] .column-sort span { opacity:1; }
 .evolution-markdown h4 { margin-block:.4rem; }
 .evolution-break { height:.55rem; }
 .evolution-error { margin-block:.6rem; }
+
+.traffic-panel { --traffic-down:#1d62bd; --traffic-up:#127657; }
+[data-theme=dark] .traffic-panel { --traffic-down:#82b8ff; --traffic-up:#68d5a3; }
+.traffic-panel canvas { display:block; width:100%; height:250px; }
+.traffic-plot { padding:12px; }
+.traffic-legend { margin:0 0 8px 8px; color:var(--muted); font-size:12px; }
+.traffic-legend span { display:inline-flex; align-items:center; gap:6px; }
+.traffic-legend span::before { content:''; width:18px; border-block-start:2px solid var(--traffic-down); }
+.traffic-legend .traffic-upload::before { border-block-start:2px dashed var(--traffic-up); }
+.traffic-footer { border-block-start:1px solid var(--line); border-block-end:0; }
+.traffic-footer .description { margin:0; }

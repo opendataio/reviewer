@@ -94,6 +94,36 @@ assert.match(gitUpdateTrace,new RegExp('fetch> have '+initialGitCommit));
 assert.equal(await gitFixture(warmGitWorkspace,['rev-parse','FETCH_HEAD']),await gitFixture(remoteGitFixture,['rev-parse','HEAD']));
 assert.equal(await seedAuthorGitObjects(gitFixture,warmGitWorkspace,authorGitRoot,[remoteGitFixture]),false);
 checks.push('author Git fetch reuses local objects, requests only updates, and verifies the remote tip');
+const {configuredProxyPorts,recordTraffic,trafficFrame,trafficMonitor,trafficProcesses}=await import('./traffic-monitor.mjs');
+const tree=trafficProcesses('10 1 owner\n11 10 child\n12 11 git\n13 1 other\n14 1 old-helper\n15 1 reused',10,
+  new Map([[14,'old-helper'],[15,'old-process'],[16,'exited']]));
+assert.deepEqual([...tree.pids].sort(),[10,11,12,14,16]);
+const proxies=configuredProxyPorts('HTTPEnable : 1\nHTTPProxy : 127.0.0.1\nHTTPPort : 7890',{HTTPS_PROXY:'http://localhost:1080/'});
+assert.deepEqual([...proxies],[7890,1080]);
+const trafficBytes=trafficFrame([
+  'node.10,5000,5000,',
+  'tcp4 127.0.0.1:4323<->127.0.0.1:50001,1000,1000,',
+  'tcp4 127.0.0.1:50002<->127.0.0.1:7890,40,5,',
+  'git.12,200,20,',
+  'tcp4 192.168.1.2:50003<->198.18.0.1:443,200,20,',
+  'tcp6 ::1.54321<->::1.1080,11,2,',
+  'udp6 ::1.54321<->::1.53,99,99,',
+  'other.13,900,90,',
+  'tcp4 192.168.1.2:50004<->198.18.0.1:443,900,90,',
+],tree.pids,proxies);
+assert.deepEqual(trafficBytes,{down:251,up:27});
+const beforeTraffic={since:1,totals:{down:0,up:0},volumes:{0:{down:10,up:20,ms:10}}};
+const afterTraffic=recordTraffic(beforeTraffic,{down:60,up:20},2000,121000,2);
+assert.deepEqual(afterTraffic.totals,{down:60,up:20});
+assert.deepEqual(afterTraffic.rates,{down:30,up:10});
+assert.deepEqual(afterTraffic.volumes,{60000:{down:30,up:10,ms:1000},120000:{down:30,up:10,ms:1000}});
+const trafficState=await mkdtemp(join(temporary,'traffic-'));
+const monitor=trafficMonitor(trafficState,{enabled:true,sampleSeconds:2,historyMinutes:15},{platform:'linux'});
+assert.equal(monitor.snapshot().status,'unsupported');
+const reset=monitor.reset();
+assert.equal(trafficMonitor(trafficState,{enabled:true,sampleSeconds:2,historyMinutes:15},{platform:'linux'}).snapshot().source,reset.source);
+assert.deepEqual(reset.totals,{down:0,up:0});
+checks.push('traffic excludes unrelated and local UI sockets, includes proxy traffic, and bounds history');
 
 const {localWindowInstant,pendingReviewDayReport,queueReviewDayReport,reviewDayReportActive,reviewDayWindow,
   saveReviewDayWindow,updateReviewDayReport}=await import('./review-day-window.mjs');

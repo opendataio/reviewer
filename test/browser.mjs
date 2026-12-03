@@ -922,7 +922,25 @@ lines.on('line',line=>{
   })()`);
   await until(()=>fetch(base+'/api/state').then(r=>r.json()).then(s=>s.authorFollowupPolicies[repo]?.draft==='keepDraft' &&
     s.authorFollowupPolicies[repo]?.reviewRequest==='off'));
-  console.log('PASS: browser filters, PR evidence, review samples, retry queue, Slack request sources, configuration transfer, update log, and self-improvement panels');
+  await evaluate(`(() => {
+    const previous=window.fetch;
+    const minute=Math.floor(Date.now()/60000)*60000;
+    window.fetch=(url,options)=>String(url).startsWith('/api/traffic?')
+      ? Promise.resolve(Response.json({source:'fixture',status:'live',at:Date.now(),since:minute-60000,historyMinutes:1440,
+        totals:{up:1200,down:4200},rates:{up:12,down:42},
+        samples:[{at:minute-60000,up:1000,down:2000,ms:60000},{at:minute,up:200,down:2200,ms:2000}]}))
+      : previous(url,options);
+    document.querySelector('[data-tab=traffic]').click();
+  })()`);
+  await until(()=>evaluate("document.querySelector('#traffic-content canvas')"));
+  assert.match(await evaluate("document.querySelector('#traffic-content').innerText"),/42 B\/(?:s|秒)/);
+  await evaluate("document.querySelector('[data-action=traffic-range][data-id=\"1440\"]').click()");
+  assert.equal(await evaluate("document.querySelector('[data-action=traffic-range][data-id=\"1440\"]').getAttribute('aria-pressed')"),'true');
+  await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+  await evaluate("document.querySelector('[data-action=language]').click()");
+  await until(()=>evaluate("document.querySelector('#traffic-content canvas')?.clientWidth>0"));
+  assert.equal(await evaluate("document.querySelector('#traffic-content').scrollWidth<=document.querySelector('#traffic-content').clientWidth"),true);
+  console.log('PASS: browser filters, PR evidence, review samples, retry queue, Slack request sources, configuration transfer, update log, self-improvement panels, and traffic');
 } finally {
   socket?.close();
   for (const child of children) {

@@ -1,10 +1,11 @@
 import { uiCopy, text, translate, setLanguage, displayLanguage } from '/i18n.js';
+import { drawTrafficChart, trafficSize } from '/traffic-chart.js';
 import { compilePRFilter, indexPR, suggestPRFilters } from '/pr-filter.js';
 const chartModule=await import('/review-day-charts.js').catch(()=>null);
 const content = document.querySelector('#content');
 const drawer = document.querySelector('#detail');
 const connectionStatus = document.querySelector('#connection-status');
-const navNames = {queue:uiCopy("ui.review-queue"),reviewDay:'Review Day',assigned:uiCopy("ui.assigned-to-me"),approvals:uiCopy("ui.approval-brief"),author:uiCopy("ui.my-prs"),failedCI:'Failed CI',codexChat:uiCopy("ui.ai-tasks"),storage:uiCopy("ui.data-management"),identity:uiCopy("ui.people-identities"),projects:uiCopy("ui.projects"),profile:uiCopy("ui.review-profile"),activity:uiCopy("ui.activity"),updates:uiCopy("ui.update-log"),evolution:uiCopy("evolution.title"),deployments:uiCopy("ui.deployments"),settings:uiCopy("ui.connections-settings")};
+const navNames = {queue:uiCopy("ui.review-queue"),reviewDay:'Review Day',assigned:uiCopy("ui.assigned-to-me"),approvals:uiCopy("ui.approval-brief"),author:uiCopy("ui.my-prs"),failedCI:'Failed CI',codexChat:uiCopy("ui.ai-tasks"),storage:uiCopy("ui.data-management"),identity:uiCopy("ui.people-identities"),projects:uiCopy("ui.projects"),profile:uiCopy("ui.review-profile"),activity:uiCopy("ui.activity"),updates:uiCopy("ui.update-log"),evolution:uiCopy("evolution.title"),deployments:uiCopy("ui.deployments"),traffic:uiCopy("traffic.title"),settings:uiCopy("ui.connections-settings")};
 const phases = {checking:uiCopy("ui.loading"),queued:uiCopy("ui.needs-my-review"),ready:uiCopy("ui.draft-ready"),reviewer:uiCopy("ui.needs-my-review"),manualReview:uiCopy("ui.needs-manual-review"),author:uiCopy("ui.waiting-for-author"),quiet:uiCopy("ui.reviewed-without-comment"),
   approved:uiCopy("ui.approved"),approvalDismissed:uiCopy("ui.approval-dismissed-awaiting-review"),merged:uiCopy("ui.merged"),paused:uiCopy("ui.paused"),ignored:uiCopy("ui.ignored"),closed:uiCopy("ui.closed"),draftPR:'Draft PR',private:uiCopy("ui.private-repository"),own:uiCopy("ui.own-pr"),
   old:uiCopy("ui.outside-activity-window"),disabled:uiCopy("ui.project-disabled"),filtered:uiCopy("ui.requester-filtered"),needs:uiCopy("ui.needs-attention"),prepared:uiCopy("ui.candidate-verified"),running:uiCopy("ui.waiting-for-ci"),watching:uiCopy("ui.watching"),
@@ -2046,6 +2047,77 @@ function updateMode() {
   mode.textContent=state.config.mode==='auto'?uiCopy("ui.auto-publish"):uiCopy("ui.draft-mode");
   displayLanguage(mode);
 }
+let trafficData;
+let trafficLoading;
+let trafficRange=60;
+let trafficFailed=false;
+
+function trafficPage() {
+  return hero(uiCopy('traffic.title'),uiCopy(state.mode==='admin'?'traffic.sharedScope':'traffic.scope'))+
+    '<div id="traffic-content"></div>';
+}
+function renderTraffic() {
+  const root=document.querySelector('#traffic-content');
+  if (!root) return;
+  const data=trafficData;
+  if (!data) {
+    root.innerHTML=`<p class="empty">${uiCopy(trafficFailed?'traffic.unavailable':'ui.loading')}</p>`;
+    displayLanguage(root);
+    return;
+  }
+  const metric=(key,value,speed=false)=>`<div class="metric"><span>${uiCopy('traffic.'+key)}</span>
+    <strong data-no-translate>${trafficSize(value,language)}${speed && Number.isFinite(value)?text('traffic.perSecond'):''}</strong></div>`;
+  const minutes=Math.min(trafficRange,data.historyMinutes || 60);
+  const samples=data.samples.some(point=>point.at>=Math.floor(Date.now()/60000)*60000-(minutes-1)*60000);
+  const ranges=[15,60,1440].filter(value=>value<=(data.historyMinutes || 60) || value===1440);
+  root.innerHTML=`<div class="metrics">
+    ${metric('downloadSpeed',data.rates?.down,true)}${metric('uploadSpeed',data.rates?.up,true)}
+    ${metric('downloadTotal',data.totals?.down)}${metric('uploadTotal',data.totals?.up)}
+    </div>
+    <section class="panel traffic-panel">
+      <div class="panel-heading"><div><h2>${uiCopy('traffic.chart')}</h2>
+        <p class="description">${uiCopy('traffic.'+(trafficFailed?'unavailable':data.status))}${data.at?' · '+escape(commitTime(data.at)):''}</p>
+      </div>
+      <div class="actions">${ranges.map(range=>`<button type="button" class="button ${range===trafficRange?'primary':''}"
+        data-action="traffic-range" data-id="${range}" aria-pressed="${range===trafficRange}">${uiCopy(range===1440 && data.historyMinutes<1440?'traffic.range.retained':'traffic.range.'+range)}</button>`).join('')}</div></div>
+      ${samples?`<div class="traffic-plot"><div class="actions traffic-legend">
+        <span class="traffic-download">${uiCopy('traffic.download')}</span><span class="traffic-upload">${uiCopy('traffic.upload')}</span></div>
+        <canvas aria-label="${uiCopy('traffic.chart')}" role="img"></canvas></div>`:
+        `<p class="empty">${uiCopy('traffic.empty')}</p>`}
+      <div class="panel-heading traffic-footer"><p class="description">${uiCopy('traffic.estimate')}
+        ${data.since?`<br>${uiCopy('traffic.since')} ${escape(commitTime(data.since))}
+          · ${uiCopy('traffic.total')} <strong data-no-translate>${trafficSize(data.totals.down+data.totals.up,language)}</strong>`:''}</p>
+        ${data.source?action(uiCopy('traffic.reset'),'traffic-reset',data.source,'ghost'):''}</div>
+    </section>`;
+  displayLanguage(root);
+  const canvas=root.querySelector('canvas');
+  if (canvas) drawTrafficChart(canvas,data,{minutes,language,timeZone:state.quotaTimeZone,rateSuffix:text('traffic.perSecond')});
+}
+async function loadTraffic() {
+  if (active!=='traffic' || trafficLoading || document.hidden) return;
+  const query=new URLSearchParams();
+  if (trafficData?.source && trafficData.samples.length) {
+    query.set('source',trafficData.source);
+    query.set('since',trafficData.since);
+    query.set('after',trafficData.samples.at(-1).at);
+  }
+  trafficLoading=request('traffic?'+query);
+  try {
+    const incoming=await trafficLoading;
+    const prior=trafficData && trafficData.source===incoming.source && trafficData.since===incoming.since?trafficData.samples:[];
+    const cutoff=Math.floor(Date.now()/60000)*60000-((incoming.historyMinutes || 60)-1)*60000;
+    const merged=new Map([...prior,...incoming.samples].filter(row=>row.at>=cutoff).map(row=>[row.at,row]));
+    trafficData={...incoming,samples:[...merged.values()].sort((a,b)=>a.at-b.at)};
+    trafficFailed=false;
+  } catch {
+    trafficFailed=true;
+    if (trafficData) trafficData={...trafficData,rates:null};
+  } finally {
+    trafficLoading=null;
+    if (active==='traffic') renderTraffic();
+  }
+}
+
 function render() {
   setLanguage(language);
   closeFilterMenu();
@@ -2071,9 +2143,10 @@ function render() {
   searchRows.clear();
   trackedPRs=new Map(state.pullRequests.map(pr=>[pr.id,pr]));
   searchEvidence=new Map([...state.assigned.rows,...state.reviewDay.rows].map(row=>[row.id,row]));
-  content.innerHTML = ({queue,reviewDay:reviewDayPage,assigned:assignedPage,approvals:approvalsPage,author:authorPage,failedCI:ciIncidentsPage,codexChat:codexChatPage,storage:storagePage,identity:identityPage,projects:projectPage,profile,activity,updates:updatesPage,evolution:evolutionPage,deployments:deploymentsPage,settings:settingsPage})[active]();
+  content.innerHTML = ({queue,reviewDay:reviewDayPage,assigned:assignedPage,approvals:approvalsPage,author:authorPage,failedCI:ciIncidentsPage,codexChat:codexChatPage,traffic:trafficPage,storage:storagePage,identity:identityPage,projects:projectPage,profile,activity,updates:updatesPage,evolution:evolutionPage,deployments:deploymentsPage,settings:settingsPage})[active]();
   if (active==='codexChat') void loadCodexChat();
   if (active==='storage') void loadStorage();
+  if (active==='traffic') {renderTraffic();if (!trafficData) void loadTraffic();}
   applyRowSearch();
   display();
   renderedState=state;
@@ -2286,6 +2359,17 @@ document.addEventListener('click', async event => {
   }
   if (chosen) { leaveLinkedSearch();filter=chosen; persistPreference({filter}); render(); return; }
   if (!name) return;
+  if (name==='traffic-range') {trafficRange=Number(id);renderTraffic();return;}
+  if (name==='traffic-reset') {
+    if (!confirmUI(uiCopy('traffic.confirmReset'))) return;
+    try {
+      await request('traffic-reset',{source:id});
+      if (trafficLoading) await trafficLoading.catch(()=>{});
+      trafficData=null;
+      await loadTraffic();
+    } catch (error) {toast(text(error.message));}
+    return;
+  }
   if (name==='approval-filter') { approvalFilter=id;render();return; }
   if (name==='instances-select-all' || name==='instances-select-none') {
     selectedInstances.clear();
@@ -3065,3 +3149,5 @@ setInterval(()=>refresh().catch(()=>{}),6500);
 
 document.querySelector('#release-update-dialog').addEventListener('cancel',event=>event.preventDefault());
 setInterval(syncUpdateDialog,1000);
+setInterval(loadTraffic,5000);
+window.addEventListener('resize',()=>{if(active==='traffic') renderTraffic();});

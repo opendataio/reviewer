@@ -6,5 +6,6 @@ Consult this index before implementing or validating a change. Update the releva
 - [PR workflow policy](pr-workflow-policy.md)
 - [Internationalization](internationalization.md)
 - [Bounded storage and cleanup](retention.md)
+- [Reviewer traffic monitoring](traffic-monitoring.md)
 - [Periodic job visibility](periodic-jobs.md)
 - [Existing architecture audit](../reviewer-audit.md)

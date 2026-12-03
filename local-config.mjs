@@ -30,6 +30,13 @@ for (const [key,min,max] of [['days',1,365],['lineLimit',1,100000],['refreshMs',
   const value=reviewDayPolicy[key];
   if (!Number.isInteger(value) || value<min || value>max) throw Error('Invalid Reviewer Review Day setting '+key);
 }
+export const trafficPolicy={enabled:true,sampleSeconds:2,historyMinutes:1440,proxyPorts:[],...runtime.traffic};
+if (typeof trafficPolicy.enabled!=='boolean' || !Number.isInteger(trafficPolicy.sampleSeconds) ||
+    trafficPolicy.sampleSeconds<1 || trafficPolicy.sampleSeconds>10 ||
+    !Array.isArray(trafficPolicy.proxyPorts) || trafficPolicy.proxyPorts.length>16 ||
+    trafficPolicy.proxyPorts.some(port=>!Number.isInteger(port) || port<1 || port>65535) ||
+    !Number.isInteger(trafficPolicy.historyMinutes) || trafficPolicy.historyMinutes<15 || trafficPolicy.historyMinutes>1440)
+  throw Error('Invalid Reviewer traffic configuration');
 export const launchTarget=()=>runtime.launchJob && 'gui/'+process.getuid()+'/'+runtime.launchJob;
 export const mobileServe=runtime.mobileServe;
 if (mobileServe) {

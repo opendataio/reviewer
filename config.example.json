@@ -12,6 +12,7 @@
       "lineLimit": 100,
       "refreshMs": 120000
     },
+    "traffic": {"enabled": true, "sampleSeconds": 2, "historyMinutes": 1440, "proxyPorts": []},
     "intervals": {
       "reviewSync": 60000,
       "review": 9000,

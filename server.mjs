@@ -31,7 +31,7 @@ import { actOnCIIncident, actOnOwnCIIncident, ciIncidentSnapshot, jiraConfigFor,
 import { autoReviewRequested, manualPriority, manualQuotaRequired, quotaExempt, reviewPriority, outsideReviewScope } from './review-policy.mjs';
 import { slack, slackStatus, slackConfigured, slackBridgeConfigured, importSlackMentions } from './slack.mjs';
 import { codexModels } from './model-options.mjs';
-import { endpoint,launchTarget,localConfig, mobileServe, port, reviewDayPolicy, runtime } from './local-config.mjs';
+import { endpoint,launchTarget,localConfig, mobileServe, port, reviewDayPolicy, runtime, trafficPolicy } from './local-config.mjs';
 import { seriesNames } from './public/review-day-charts.js';
 import { configTransferLimit, exportConfiguration, importConfiguration } from './config-transfer.mjs';
 import { backupSettings, saveBackupSettings, saveGitHubBackup, previewGitHubBackup } from './config-backup.mjs';
@@ -40,6 +40,7 @@ import { reviewerComments, correctReviewerComment } from './review.mjs';
 import { adminCommandStatus, adminWorkerOnline, startAdminCommands, submitAdminCommand } from './admin-control.mjs';
 import { instancePresence } from './instance-presence.mjs';
 import {periodicJobs} from './periodic-jobs.mjs';
+import {trafficMonitor,trafficCutoff} from './traffic-monitor.mjs';
 import {releaseUpdater} from './release-update.mjs';
 import {captureTrouble,evolve,evolutionBusy,evolutionDashboard,retryEvolutionPlan,reviewEvolutionPlans,troubleshoot,troubleshootingBusy,troubleshootingInterval} from './evolution.mjs';
 
@@ -61,6 +62,37 @@ const updater=releaseUpdater({historyInterval,directory:stateDir,version:version
     authorStatus.running || activeCodexChat() || adminBusy() || backgroundBusy || routeBusy || evolutionBusy() || troubleshootingBusy()});
 const presence = instancePresence({mode:serviceMode,port,version});
 let databaseUsage=null;
+const traffic=adminMode?null:trafficMonitor(stateDir,trafficPolicy);
+let trafficWrites=Promise.resolve(),publishedTraffic;
+function reportTraffic() {
+  if (storage!=='mongodb') return Promise.resolve();
+  const write=trafficWrites.catch(()=>{}).then(async()=>{
+    const {samples,...metrics}=traffic.snapshot();
+    if (publishedTraffic?.since===metrics.since && publishedTraffic.at===metrics.at && publishedTraffic.status===metrics.status) return;
+    const delta=publishedTraffic?.since===metrics.since && Number.isFinite(publishedTraffic.at);
+    await mongoControl('traffic-write',{...metrics,cutoff:trafficCutoff(Date.now(),metrics.historyMinutes),
+      samples:delta?samples.filter(point=>point.at>=Math.floor((publishedTraffic.at-60000)/60000)*60000):samples});
+    publishedTraffic=metrics;
+  });
+  trafficWrites=write;
+  return write;
+}
+async function trafficData(query) {
+  const worker=sharedRuntime();
+  const previousSource=query.get('source');
+  const previousSince=Number(query.get('since'));
+  const after=query.has('after')?Number(query.get('after')):NaN;
+  const snapshot=adminMode?(worker?.trafficSource?await mongoControl('traffic-read',{source:worker.trafficSource,
+    ...(previousSource===worker.trafficSource && Number.isFinite(after)?{since:previousSince,after}:{}),
+  }):null):traffic.snapshot();
+  if (!snapshot) return {status:'unavailable',samples:[]};
+  const fresh=Number.isFinite(snapshot.at) && Date.now()-snapshot.at<20000 && (!adminMode || adminWorkerOnline());
+  const status=adminMode && !adminWorkerOnline()?'offline':snapshot.status==='live' && !fresh?'waiting':snapshot.status;
+  const cutoff=trafficCutoff(Date.now(),snapshot.historyMinutes);
+  const incremental=previousSource===snapshot.source && previousSince===snapshot.since && Number.isFinite(after);
+  return {...snapshot,status,rates:fresh && status==='live'?snapshot.rates:null,
+    samples:snapshot.samples.filter(point=>point.at>=cutoff && (!incremental || !Number.isFinite(after) || point.at>=after-60000))};
+}
 const nonce = randomBytes(24).toString('hex');
 const background = (task, ...args) => runBackground(task.name, async () => {
   if (adminMode || updater.draining() || storageFailure()) return {status:'skipped',summary:'unavailable'};
@@ -78,6 +110,7 @@ const background = (task, ...args) => runBackground(task.name, async () => {
 if (!adminMode) addToolPaths(stateDir);
 const assets = { '/': ['index.html','text/html'], '/style.css': ['style.css','text/css'], '/app.js': ['app.js','text/javascript'], '/i18n.js': ['i18n.js','text/javascript'] };
 for (const locale of ['zh','en']) assets['/locale-'+locale+'.js']=['locale-'+locale+'.js','text/javascript'];
+assets['/traffic-chart.js']=['traffic-chart.js','text/javascript'];
 assets['/review-day-charts.js']=['review-day-charts.js','text/javascript'];
 assets['/pr-filter.js']=['pr-filter.js','text/javascript'];
 const send = (res, code, value) => {
@@ -198,6 +231,12 @@ async function requestReviewDayReport(manual=false) {
   if (manual && !task) throw Error('报告窗口尚未开始');
 }
 async function route(action, input, fromAdmin=false) {
+  if (action==='traffic-reset' && traffic) {
+    if (input.source!==traffic.source) throw Error('traffic.sourceChanged');
+    traffic.reset();
+    await reportTraffic();
+    return {ok:true};
+  }
   if(action==='storage-delete-records') return deleteStorageRecords(input,{busy:[...activeReviews().map(job=>job.id),authorStatus.running,activeCodexChat()].filter(Boolean)});
   if(action==='retention-save') {saveRetention(input);if (input.collection) await mongoControl('storage-sweep',{});return {ok:true};}
   if(action==='storage-sweep-records') {sweepRetention();if(storage==='mongodb') databaseUsage=await mongoControl('storage-sweep',{});return {ok:true};}
@@ -431,7 +470,7 @@ async function route(action, input, fromAdmin=false) {
     const config=settings();
     const update={...config.preferences};
     for (const [key,values] of Object.entries({language:['zh','en'],theme:['light','dark'],
-      view:['queue','reviewDay','assigned','approvals','author','failedCI','profile','identity','projects','activity','updates','deployments','codexChat','storage','settings'],
+      view:['queue','reviewDay','assigned','approvals','author','failedCI','traffic','profile','identity','projects','activity','updates','deployments','codexChat','storage','settings'],
       filter:['all','automatic','quotaFree','deferred','retrying','manualReview','oversize','reviewed','running','review','author','paused','complete'],
       ownFilter:['all','needs','failedCI','conflict','prepared','paused','history'],reviewedFilter:['all','sent','quiet','removed'],
       reviewDayGroup:['all','small','approved','autoMerge','removed'],reviewDayMerge:['all','ready','clear','conflicting','unknown','ended'],
@@ -636,6 +675,10 @@ async function handleRequest(req, res, remote) {
   }
   if (storageError && url.pathname.startsWith('/api/')) return send(res,503,{error:storageError.message});
   if (req.method === 'GET') {
+    if (url.pathname === '/api/traffic') {
+      try {return send(res,200,await trafficData(url.searchParams));}
+      catch {return send(res,503,{error:'traffic.unavailable'});}
+    }
     if (url.pathname === '/api/state') {
       try {
         const [,deployments,releaseUpdate]=await Promise.all([refreshAdminStorage(),presence.snapshot(),updater.snapshot()]);
@@ -741,6 +784,21 @@ createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', (
     });
   }
   if (adminMode) return;
+  if (!process.env.REVIEWER_NO_BACKGROUND) {
+    scheduler.start('traffic',10000,async()=>{
+      const result=await traffic.checkpoint();
+      await reportTraffic();
+      return result;
+    });
+    const stopTraffic=()=>{try {traffic.stop();} catch {}};
+    process.once('exit',stopTraffic);
+    for (const signal of ['SIGINT','SIGTERM']) {
+      if (process.listenerCount(signal)===0) process.once(signal,()=>{
+        stopTraffic();
+        process.kill(process.pid,signal);
+      });
+    }
+  }
   scheduler.start('reviewCatalogs',300000,async()=>{
     await refreshReviewCatalogs();
     return {summary:'models',count:reviewProviderCapabilities().reduce((total,provider)=>total+provider.models.length,0)};
@@ -755,7 +813,7 @@ createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', (
   },{immediate:false});
   if (storage==='mongodb') adminBusy=startAdminCommands((action,input)=>route(action,input,true),()=>({
     defaults:localConfig.defaults, status, authorStatus, activeReviews:activeReviews(), codexChatRunning:activeCodexChat(), databaseUsage,reviewProviders:reviewProviderCapabilities(),taskAgents:taskAgentCapabilities(),codexModels, budget:quota(),
-    workspaceTitle:runtime.workspaceTitle, quotaTimeZone:runtime.quotaTimeZone, connections:connectionState(),periodicJobs:scheduler.snapshot(),
+    workspaceTitle:runtime.workspaceTitle, quotaTimeZone:runtime.quotaTimeZone, connections:connectionState(),periodicJobs:scheduler.snapshot(),trafficSource:traffic.source,
   }),error=>console.error('Reviewer database control:',error.message),()=>!updater.draining(),scheduler.start);
   if (process.env.REVIEWER_NO_BACKGROUND) return;
   background(checkRate);

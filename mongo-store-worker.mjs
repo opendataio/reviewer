@@ -10,6 +10,7 @@ let records;
 let commands;
 let control;
 let instances;
+let traffic;
 let revision=randomUUID();
 let retention;
 let recordSizes=new Map();
@@ -34,11 +35,13 @@ async function load() {
   commands=database.collection('admin_commands');
   control=database.collection('runtime');
   instances=database.collection('instances');
+  traffic=database.collection('worker_traffic');
   retention=mongoRetention({database,commands,instances,control,policies:async()=>{
     const row=await records.findOne({bucket:'config',id:'retention'},{projection:{value:1}});
     return row?JSON.parse(row.value).collections || {}:{};
   }});
   if (!admin) {
+    await traffic.createIndex({expiresAt:1},{expireAfterSeconds:0});
     await records.updateMany({storedAt:{$exists:false}},{$set:{storedAt:new Date().getTime()}});
     await records.createIndexes([
       {key:{bucket:1, id:1}, name:'bucket_1_id_1', unique:true},
@@ -78,6 +81,38 @@ async function commit(changes) {
 }
 
 async function controlRequest(action,input) {
+  if (action==='traffic-read' && admin && /^[a-f0-9-]{36}$/.test(input.source || '')) {
+    const [snapshot]=await traffic.aggregate([
+      {$match:{_id:input.source,expiresAt:{$gt:new Date()}}},
+      ...(Number.isSafeInteger(input.after) && Number.isSafeInteger(input.since)?[{$set:{
+        samples:{$cond:[{$eq:['$since',input.since]},{$filter:{
+          input:'$samples',cond:{$gte:['$$this.at',input.after-60000]},
+        }},'$samples']},
+      }}]:[]),
+      {$unset:['_id','expiresAt']},
+    ]).toArray();
+    return snapshot || null;
+  }
+  if (action==='traffic-write' && !admin) {
+    const {source,cutoff,samples,...metrics}=input;
+    if (!/^[a-f0-9-]{36}$/.test(source || '') || !Number.isSafeInteger(cutoff) ||
+        !Number.isSafeInteger(metrics.since) || !Array.isArray(samples) || samples.length>1440 ||
+        Buffer.byteLength(JSON.stringify(input))>160*1024) throw Error('Invalid traffic data');
+    const times=samples.map(point=>point.at);
+    const latest={$ifNull:['$samples',[]]};
+    await traffic.updateOne({_id:source},[{$set:{
+      ...Object.fromEntries(Object.entries({...metrics,source,expiresAt:new Date(Date.now()+48*3600000)}).map(([key,value])=>[key,{$literal:value}])),
+      samples:{$slice:[{$sortArray:{input:{$concatArrays:[
+        {$cond:[{$eq:['$since',metrics.since]},{$filter:{input:latest,cond:{$and:[
+          {$gte:['$$this.at',cutoff]},{$not:[{$in:['$$this.at',times]}]},
+        ]}}},[]]},{$literal:samples},
+      ]},sortBy:{at:1}}},-1440]},
+    }}],{upsert:true});
+    const old=await traffic.find({_id:{$ne:source}},{projection:{_id:1}})
+      .sort({expiresAt:-1}).skip(7).toArray();
+    if (old.length) await traffic.deleteMany({_id:{$in:old.map(row=>row._id)}});
+    return {ok:true};
+  }
   if(action==='storage-summary') return retention.summary(input.force===true);
   if(action==='storage-list') return retention.list(input);
   if(action==='storage-delete') return retention.remove(input);
