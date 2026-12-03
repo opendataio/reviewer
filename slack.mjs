@@ -1,3 +1,4 @@
+import {jobFetch} from './job-context.mjs';
 import { localConfig } from './local-config.mjs';
 
 const token = process.env.SLACK_APP_TOKEN;
@@ -38,7 +39,7 @@ export async function importSlackMentions(workspace, messages, onEvent, {replay=
 export async function slack(onEvent) {
   if (!slackConfigured) return;
   try {
-    const response = await fetch('https://slack.com/api/apps.connections.open', {
+    const response = await jobFetch('https://slack.com/api/apps.connections.open', {
       method: 'POST', headers: { Authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(15000),
     });
     const data = await response.json();

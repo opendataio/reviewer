@@ -7,3 +7,16 @@ Publish a bounded snapshot to the administrator, with one row per configured job
 The worker refreshes approval brief PR status from GitHub in bounded batches. This refresh updates merge state, auto-merge, current-head CI and review requests independently of the saved brief. The administrator displays the stored snapshot. Failed refreshes preserve and label the last known status.
 
 In **Activity → Periodic jobs**, each registered job shows its effective check interval. The interval editor accepts seconds and can restore the host default. Per-role overrides are stored in the `config / periodicIntervals` record and travel with configuration exports. Changes rearm only the affected timer. A run already in progress finishes normally. Worker heartbeats, instance heartbeats, and the traffic sampler have tighter bounds to keep offline and freshness detection reliable.
+
+| Default interval | Jobs |
+| --- | --- |
+| 10 seconds | Local SQLite AI task queue |
+| 1 minute | Author maintenance, CI failure scan |
+| 2 minutes | Version check, connection verification, GitHub identity verification, self-improvement scheduler, review queue sync |
+| 15 minutes | Review Day report scheduler |
+
+Opening or reloading Connections & settings also requests a connection and GitHub identity check. Author maintenance follows feedback, conflicts and CI on your own PRs. Slack and GitHub identity mapping is maintained separately. Pending mappings prefill the available candidate login and known Slack profile names for confirmation. The version handoff checks for an idle service independently of the GitHub version check. The Review Day report scheduler can queue the report for 30 minutes after the event ends, and the report retains the original window as its data cutoff.
+
+Run now starts a run without moving the next scheduled check. Repeated requests while a run is in flight are coalesced. Cancel signals the active run to stop and leaves it in the cancelling state until it has settled. An external write that has already started may still complete.
+
+Per-job network counters show the latest run and the cumulative bytes since tracking began. These figures estimate HTTP payload bytes and bytes sampled for owned child processes. Short-lived child connections and network traffic outside a job’s scope may be absent. The service stores a bounded counter record per registered job on its own host and includes the counters in the status snapshot.

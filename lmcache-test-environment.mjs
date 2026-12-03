@@ -1,4 +1,4 @@
-import {execFile} from 'node:child_process';
+import {execFile} from './job-context.mjs';
 import {promisify} from 'node:util';
 import {readFile,realpath,rm,writeFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';

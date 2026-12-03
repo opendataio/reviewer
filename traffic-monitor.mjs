@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { attributedProcesses, accountJobBytes } from './job-context.mjs';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
@@ -29,26 +30,28 @@ export function trafficProcesses(output,root,known=new Map()) {
     for (const [child] of children.get(pid) || []) queue.push(child);
   }
   const lastSeen=new Set([...known.keys()].filter(pid=>!rows.has(pid)));
-  return {owned,pids:new Set([...owned.keys(),...lastSeen])};
+  return {owned,parents:new Map([...rows].map(([pid,row])=>[pid,row.parent])),pids:new Set([...owned.keys(),...lastSeen])};
 }
 
 const localAddress=value=>/^(?:127\.|\[?::1(?:\]|[.:])|\[?::ffff:127\.)/i.test(value);
-export function trafficFrame(lines,pids,proxyPorts=new Set()) {
+export function trafficFrame(lines,pids,proxyPorts=new Set(),account=()=>{}) {
   const bytes=empty();
-  let owned=false;
+  let pid;
   for (const line of lines) {
     const socket=line.match(/^(?:tcp|udp)[46] (\S+)<->(\S+?),(-?\d+),(-?\d+),?$/);
     if (!socket) {
       const summary=line.match(/\.(\d+),(-?\d+),(-?\d+),?$/);
-      if (summary && !/^(?:tcp|udp)[46] /.test(line)) owned=pids.has(Number(summary[1]));
+      if (summary && !/^(?:tcp|udp)[46] /.test(line)) pid=Number(summary[1]);
       continue;
     }
-    if (!owned) continue;
+    if (!pids.has(pid)) continue;
     const [,local,peer,received,sent]=socket;
     if (localAddress(local) && localAddress(peer) && !proxyPorts.has(Number(peer.match(/[.:](\d+)$/)?.[1]))) continue;
-    const down=Number(received),up=Number(sent);
-    if (Number.isSafeInteger(down) && down>0) bytes.down+=down;
-    if (Number.isSafeInteger(up) && up>0) bytes.up+=up;
+    const positive=value=>Number.isSafeInteger(Number(value))?Math.max(0,Number(value)):0;
+    const down=positive(received),up=positive(sent);
+    bytes.down+=down;
+    bytes.up+=up;
+    if (down || up) account(pid,down,up);
   }
   return bytes;
 }
@@ -102,7 +105,7 @@ export function trafficMonitor(directory,policy,{platform=process.platform,now=D
   const supported=platform==='darwin';
   let status=!policy.enabled?'disabled':supported?'waiting':'unsupported';
   let collector,known=new Map(),lastFrameAt,collecting=false,frameDirty=false,proxyChecked=0;
-  let proxyPorts=new Set(policy.proxyPorts || []);
+  let proxyPorts=new Set(policy.proxyPorts || []),attribution=new Map();
   const interval=policy.sampleSeconds*1000;
   const snapshot=()=>{
     const {volumes,...rest}=data;
@@ -124,11 +127,17 @@ export function trafficMonitor(directory,policy,{platform=process.platform,now=D
     const since=data.since;
     try {
       const {stdout}=await run('/bin/ps',['-axo','pid=,ppid=,lstart='],{env:{...process.env,LC_ALL:'C'},timeout:Math.max(1000,interval),maxBuffer:1024*1024});
-      const {owned,pids}=trafficProcesses(stdout,process.pid,known);
+      const {owned,parents,pids}=trafficProcesses(stdout,process.pid,known);
       known=owned;
       if (!owned.has(process.pid)) throw Error('Missing process tree');
       if (data.since!==since) return;
-      data=recordTraffic(data,trafficFrame(lines,pids,proxyPorts),elapsed,at,policy.historyMinutes);
+      const next=attributedProcesses(owned,parents,attribution,at);
+      const delta=trafficFrame(lines,pids,proxyPorts,(pid,down,up)=>{
+        const owner=next.get(pid) || (!owned.has(pid)?attribution.get(pid):null);
+        if (owner) accountJobBytes(down,up,owner.context);
+      });
+      attribution=next;
+      data=recordTraffic(data,delta,elapsed,at,policy.historyMinutes);
       frameDirty=true;
       status='live';
     } catch {status='failed';}
@@ -138,6 +147,7 @@ export function trafficMonitor(directory,policy,{platform=process.platform,now=D
     let lines=[],started=false,baseline=true;
     lastFrameAt=undefined;
     known=new Map();
+    attribution=new Map();
     // A terminal makes nettop emit each frame immediately instead of batching
     // several samples in a pipe. No terminal output is recorded to disk.
     collector=spawn('/usr/bin/script',['-q','/dev/null','/usr/bin/nettop','-n','-x','-d','-s',

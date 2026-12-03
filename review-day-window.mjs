@@ -32,7 +32,9 @@ export function reviewDayWindow(now=Date.now()) {
   if (!saved) return {timezone:runtime.quotaTimeZone,startLocal:'',endLocal:'',windowActive:false,state:'unset',
     autoReport:false,wiki:defaults.wiki || '',destination:defaults.destination || '',displayName:defaults.displayName || '',repo:defaults.repo || ''};
   const state=now<Date.parse(saved.windowStart)?'scheduled':now<Date.parse(saved.windowEnd)?'active':'ended';
-  return {...saved,state,windowActive:state==='active'};
+  const reportUntil=Date.parse(saved.windowEnd)+30*minute;
+  return {...saved,state,windowActive:state==='active',reportUntil,
+    autoReportDue:saved.autoReport && state==='ended' && now<=reportUntil};
 }
 
 export function saveReviewDayWindow(input) {
@@ -63,7 +65,7 @@ export function reviewDayReports() {
 
 export function queueReviewDayReport(manual=false,login='',now=Date.now()) {
   const window=reviewDayWindow(now);
-  if (!window.id || window.state==='scheduled' || (!manual && (!window.autoReport || window.state!=='ended'))) return;
+  if (!window.id || window.state==='scheduled' || (!manual && !window.autoReportDue)) return;
   if (!window.wiki || !window.destination || !window.repo || !window.displayName || !projectAllowed(window.repo,'review') ||
       !login) {
     if (manual) throw Error('请先填写报告 Wiki、目标页面、仓库和显示名称，并连接 GitHub');

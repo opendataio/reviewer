@@ -517,7 +517,18 @@ lines.on('line',line=>{
   const approvalRows=await evaluate("Array.from(document.querySelectorAll('tbody tr'), row=>row.textContent)");
   assert.ok(approvalRows.some(row=>/Ordinary Slack DM.*Slack direct message.*Fixture workspace/s.test(row)),JSON.stringify(approvalRows));
   await send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:temp});
-  await evaluate("document.querySelector('[data-tab=settings]').click()");
+  await evaluate(`(() => {
+    const previous=window.fetch;
+    window.connectionVerifications=0;
+    window.fetch=(url,options)=>{
+      if (url==='/api/connection-verify-now') window.connectionVerifications++;
+      return previous(url,options);
+    };
+    document.querySelector('[data-tab=settings]').click();
+  })()`);
+  await until(()=>evaluate("window.connectionVerifications===1"));
+  await evaluate("fixtureRefresh()");
+  assert.equal(await evaluate("window.connectionVerifications"),1);
   const changeSetting=(name,value)=>evaluate(`(()=>{
     const field=document.querySelector('[name='+${JSON.stringify(name)}+']');
     field.value=${JSON.stringify(value)};
@@ -935,21 +946,24 @@ lines.on('line',line=>{
 
   const jobRow=`document.querySelector('[data-periodic-job="reviewer:connectionAuth"]')`;
   await until(()=>evaluate(`Boolean(${jobRow})`));
+  assert.ok(await evaluate(`(${jobRow}).querySelector(".job-name").title`));
+  assert.ok(await evaluate(`Boolean((${jobRow}).querySelector("[data-action=periodic-job-run]"))`));
+  assert.ok(await evaluate(`Boolean((${jobRow}).querySelector(".job-traffic"))`));
   await evaluate(`(${jobRow}).querySelector('[data-action=periodic-interval-edit]').click()`);
   const intervalForm="document.querySelector('[data-form=periodic-interval-save]')";
   await evaluate(`(() => {
     const form=${intervalForm};
-    form.elements.seconds.value='120';
+    form.elements.seconds.value='180';
     form.requestSubmit(form.querySelector('button[value=save]'));
   })()`);
   const connectionJob=()=>fetch(base+'/api/state').then(r=>r.json()).then(state=>
     state.periodicJobs.local.find(row=>row.id==='connectionAuth'));
-  await until(async()=>(await connectionJob())?.interval===120000);
-  assert.equal(get('config','periodicIntervals')?.reviewer?.connectionAuth,120000);
+  await until(async()=>(await connectionJob())?.interval===180000);
+  assert.equal(get('config','periodicIntervals')?.reviewer?.connectionAuth,180000);
   await until(()=>evaluate(`document.querySelector('#detail').open===false`));
   await evaluate(`(${jobRow}).querySelector('[data-action=periodic-interval-edit]').click()`);
   await evaluate(`(${intervalForm}).requestSubmit((${intervalForm}).querySelector('button[value=default]'))`);
-  await until(async()=>(await connectionJob())?.interval===60000);
+  await until(async()=>(await connectionJob())?.interval===120000);
   assert.equal(get('config','periodicIntervals')?.reviewer?.connectionAuth,undefined);
   await until(()=>evaluate(`document.querySelector('#detail').open===false`));
   await evaluate(`(() => {

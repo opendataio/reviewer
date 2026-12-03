@@ -1,4 +1,4 @@
-import {execFile} from 'node:child_process';
+import {execFile} from './job-context.mjs';
 import {mkdtemp,mkdir,readFile,realpath,writeFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';

@@ -9,7 +9,7 @@ import {verifiedRecoveryLesson} from './recovery-learning.mjs';
 import {preCommitFailure,inheritedFormattingHooks,ownUnsignedTip} from './validation-report.mjs';
 import {followThrough,contextSymbols,awaitingAuthorEvidence,authorCheckEvidence,retainAuthorHold} from './follow-through.mjs';
 import {preCommitCommand,validationPython} from './validation-tools.mjs';
-import { execFile } from 'node:child_process';
+import {execFile,accountJobBytes,checkJobCancellation,jobSignal,requestSiblingJob,withoutJobCancellation} from './job-context.mjs';
 import { get as httpsGet } from 'node:https';
 import { createHash } from 'node:crypto';
 import { getCACertificates } from 'node:tls';
@@ -243,6 +243,7 @@ export async function pollAuthor(force = false) {
         for (let i=0;i<chunk.length;i+=3) await Promise.all(chunk.slice(i,i+3).map(async target=>{
           try { await inspect(target,items.get(target.number),force); }
           catch(error) {
+            if (jobSignal()?.aborted) return;
             const id=authorKey(target);
             if (get('own',id)) set(id,{phase:'error',error:error.message});
             authorStatus.error=target.repo+'#'+target.number+' · '+error.message;
@@ -253,7 +254,7 @@ export async function pollAuthor(force = false) {
     if (trackingPaused()) return;
     authorStatus.lastPoll=time();
     put('config','authorPoll',{at:authorStatus.lastPoll});
-  } catch(error) {authorStatus.error=error.message;}
+  } catch(error) {if (!jobSignal()?.aborted) authorStatus.error=error.message;}
   finally {scanning=false;}
 }
 
@@ -496,6 +497,8 @@ async function readGitHubLog(pr, job) {
 // Include local trust roots for macOS deployments behind a TLS proxy.
 let buildkiteCA;
 const buildkiteGet = (url, token, signal, method='GET') => new Promise((resolve,reject)=>{
+  checkJobCancellation();
+  if (method==='GET' && jobSignal()) signal=AbortSignal.any([signal,jobSignal()]);
   buildkiteCA ??= [...new Set([...getCACertificates('default'),...getCACertificates('system')])];
   httpsGet(url,{method,headers:{Authorization:'Bearer '+token},ca:buildkiteCA,signal},resolve).on('error',reject);
 });
@@ -503,6 +506,7 @@ async function bkBody(response, limit, tailOnly = false) {
   const decoder=new TextDecoder();
   let data='';
   for await (const chunk of response) {
+    accountJobBytes(chunk.byteLength);
     data+=decoder.decode(chunk,{stream:true});
     if (data.length<=limit) continue;
     if (!tailOnly) throw Error('Buildkite response too large');
@@ -872,7 +876,7 @@ async function runAuthorTests(directory, revision, base, tests, env, policy,repo
       return {testStatus:'failed',testDetail:failure.error,failure};
     }
   } finally {
-    await git(directory,['worktree','remove','--force',checkout]);
+    await withoutJobCancellation(()=>git(directory,['worktree','remove','--force',checkout]));
     await rmdir(work);
   }
 }
@@ -1534,6 +1538,10 @@ export async function runAuthor(id, action, automatic = false, selectedChecks) {
       await pushCandidate(pr,candidate,true);
     }
   } catch(error) {
+    if (jobSignal()?.aborted) {
+      if (get('own',id)?.phase==='working') set(id,{phase:stored.phase,attempt:stored.attempt,intervention:stored.intervention});
+      return;
+    }
     const problem=readableNote(error.message);
     const fingerprint=actionFingerprint(pr);
     const fetch=error.authorKind==='fetch';
@@ -1569,7 +1577,8 @@ export async function runAuthor(id, action, automatic = false, selectedChecks) {
   } finally {
     jobs.delete(id);
     authorStatus.running='';
-    void pollAuthor(false);
+    if (!jobSignal()) void pollAuthor(false);
+    else if (!jobSignal().aborted) requestSiblingJob('pollAuthor');
   }
 }
 

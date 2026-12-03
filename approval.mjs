@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile } from './job-context.mjs';
 import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { approvalContext, gh, pull, pullPollingBatch } from './github.mjs';

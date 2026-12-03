@@ -1,7 +1,7 @@
 import {transientPublicationFailure} from './follow-through.mjs';
 import { canResumeCI, waitingForCI } from './ci-review.mjs';
 import { awaitingReply, withConversationTurn } from './conversation-turn.mjs';
-import { execFile } from 'node:child_process';
+import { execFile,jobSignal,requestSiblingJob } from './job-context.mjs';
 import { createHash } from 'node:crypto';
 import { gh, viewer, search, pull, pullPollingBatch, pullFiles, pullReviews, conversation, recentConversation, reviewThreadsFor, resolveReviewThread,
   latestReviewRequest, restReady, lines, parsePR } from './github.mjs';
@@ -396,7 +396,7 @@ async function refresh(target, notices = [], discover = false, metadata) {
       baseTip:info.baseTip ?? source.baseTip,ciRollup:info.ciRollup,requiredCI:info.requiredCI,
       ciStatusHead:info.ciStatusHead,autoMergeEnabled:info.autoMergeEnabled});
   }
-  if (await resumeCIReview(source,info)) { void nextReview(); return; }
+  if (await resumeCIReview(source,info)) {advanceReviewQueue();return;}
   const externalMention = discover || notices.length > 0 || get('groupMentionWait',key);
   if (!trackingTrigger(source) && !externalMention) return;
   const seen=get('mentionScan',key);
@@ -504,7 +504,12 @@ async function refresh(target, notices = [], discover = false, metadata) {
   }
   if (trackingPaused() || old()?.paused) return;
   put('pr', key, { ...old(), ...info, phase, checked: time(), remoteUpdated: data.updated_at, approved, actorConfig:JSON.stringify(settings().allowedActors), lastSignal: signal?.id });
-  if (phase==='queued' && followupPending && autoReviewRequested(next)) void nextReview();
+  if (phase==='queued' && followupPending && autoReviewRequested(next)) advanceReviewQueue();
+}
+
+function advanceReviewQueue() {
+  if (jobSignal()) requestSiblingJob('nextReview');
+  else void nextReview();
 }
 
 export async function poll(requested = false) {
@@ -577,8 +582,8 @@ export async function poll(requested = false) {
     if (trackingPaused()) return;
     status.lastPoll = time();
     put('config','lastPoll',{at:status.lastPoll});
-    void nextReview();
-  } catch (error) { status.githubError = error.message; }
+    advanceReviewQueue();
+  } catch (error) { if (!jobSignal()?.aborted) status.githubError = error.message; }
   finally {
     pollRunning = false;
     if (pollRequested) {
@@ -893,6 +898,7 @@ async function runReviewJob(task,config) {
       if (settings().reviewEpoch!==config.reviewEpoch || current?.head!==task.pr.head ||
           newestTrigger(current)?.id!==newestTrigger(task.pr)?.id) return;
     }
+    if (jobSignal()?.aborted) return;
     status.modelError=error.message;
     const count=(get('retry',task.id)?.count || 0)+1;
     put('retry',task.id,{count,after:Date.now()+Math.min(3600000,30000*2**count)});
@@ -901,7 +907,7 @@ async function runReviewJob(task,config) {
     pendingQuotaClaims.delete(task.id);
     runningReviews.delete(task.id);
     status.busy=activeReviews()[0]?.id || '';
-    setImmediate(()=>void nextReview());
+    if (!jobSignal()) setImmediate(()=>void nextReview());
   }
 }
 
@@ -926,11 +932,13 @@ export async function nextReview() {
   const automatic=config.scan && config.reviewMode!=='paused';
   const budget=quota();
   if (automatic && budget.used>=budget.limit) for (const pr of eligibleReviews()) holdOverQuotaMention(pr,budget);
+  const runs=[];
   while (runningReviews.size<config.reviewConcurrency) {
     const task=selectReviewJob(config,automatic);
-    if (!task) return;
-    void runReviewJob(task,config);
+    if (!task) break;
+    runs.push(runReviewJob(task,config));
   }
+  if (jobSignal()) await Promise.all(runs);
 }
 
 const marker = (draft, part) => '<!-- local-reviewer:' + draft.version + ':' + part + ' -->';

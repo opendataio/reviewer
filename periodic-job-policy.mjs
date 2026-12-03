@@ -1,11 +1,11 @@
 const hour=3600000;
 const limits={
-  releaseUpdate:[1000,60000],releaseHistory:[60000,24*hour],traffic:[2000,15000],
+  releaseUpdate:[30000,hour],releaseHandoff:[1000,60000],releaseHistory:[60000,24*hour],traffic:[2000,15000],
   databaseRecovery:[1000,60000],instanceHeartbeat:[1000,10000],workerHeartbeat:[1000,5000],
   adminPriority:[500,10000],adminCommands:[500,60000],sharedTasks:[500,60000],localTasks:[500,60000],
   reviewCatalogs:[60000,24*hour],connectionAuth:[30000,24*hour],retentionSweep:[10000,24*hour],
   evolve:[10000,hour],diagnoseService:[60000,24*hour],verifyGitHubLogin:[10000,hour],poll:[30000,hour],
-  pollAuthor:[30000,hour],syncReviewDay:[30000,hour],requestReviewDayReport:[10000,hour],syncAssignedPRs:[30000,hour],
+  pollAuthor:[30000,hour],syncReviewDay:[30000,hour],requestReviewDayReport:[10000,30*60000],syncAssignedPRs:[30000,hour],
   nextAuthor:[1000,hour],nextReview:[1000,hour],nextReviewMaintenance:[1000,hour],learn:[60000,24*hour],
   nextApproval:[10000,hour],nextApprovalReviews:[10000,hour],refreshApprovalStatuses:[10000,hour],scanCI:[10000,hour],
 };

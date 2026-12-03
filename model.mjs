@@ -1,4 +1,5 @@
-import { execFile } from 'node:child_process';
+import {jobFetch} from './job-context.mjs';
+import { execFile } from './job-context.mjs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { agentAvailable } from './task-agents.mjs';
@@ -136,7 +137,7 @@ export async function model(settings, kind, instructions, data) {
     const apiKey = process.env.ARK_API_KEY;
     const name = process.env.ARK_MODEL;
     if (!apiKey || !name || !runtime.doubaoEndpoint) throw Error('豆包需要 API 地址、ARK_API_KEY 和 ARK_MODEL');
-    const response = await fetch(runtime.doubaoEndpoint, {
+    const response = await jobFetch(runtime.doubaoEndpoint, {
       method: 'POST', signal: AbortSignal.timeout(180000),
       headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
       body: JSON.stringify({

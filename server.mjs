@@ -1,5 +1,5 @@
 import {messages as shellCopy} from './public/locale-zh.js';
-import {connectionInstallers,installConnectionTool,installedToolPaths,addToolPaths,connectionAuthState,refreshToolAuth,refreshConnectionAuth,openConnectionLogin} from './connection-tools.mjs';
+import {connectionInstallers,installConnectionTool,installedToolPaths,addToolPaths,connectionAuthState,refreshToolAuth,refreshConnectionAuth,verifiedGitHubLogin,openConnectionLogin} from './connection-tools.mjs';
 import {reviewProviderCapabilities,reviewProviderIds,refreshReviewCatalogs} from './model.mjs';
 import {goodSecondParent,saveGoodSecondParent} from './ci-good-second.mjs';
 import {configuredTaskModel,taskAgentCapabilities} from './task-agents.mjs';
@@ -8,12 +8,13 @@ import {knownPR,prDetails,refreshPRChecks,savePRWatch,repairSelection,reviewOwnP
 import {repairTrackedCI as actOnSelectedCIRepair,authorFollowThrough,authorEvidenceWait} from './author.mjs';
 import { watchStorage } from './storage-recovery.mjs';
 import { createServer } from 'node:http';
+import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { randomBytes, createHash } from 'node:crypto';
 import { get, list, put, record, del, log, settings, time, storage, storageFailure, storageTarget, stateDir,
   adminMode, trackingPaused, refreshAdminStorage, sharedRuntime,mongoControl,storageRecords,saveRetention,deleteStorageRecords,sweepRetention } from './store.mjs';
 import { status, poll, nextReview, startPausedManualReview, nextReviewMaintenance, activeReviews, enqueueManual, regenerate, publish, saveDraft, saveFeedback, confirmHumanComment, learningProposalVisible, learn, onSlack } from './review.mjs';
-import { actorIgnored, cleanVipNames, saveIdentity, removeIdentity, recentSlackProfiles, refreshSlackProfiles } from './identity.mjs';
+import { actorIgnored, cleanVipNames, saveIdentity, removeIdentity, recentSlackProfiles, refreshSlackProfiles, observedSlackProfile, identifySlack } from './identity.mjs';
 import { checkedProject, projectAllowed, validRepo } from './projects.mjs';
 import { authorFollowupPolicy, checkedAuthorFollowup } from './repository-policy.mjs';
 import { authorStatus, authorAttention, authorFetchRetry, authorPatchStatus, authorPublishRetry, authorValidationStatus, sweepCILogs, pollAuthor, nextAuthor, pauseOwn, applyLabels, runAuthor } from './author.mjs';
@@ -41,6 +42,7 @@ import { adminCommandStatus, adminWorkerOnline, startAdminCommands, submitAdminC
 import { instancePresence } from './instance-presence.mjs';
 import {checkedPeriodicInterval} from './periodic-job-policy.mjs';
 import {periodicJobs} from './periodic-jobs.mjs';
+import {jobSignal} from './job-context.mjs';
 import {trafficMonitor,trafficCutoff} from './traffic-monitor.mjs';
 import {releaseUpdater} from './release-update.mjs';
 import {captureTrouble,evolve,evolutionBusy,evolutionDashboard,retryEvolutionPlan,reviewEvolutionPlans,troubleshoot,troubleshootingBusy,troubleshootingInterval} from './evolution.mjs';
@@ -48,7 +50,7 @@ import {captureTrouble,evolve,evolutionBusy,evolutionDashboard,retryEvolutionPla
 const host = '127.0.0.1:' + port;
 const release = await deployedRelease();
 const version = release?.version ?? null;
-const scheduler=periodicJobs();
+const scheduler=periodicJobs(Date.now,{trafficFile:join(stateDir,'periodic-traffic.json')});
 const serviceMode = adminMode?'admin':'reviewer';
 const applyPeriodicIntervals=()=>scheduler.configure(get('config','periodicIntervals')?.[serviceMode] || {});
 applyPeriodicIntervals();
@@ -104,6 +106,7 @@ const background = (task, ...args) => runBackground(task.name, async () => {
   try {return await task(...args);}
   finally {backgroundBusy--;}
 }, (name, error) => {
+  if (jobSignal()?.aborted) return;
   const message=String(error?.message || error).split('\n')[0].slice(0,240)
     .replace(/\b(?:gh[pousr]_|github_pat_|xox[abprs]-|sk-)[\w-]+/g,'[redacted]');
   try {if (settings().selfTroubleshooting!==false) captureTrouble(name,message);} catch {}
@@ -202,7 +205,9 @@ function snapshot(deployments,releaseUpdate) {
     releaseUpdate,periodicJobs:{local:scheduler.snapshot(),worker:adminMode?worker?.periodicJobs || []:[]},evolutionWork:evolutionDashboard(),evolution:list('evolution').slice(0,20),troubleshooting:list('troubleshooting').slice(0,20),
     updateLog:{history:release?.history || [],repository:release?.repository ?? null}, status:worker?.status ?? status,
     pullRequests, drafts, own, authorStatus:authorView, reviewDay:reviewDaySnapshot(), assigned:assignedPRSnapshot(),
-    identities:list('identity'), slackSeen:recentSlackProfiles(),
+    identities:list('identity').map(item=>({...item,slackProfiles:(item.slack || []).map(observedSlackProfile).filter(Boolean)
+      .map(({slackId,displayName,workspaceName})=>({slackId,displayName,workspaceName}))})),
+    slackSeen:recentSlackProfiles(),
     maintenance:list('maintenance').slice(0,20),intake:list('intake').slice(0,100),
     budget:{day:budget.day,limit:budget.limit,used:budget.used},
     activeReviews:active,
@@ -228,12 +233,22 @@ function snapshot(deployments,releaseUpdate) {
 }
 async function requestReviewDayReport(manual=false) {
   const window=reviewDayWindow();
-  const due=manual?['active','ended'].includes(window.state):window.autoReport && window.state==='ended';
+  const due=manual?['active','ended'].includes(window.state):window.autoReportDue;
   if (due && !status.login) status.login=(await viewer()).login;
   const task=queueReviewDayReport(manual,status.login);
   if (manual && !task) throw Error('报告窗口尚未开始');
 }
+function controlPeriodicJob(action,input) {
+  if (input.role!==serviceMode || typeof input.id!=='string') throw Error('jobs.invalidInterval');
+  if (action==='periodic-job-run' && updater.draining()) return {status:'unavailable'};
+  return action==='periodic-job-run'?scheduler.run(input.id):scheduler.cancel(input.id);
+}
 async function route(action, input, fromAdmin=false) {
+  if (action==='periodic-job-run' || action==='periodic-job-cancel') return controlPeriodicJob(action,input);
+  if (action==='connection-verify-now') {
+    if (updater.draining()) return {status:'unavailable'};
+    return {connections:scheduler.run('connectionAuth'),github:scheduler.run('verifyGitHubLogin')};
+  }
   if (action==='periodic-interval-save') {
     const {role,id}=input;
     if (role!==serviceMode && !(fromAdmin && role==='admin')) throw Error('jobs.invalidInterval');
@@ -586,6 +601,13 @@ async function route(action, input, fromAdmin=false) {
     background(nextReview);
     return;
   }
+  if (action==='identity-probe') {
+    const profile=observedSlackProfile(input.id);
+    if (!profile) return {ok:true};
+    const [workspace,member]=profile.slackId.split(':');
+    await identifySlack(workspace,member,{force:true});
+    return {ok:true};
+  }
   if (action === 'identity-save') {
     saveIdentity(input);
     log('已更新 GitHub / Slack 身份映射');
@@ -759,6 +781,8 @@ async function handleRequest(req, res, remote) {
     }
     if (action==='pr-details') {await refreshAdminStorage();return send(res,200,prDetails(input));}
     if (action==='instance-cleanup') return send(res,200,await presence.cleanup(input.ids));
+    if ((action==='periodic-job-run' || action==='periodic-job-cancel') && input.role===serviceMode)
+      return send(res,200,controlPeriodicJob(action,input));
     if (adminMode) {
       if (action==='diagnostic' || action==='preferences') return send(res,200,{ok:true});
       if (action==='admin-command-status') return send(res,200,await adminCommandStatus(input.id));
@@ -773,8 +797,9 @@ async function handleRequest(req, res, remote) {
 }
 
 async function verifyGitHubLogin() {
-  if (status.login || settings().scan) return;
-  status.login = (await viewer()).login;
+  const login=await verifiedGitHubLogin(true);
+  if (login) status.login=login;
+  return {status:login?'done':'failed',summary:login?'connections':'unavailable',count:login?1:0};
 }
 
 if (mobileServe) {
@@ -787,12 +812,13 @@ createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', (
   console.log('Reviewer listening http://' + host);
   presence.start(scheduler.start);
   if (!process.env.REVIEWER_NO_BACKGROUND) {
-    scheduler.start('releaseUpdate',2000,async()=>{
-      await updater.tick();
+    scheduler.start('releaseUpdate',120000,async()=>{
+      await updater.tick({force:true,checkHandoff:false});
       const {supported,notice,headStatus}=await updater.snapshot();
       if (notice.status==='failed' || headStatus==='failed' && !notice.status) return {status:'failed',summary:'failed'};
       return {summary:notice.status || (supported?'upToDate':'externalDeployment')};
     });
+    scheduler.start('releaseHandoff',2000,()=>updater.tick({checkHead:false}));
     scheduler.start('releaseHistory',historyInterval,async()=>{
       await updater.refreshHistory();
       const {upstream}=await updater.snapshot();
@@ -803,10 +829,11 @@ createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', (
   if (!process.env.REVIEWER_NO_BACKGROUND) {
     scheduler.start('traffic',10000,async()=>{
       const result=await traffic.checkpoint();
+      scheduler.saveTraffic();
       await reportTraffic();
       return result;
     });
-    const stopTraffic=()=>{try {traffic.stop();} catch {}};
+    const stopTraffic=()=>{try {traffic.stop();scheduler.saveTraffic();} catch {}};
     process.once('exit',stopTraffic);
     for (const signal of ['SIGINT','SIGTERM']) {
       if (process.listenerCount(signal)===0) process.once(signal,()=>{
@@ -819,11 +846,12 @@ createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', (
     await refreshReviewCatalogs();
     return {summary:'models',count:reviewProviderCapabilities().reduce((total,provider)=>total+provider.models.length,0)};
   });
-  scheduler.start('connectionAuth',60000,refreshConnectionAuth);
+  scheduler.start('connectionAuth',120000,()=>refreshConnectionAuth(true));
+  scheduler.start('verifyGitHubLogin',120000,verifyGitHubLogin);
   recoverLocalChat();
   const maintainStorage=async()=>{sweepCILogs();sweepRetention();if(storage==='mongodb') databaseUsage=await mongoControl('storage-sweep',{});};
   scheduler.start('retentionSweep',60000,maintainStorage);
-  if (storage==='sqlite') scheduler.start('localTasks',1000,()=>{
+  if (storage==='sqlite') scheduler.start('localTasks',10000,()=>{
     if (updater.draining()) return {status:'skipped',summary:'unavailable'};
     return nextLocalChat();
   },{immediate:false});
@@ -861,7 +889,7 @@ createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', (
     }
     return null;
   };
-  scheduler.start('evolve',60000,()=>background(evolve),{immediate:false});
+  scheduler.start('evolve',120000,()=>background(evolve),{immediate:false});
   const diagnoseService=async()=>{
     if (settings().selfTroubleshooting===false) return;
     if (status.githubError) captureTrouble('poll',status.githubError);
@@ -871,20 +899,19 @@ createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', (
   scheduler.start('diagnoseService',troubleshootingInterval,()=>background(diagnoseService),{immediate:false});
   const scanCI=()=>nextRequiredCIScan(activeReviews().map(job=>job.id));
   const jobs=[
-    [verifyGitHubLogin,runtime.intervals.reviewSync,true],
-    [poll,runtime.intervals.reviewSync,true],
+    [poll,runtime.intervals.reviewSync===60000?120000:runtime.intervals.reviewSync,true],
     [pollAuthor,runtime.intervals.authorSync,true],
     [syncReviewDay,reviewDayPolicy.refreshMs,true],
-    [requestReviewDayReport,Math.min(reviewDayPolicy.refreshMs,60000),true],
+    [requestReviewDayReport,15*60000,true],
     [syncAssignedPRs,Math.max(300000,reviewDayPolicy.refreshMs),true],
-    [nextAuthor,runtime.intervals.author],
+    [nextAuthor,runtime.intervals.author===9000?60000:runtime.intervals.author],
     [nextReview,runtime.intervals.review],
     [nextReviewMaintenance,runtime.intervals.review],
     [learn,runtime.intervals.learning],
     [nextApproval,runtime.intervals.approval],
     [refreshApprovalStatuses,runtime.intervals.approval,true],
     [nextApprovalReviews,runtime.intervals.approval,true],
-    [scanCI,45000,true],
+    [scanCI,60000,true],
   ];
   for (const [task,interval,immediate,args=[]] of jobs) {
     scheduler.start(task.name,interval,()=>background(task,...args),{immediate:Boolean(immediate)});

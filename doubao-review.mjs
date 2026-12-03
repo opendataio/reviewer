@@ -1,4 +1,4 @@
-import {execFile,spawn} from 'node:child_process';
+import {execFile,jobSignal,spawn} from './job-context.mjs';
 import {createInterface} from 'node:readline';
 import {promisify} from 'node:util';
 import {modelIdPattern,parseCliResult} from './provider-models.mjs';
@@ -31,10 +31,14 @@ export function doubaoReview(cwd,prompt,preference,bin=doubaoBin) {
     const lines=createInterface({input:child.stdout});
     const timer=setTimeout(()=>finish(Error('doubaoReviewTimeout')),120000);
     let sessionId,output='',finished=false;
+    const signal=jobSignal();
+    const abort=()=>finish(signal.reason);
+    signal?.addEventListener('abort',abort,{once:true});
     function finish(error) {
       if (finished) return;
       finished=true;
       clearTimeout(timer);
+      signal?.removeEventListener('abort',abort);
       lines.close();
       child.stdin.destroy();
       child.kill('SIGKILL');

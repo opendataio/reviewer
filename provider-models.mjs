@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { jobFetch,jobSignal,spawn } from './job-context.mjs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -22,10 +22,14 @@ export async function workbuddyCatalog(bin) {
       const lines=createInterface({input:child.stdout});
       const timer=setTimeout(()=>finish(null),10000);
       let finished=false;
+      const signal=jobSignal();
+      const abort=()=>finish(null);
+      signal?.addEventListener('abort',abort,{once:true});
       function finish(models) {
         if (finished) return;
         finished=true;
         clearTimeout(timer);
+        signal?.removeEventListener('abort',abort);
         lines.close();
         child.stdin.destroy();
         child.kill('SIGKILL');
@@ -65,7 +69,7 @@ export async function claudeCatalog(key) {
   const models=[];
   const signal=AbortSignal.timeout(8000);
   for (let requests=0;requests<3 && models.length<200;requests++) {
-    const response=await fetch(url,{
+    const response=await jobFetch(url,{
       headers:{Authorization:'Bearer '+key,'anthropic-version':'2026-10-21'},signal,redirect:'error',
     });
     if (!response.ok) return null;

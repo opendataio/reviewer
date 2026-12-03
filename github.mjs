@@ -1,6 +1,6 @@
 import { requiredReviewDayCI } from './pr-status.mjs';
 import { createHash } from 'node:crypto';
-import { execFile } from 'node:child_process';
+import { accountJobBytes,execFile } from './job-context.mjs';
 const env = { ...process.env, GH_PROMPT_DISABLED: '1', GH_HOST: 'github.com' };
 export function parsePR(value) {
   const match = String(value).trim().match(/^(?:https:\/\/github\.com\/)?([\w.-]+\/[\w.-]+)(?:\/pull\/|#)([1-9]\d{0,8})(?:\/?(?:[?#][^\s]*)?)$/i);
@@ -29,8 +29,11 @@ export async function gh(endpoint, payload, pages = false, { allowEmpty = false,
   const args = ['api', '--hostname', 'github.com', endpoint];
   if (payload !== undefined) args.push('--method', method, '--input', '-');
   if (pages) args.push('--paginate', '--slurp');
+  const input=payload===undefined?undefined:JSON.stringify(payload);
+  const jobReadOnly=endpoint==='graphql' && /^\s*query\b/.test(payload?.query || '');
   return new Promise((resolve, reject) => {
-    const child = execFile('gh', args, { env, maxBuffer: 24 * 1024 * 1024, timeout: 45000 }, (error, stdout, stderr) => {
+    const child = execFile('gh',args,{env,maxBuffer:24 * 1024 * 1024,timeout:45000,trackTransport:false,jobReadOnly},(error,stdout,stderr)=>{
+      accountJobBytes(Buffer.byteLength(stdout || ''),Buffer.byteLength(input || ''));
       if (error) {
         if (/secondary rate limit|HTTP 429/i.test(stderr) && !/API rate limit exceeded/i.test(stderr)) {
           const now=Date.now();
@@ -54,9 +57,9 @@ export async function gh(endpoint, payload, pages = false, { allowEmpty = false,
       if (allowEmpty && !stdout.trim()) return resolve(null);
       try { resolve(JSON.parse(stdout)); } catch { reject(Error('GitHub 返回了无效的 JSON')); }
     });
-    if (payload !== undefined) {
+    if (input !== undefined) {
       child.stdin.on('error', () => {});
-      child.stdin.end(JSON.stringify(payload));
+      child.stdin.end(input);
     }
   });
 }

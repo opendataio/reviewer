@@ -1,6 +1,6 @@
 import {taskInvocation} from './task-agents.mjs';
 import {fileURLToPath} from 'node:url';
-import {spawn} from 'node:child_process';
+import {spawn,jobSignal} from './job-context.mjs';
 import {mkdir,realpath,stat,readFile,rm} from 'node:fs/promises';
 import {join,isAbsolute} from 'node:path';
 
@@ -69,8 +69,12 @@ export async function executeCodexTask({id,text,previous=[],directory,timeoutMin
     if (value.type==='turn.failed' || value.type==='error') eventError=tail(value.error?.message || value.message || 'AI 执行失败',1000);
     publish();
   }
+  const taskSignal=jobSignal();
+  const cancelTask=()=>stop('cancelled');
   const result=await new Promise(resolve=>{
     child=spawn(process.execPath,[fileURLToPath(new URL('./codex-task-child.mjs',import.meta.url)),bin || agent.bin,...agent.args],{cwd:workspace,env:{...env,...agent.env},detached:process.platform!=='win32',stdio:['pipe','pipe','pipe','ipc']});
+    taskSignal?.addEventListener('abort',cancelTask,{once:true});
+    if (taskSignal?.aborted) cancelTask();
     child.stdout.setEncoding('utf8');child.stderr.setEncoding('utf8');
     child.stdout.on('data',chunk=>{
       buffer+=chunk.toString();
@@ -89,7 +93,7 @@ export async function executeCodexTask({id,text,previous=[],directory,timeoutMin
       finally {polling=false;if(!ended)publish();}
     },1000);
     publish(true);
-  }).finally(()=>{clearTimeout(timeout);clearInterval(poller);clearTimeout(killer);});
+  }).finally(()=>{taskSignal?.removeEventListener('abort',cancelTask);clearTimeout(timeout);clearInterval(poller);clearTimeout(killer);});
   if (reason) signal('SIGKILL');
   await progress;
   reply=tail(agent.format==='codex'?await readFile(output,'utf8').catch(()=>reply):reply,32000).trim();

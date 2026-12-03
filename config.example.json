@@ -15,10 +15,10 @@
     "traffic": {"enabled": true, "sampleSeconds": 2, "historyMinutes": 1440, "proxyPorts": []},
     "ciLogs": {"maxEntries": 256, "maxBytes": 2097152, "ttlMs": 21600000},
     "intervals": {
-      "reviewSync": 60000,
+      "reviewSync": 120000,
       "review": 9000,
       "authorSync": 120000,
-      "author": 9000,
+      "author": 60000,
       "learning": 3600000,
       "approval": 60000,
       "releaseHistory": 300000

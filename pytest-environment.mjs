@@ -1,5 +1,5 @@
 import {setTimeout as wait} from 'node:timers/promises';
-import {execFile} from 'node:child_process';
+import {execFile} from './job-context.mjs';
 import {promisify} from 'node:util';
 import {createHash} from 'node:crypto';
 import {join,isAbsolute,sep} from 'node:path';

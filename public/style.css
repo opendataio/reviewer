@@ -385,3 +385,6 @@ th[aria-sort] .column-sort span { opacity:1; }
 .traffic-legend .traffic-upload::before { border-block-start:2px dashed var(--traffic-up); }
 .traffic-footer { border-block-start:1px solid var(--line); border-block-end:0; }
 .traffic-footer .description { margin:0; }
+
+.job-name { text-decoration:underline dotted; text-underline-offset:3px; }
+.job-traffic { white-space:nowrap; font-variant-numeric:tabular-nums; }

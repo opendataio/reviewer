@@ -1,4 +1,4 @@
-import {execFile,spawn} from 'node:child_process';
+import {execFile,spawn,accountJobBytes,checkJobCancellation,jobSignal} from './job-context.mjs';
 import {get as httpsGet} from 'node:https';
 import {getCACertificates} from 'node:tls';
 import {randomUUID} from 'node:crypto';
@@ -27,13 +27,14 @@ async function githubReleaseJSON(path,errorKey) {
   githubCA ??= [...new Set([...getCACertificates('default'),...getCACertificates('system')])];
   const response=await new Promise((resolve,reject)=>{
     httpsGet('https://api.github.com/repos/'+repository+path,{
-      headers:{Accept:'application/vnd.github+json','User-Agent':'Reviewer'},ca:githubCA,signal:AbortSignal.timeout(15000),
+      headers:{Accept:'application/vnd.github+json','User-Agent':'Reviewer'},ca:githubCA,signal:jobSignal()?AbortSignal.any([jobSignal(),AbortSignal.timeout(15000)]):AbortSignal.timeout(15000),
     },resolve).on('error',reject);
   }).catch(()=>{throw Error(errorKey);});
   if (response.statusCode!==200) {response.resume();throw Error(errorKey);}
   let bytes=0;
   const chunks=[];
   for await (const chunk of response) {
+    accountJobBytes(chunk.length);
     bytes+=chunk.length;
     if (bytes>1024*1024) throw Error(errorKey);
     chunks.push(chunk);
@@ -127,14 +128,15 @@ export function releaseUpdater({directory,version,launch,endpoint,busy,readOnly=
     await stage({commit,manual:true,dueAt:clock()});
     return snapshot();
   });
-  async function tick() {
+  async function tick({checkHead=true,checkHandoff=true,force=false}={}) {
     if (!configurable || checking) return;
     checking=true;
     try {
       const now=clock();
-      if (!lastCheck || now-lastCheck>=(readOnly?300000:60000)) {
+      if (checkHead && (force || !lastCheck || now-lastCheck>=(readOnly?300000:60000))) {
         lastCheck=now;
         const remote=await head(readOnly).catch(()=>null);
+        checkJobCancellation();
         headStatus=remote?'done':'failed';
         await serial(async()=>{
           const [config,notice]=await Promise.all([preferences(),saved()]);
@@ -144,8 +146,11 @@ export function releaseUpdater({directory,version,launch,endpoint,busy,readOnly=
             await writeUpdateFile(directory,'release-notice',{});
         });
       }
+      if (!checkHandoff) return;
       await serial(async()=>{
+        checkJobCancellation();
         const [config,notice]=await Promise.all([preferences(),saved()]);
+        checkJobCancellation();
         if (supported && config.enabled && notice.commit!==version && notice.status==='scheduled' && notice.dueAt<=now) {
           // The installer stages and tests before requesting an idle handoff.
           await stage(notice);

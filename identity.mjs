@@ -1,3 +1,4 @@
+import {jobFetch} from './job-context.mjs';
 import { gh } from './github.mjs';
 import { get, put, list, record, del, settings, time } from './store.mjs';
 import { localConfig } from './local-config.mjs';
@@ -113,20 +114,26 @@ export function recentSlackProfiles() {
     ...row,workspaceName:row.workspaceName || knownWorkspace(row.slackId.split(':')[0])?.name || '',
   }));
 }
-export async function identifySlack(team, member) {
+export function observedSlackProfile(id) {
+  if (typeof id!=='string') return null;
+  const matches=id.includes(':')?[get('slackSeen',id)].filter(Boolean):
+    list('slackSeen').filter(row=>row.slackId?.endsWith(':'+id));
+  return matches.length===1?matches[0]:null;
+}
+export async function identifySlack(team, member, {force=false}={}) {
   const slackId = normalizeSlack(team + ':' + member);
   if (!slackId) return '';
   if (get('identityDenied',slackId) || get('identityDenied',member)) return slackId;
   if (inFlight.has(slackId)) return inFlight.get(slackId);
   const work = async () => {
     const previous = get('slackSeen', slackId);
-    if (previous && Date.now() - Date.parse(previous.at) < 8 * 3600000) return slackId;
+    if (!force && previous && Date.now() - Date.parse(previous.at) < 8 * 3600000) return slackId;
     put('slackSeen', slackId, { ...previous,slackId,at:time() });
     if (resolveSlack(slackId).length) return slackId;
     const token = process.env.SLACK_BOT_TOKEN || process.env.SLACK_USER_TOKEN;
     if (!token) return slackId;
     try {
-      const response = await fetch('https://slack.com/api/users.info?user=' + encodeURIComponent(member), {
+      const response = await jobFetch('https://slack.com/api/users.info?user=' + encodeURIComponent(member), {
         headers:{ Authorization:'Bearer ' + token }, signal:AbortSignal.timeout(12000),
       });
       const result = await response.json();
@@ -160,7 +167,9 @@ export async function identifySlack(team, member) {
       }
       if (!resolveSlack(slackId).length && !get('identityDenied',slackId) && !get('identityDenied',member)) {
         const candidate = list('identity').find(x => x.source === 'profile' && x.slack.includes(slackId));
-        const github = matched.length === 1 ? matched : [...new Set([...explicit,...matched])];
+        const handles=[...new Set([result.user.name,profile.display_name].map(value=>vipKey(profileLabel(value)))
+          .filter(value=>value && githubId.test(value) && candidates.includes(value)))];
+        const github=matched.length===1?matched:[...new Set([...explicit,...matched,...(handles.length===1?handles:[])])];
         if (github.length) {
           const row = { github, slack:[slackId], source:matched.length === 1 ? 'email' : 'profile', at:time() };
           if (candidate) put('identity',candidate.id,{...row,id:candidate.id}); else record('identity',row);

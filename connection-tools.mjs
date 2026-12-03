@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile } from './job-context.mjs';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -140,7 +140,9 @@ export function refreshToolAuth(id,force=false) {
       if(id==='claude') return JSON.parse(stdout).loggedIn===true?'ready':'login';
       if(id==='codex') return /logged in/i.test(stdout+stderr)?'ready':'unavailable';
       if(id==='doubao') return /login_required|未登录/.test(stdout+stderr)?'login':'ready';
-      return /^[-A-Za-z0-9]+$/.test(stdout.trim()) && stdout.trim()!=='null'?'ready':'unavailable';
+      const login=stdout.trim();
+      if (/^[-A-Za-z0-9]+$/.test(login) && login!=='null') {entry.login=login;return 'ready';}
+      return 'unavailable';
     } catch(error) {
       const detail=String(error.stdout || '')+' '+String(error.stderr || '');
       if ((id==='doubao' && error.code===4) ||
@@ -167,8 +169,11 @@ export function connectionAuthState() {
   }));
 }
 
-export function refreshConnectionAuth() {
-  return Promise.allSettled(Object.keys(authChecks).map(id=>refreshToolAuth(id))).then(results=>({
+export async function verifiedGitHubLogin(force=false) {
+  return await refreshToolAuth('github',force)==='ready' ? authCache.get('github')?.login || '' : '';
+}
+export function refreshConnectionAuth(force=false) {
+  return Promise.allSettled(Object.keys(authChecks).filter(id=>id!=='github').map(id=>refreshToolAuth(id,force))).then(results=>({
     summary:'connections',count:results.filter(result=>result.status==='fulfilled' && result.value==='ready').length,
   }));
 }

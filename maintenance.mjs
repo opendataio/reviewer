@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile } from './job-context.mjs';
 import { promisify } from 'node:util';
 import { cp, mkdtemp, readFile, writeFile, rename } from 'node:fs/promises';
 import { basename, join } from 'node:path';

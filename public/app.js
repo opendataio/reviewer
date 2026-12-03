@@ -61,6 +61,7 @@ const searchQuery=()=>linkedQuery ?? queries[searchView(active,filter)] ?? '';
 let language=savedPrefs.language==='en'?'en':'zh';
 let theme=savedPrefs.theme==='dark'?'dark':'light';
 let initialized=false;
+let settingsVerificationRequested=false;
 let searchTimer;
 let state;
 let renderedState;
@@ -1100,6 +1101,9 @@ function editPeriodicJob(key) {
   </form>`);
 }
 
+function jobTrafficCounts(bytes) {
+  return bytes?`↑ ${trafficSize(bytes.up,language)} · ↓ ${trafficSize(bytes.down,language)}`:'—';
+}
 function periodicJobsMarkup() {
   const jobs=state.periodicJobs || {};
   const stamp=at=>at===null || at===undefined?'—':escape(when(at));
@@ -1108,17 +1112,26 @@ function periodicJobsMarkup() {
     return `<h3>${title}</h3><div class="table-wrap"><table><thead><tr>
       <th>${uiCopy('jobs.job')}</th><th>${uiCopy('jobs.interval')}</th><th>${uiCopy('jobs.lastRun')}</th><th>${uiCopy('jobs.finished')}</th>
       <th>${uiCopy('jobs.nextRun')}</th><th>${uiCopy('ui.status')}</th><th>${uiCopy('jobs.summary')}</th>
+      <th>${uiCopy('jobs.traffic')}</th><th>${uiCopy('ui.actions')}</th>
       </tr></thead><tbody>${items.map(job=>`<tr data-periodic-job="${escape(role+':'+job.id)}">
-      <td>${uiCopy('jobs.name.'+job.id) || escape(job.id)}</td>
+      <td><span class="job-name" tabindex="0" title="${escape(uiCopy('jobs.detail.'+job.id) || uiCopy('jobs.detail.generic'))}">${uiCopy('jobs.name.'+job.id) || escape(job.id)}</span></td>
       <td><span data-no-translate>${escape(intervalText(job.interval))}</span>
         ${job.minInterval?action(uiCopy('ui.edit'),'periodic-interval-edit',role+':'+job.id,'ghost'):''}</td>
       <td>${stamp(job.lastAt)}</td><td>${stamp(job.finishedAt)}</td>
       <td>${stamp(job.nextAt)}</td><td>${uiCopy('jobs.state.'+job.status)}</td>
       <td>${uiCopy('jobs.result.'+job.summary)}${job.count===undefined?'':' · '+escape(job.count)}
-      ${job.error?`<small data-no-translate>${escape(job.error)}</small>`:''}</td></tr>`).join('')}</tbody></table></div>`;
+      ${job.error?`<small data-no-translate>${escape(job.error)}</small>`:''}</td>
+      <td class="job-traffic">${job.traffic?`<div>${uiCopy('jobs.trafficLast')} <span data-no-translate>${jobTrafficCounts(job.traffic.last)}</span></div>
+        <div>${uiCopy('jobs.trafficTotal')} <span data-no-translate>${jobTrafficCounts(job.traffic.total)}</span></div>`:'—'}</td>
+      <td><div class="actions">${job.traffic?`<button class="button ghost" type="button" data-action="periodic-job-run"
+        data-id="${escape(role+':'+job.id)}" ${['running','cancelling'].includes(job.status)?'disabled':''}>${uiCopy('jobs.run')}</button>
+        ${['running','cancelling'].includes(job.status)?`<button class="button ghost" type="button" data-action="periodic-job-cancel"
+        data-id="${escape(role+':'+job.id)}" ${job.status==='cancelling'?'disabled':''}>${uiCopy('jobs.cancel')}</button>`:''}`:''}</div></td>
+      </tr>`).join('')}</tbody></table></div>`;
   };
   const evolution=state.evolutionWork?.schedule;
   return `<section class="panel"><h2>${uiCopy('jobs.title')}</h2>
+    <p class="description">${uiCopy('jobs.trafficEstimate')}</p>
     ${group(uiCopy('jobs.local'),jobs.local,state.mode==='admin'?'admin':'reviewer')}
     ${state.mode==='admin' && !state.workerOnline?`<p class="description">${uiCopy('jobs.workerStale')}</p>`:''}
     ${group(uiCopy('jobs.worker'),jobs.worker,'reviewer')}
@@ -1516,7 +1529,7 @@ const nameLines=value=>String(value || '').split(/\r?\n/).map(line=>line.trim())
 function identityPage() {
   const provenance={manual:uiCopy("ui.manually-verified"),email:uiCopy("ui.public-email-match"),profile:uiCopy("ui.profile-link-needs-confirmation")};
   const entries=state.identities.map(item=>`<div class="rule"><span class="tag">${provenance[item.source]||uiCopy("ui.linked")}</span>
-    <div><p>${item.github.map(name=>'@'+escape(name)).join('、')}</p>${item.slack.map(id=>`<small>${slackIdentityText(id)}</small>`).join('<br>')}
+    <div><p>${item.github.map(name=>'@'+escape(name)).join('、')}</p>${item.slack.map(id=>`<small>${slackIdentityText(id,item.slackProfiles)}</small>`).join('<br>')}
     ${item.aliases?.length?`<div class="description">${uiCopy("ui.slack-name")} <span data-no-translate>${escape(item.aliases.join('、'))}</span></div>`:''}</div>
     <div class="actions">${action(item.source==='profile'?uiCopy("ui.confirm-edit"):uiCopy("ui.edit-2"),'identity-edit',item.id)}${action(uiCopy("ui.delete"),'identity-delete',item.id,'ghost danger')}</div></div>`).join('');
   const unlinked=state.slackSeen.filter(seen=>!state.identities.some(x=>x.slack.includes(seen.slackId) || x.slack.includes(seen.slackId.split(':').at(-1))));
@@ -1526,9 +1539,13 @@ function identityPage() {
   return hero(uiCopy("ui.people-identities"),uiCopy("ui.link-multiple-github-ids-slack-ids-and-slack-names"),action(uiCopy("ui.add-mapping"),'identity-edit','','primary')) +
     `<section class="panel"><div class="panel-heading"><h2>${uiCopy("ui.github-slack-mapping")}</h2></div>${entries || `<p class="empty">${uiCopy("ui.incoming-slack-events-are-matched-automatically-when-possible-you")}</p>`}</section>` + (pending?`<section class="panel"><div class="panel-heading"><h2>${uiCopy("ui.slack-contacts-without-a-github-link")}</h2></div>${pending}</section>`:'');
 }
-function slackIdentityText(id) {
-  const matches=state.slackSeen.filter(row=>row.slackId===id || (!id.includes(':') && row.slackId.endsWith(':'+id)));
-  const profile=matches.length===1?matches[0]:null;
+function slackIdentityProfile(id,known=[]) {
+  const profiles=new Map([...state.slackSeen,...known].map(row=>[row.slackId,row]));
+  const matches=[...profiles.values()].filter(row=>row.slackId===id || (!id.includes(':') && row.slackId.endsWith(':'+id)));
+  return matches.length===1?matches[0]:null;
+}
+function slackIdentityText(id,known) {
+  const profile=slackIdentityProfile(id,known);
   const description=[profile?.displayName,profile?.workspaceName].filter(Boolean);
   return `${description.length?`<span data-no-translate>${description.map(escape).join(' · ')}</span> · `:''}<code>${escape(id)}</code>`;
 }
@@ -1539,10 +1556,13 @@ window.addEventListener('error', event => {
 function editIdentity(id, member='') {
   const item=state.identities.find(row=>row.id===id);
   const slackMembers=item?.slack || (member?[member]:[]);
-  openDrawer(item?uiCopy("ui.edit-identity-mapping"):uiCopy("ui.add-identity-mapping"),'',`${slackMembers.length?`<p class="description">${slackMembers.map(slackIdentityText).join('<br>')}</p>`:''}<form class="form" data-form="identity" data-id="${escape(id)}">
+  const aliases=item?.aliases?.length?item.aliases:[...new Set(slackMembers.map(slackId=>
+    slackIdentityProfile(slackId,item?.slackProfiles)?.displayName).filter(Boolean))];
+  openDrawer(item?uiCopy("ui.edit-identity-mapping"):uiCopy("ui.add-identity-mapping"),'',`${slackMembers.length?`<p class="description">${slackMembers.map(slackId=>slackIdentityText(slackId,item?.slackProfiles)).join('<br>')}</p>`:''}<form class="form" data-form="identity" data-id="${escape(id)}">
+    <p class="description">${uiCopy("jobs.identityEvidence")}</p>
     <label>${uiCopy("ui.github-id")} <small>${uiCopy("ui.one-per-line")}</small><textarea name="github" required>${escape(item?.github.join('\n'))}</textarea></label>
     <label>${uiCopy("ui.slack-id")} <small>${uiCopy("ui.one-per-line-use-workspace-member-or-member")}</small><textarea name="slack">${escape(item?.slack.join('\n') || member)}</textarea></label>
-    <label>${uiCopy("ui.slack-name-2")} <small>${uiCopy("ui.one-per-line-use-the-slack-name-when-the")}</small><textarea name="aliases">${escape(item?.aliases?.join('\n'))}</textarea></label>
+    <label>${uiCopy("ui.slack-name-2")} <small>${uiCopy("ui.one-per-line-use-the-slack-name-when-the")}</small><textarea name="aliases">${escape(aliases.join('\n'))}</textarea></label>
     <div><button class="button primary">${uiCopy("ui.save-mapping")}</button></div></form>`);
 }
 
@@ -2169,6 +2189,11 @@ function render() {
   trackedPRs=new Map(state.pullRequests.map(pr=>[pr.id,pr]));
   searchEvidence=new Map([...state.assigned.rows,...state.reviewDay.rows].map(row=>[row.id,row]));
   content.innerHTML = ({queue,reviewDay:reviewDayPage,assigned:assignedPage,approvals:approvalsPage,author:authorPage,failedCI:ciIncidentsPage,codexChat:codexChatPage,traffic:trafficPage,storage:storagePage,identity:identityPage,projects:projectPage,profile,activity,updates:updatesPage,evolution:evolutionPage,deployments:deploymentsPage,settings:settingsPage})[active]();
+  if (active!=='settings') settingsVerificationRequested=false;
+  if (active==='settings' && !settingsVerificationRequested && (state.mode!=='admin' || state.workerOnline)) {
+    settingsVerificationRequested=true;
+    void request('connection-verify-now',{}).then(()=>refresh()).catch(()=>{});
+  }
   if (active==='codexChat') void loadCodexChat();
   if (active==='storage') void loadStorage();
   if (active==='traffic') {renderTraffic();if (!trafficData) void loadTraffic();}
@@ -2384,6 +2409,15 @@ document.addEventListener('click', async event => {
   }
   if (chosen) { leaveLinkedSearch();filter=chosen; persistPreference({filter}); render(); return; }
   if (!name) return;
+  if (name==='periodic-job-run' || name==='periodic-job-cancel') {
+    const [role,job]=id.split(':');
+    try {
+      const result=await request(name,{role,id:job});
+      if (result.status==='busy' || result.status==='unavailable') toast(uiCopy('jobs.control.'+result.status));
+      await refresh(true);
+    } catch(error) {toast(text(error.message));}
+    return;
+  }
   if (name==='periodic-interval-edit') {editPeriodicJob(id);return;}
   if (name==='traffic-range') {trafficRange=Number(id);renderTraffic();return;}
   if (name==='traffic-reset') {
@@ -2528,7 +2562,12 @@ document.addEventListener('click', async event => {
   }
   if (name==='own-detail') { authorDetail(id); return; }
   if (name==='identity-edit') { editIdentity(id); return; }
-  if (name==='identity-new') { editIdentity('',id); return; }
+  if (name==='identity-new') {
+    try {await request('identity-probe',{id});await refresh(true);} catch {}
+    const suggestion=state.identities.find(row=>row.slack.includes(id));
+    editIdentity(suggestion?.id || '',id);
+    return;
+  }
   button.disabled = true;
   try {
     if (name==='own-review') {
