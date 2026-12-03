@@ -167,7 +167,7 @@ th:last-child,td:last-child { width:135px; }
 [data-theme=dark] .chip.needs,[data-theme=dark] .chip.labels,[data-theme=dark] .chip.error,[data-theme=dark] .chip.queued,[data-theme=dark] .chip.reviewer,[data-theme=dark] .chip.checking,[data-theme=dark] .notice { background:#463820; color:#f3d7a1; border-color:#665232; }
 .connection-actions { margin-top:10px; }
 .summary { display:grid; gap:10px; }
-.summary-languages { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+.summary-languages { display:grid; gap:10px; }
 .summary-copy { border:1px solid var(--line); border-radius:8px; padding:13px; min-width:0; }
 .summary-copy h4 { margin:13px 0 4px; }
 .summary-copy p { color:var(--muted); line-height:1.55; margin:0; white-space:pre-line; overflow-wrap:anywhere; }
@@ -178,7 +178,6 @@ th:last-child,td:last-child { width:135px; }
 .ci-incident summary { cursor:pointer; }
 .ci-incident summary .chip { margin:0 6px; }
 .ci-incident .actions { margin-top:10px; }
-@media(max-width:550px) { .summary-languages{grid-template-columns:1fr;} }
 .review-outcome { display:grid; gap:5px; justify-items:start; }
 .review-outcome a { font-size:11px; white-space:nowrap; }
 .history-actions { gap:3px; }

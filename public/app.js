@@ -1,15 +1,15 @@
-import { translate, setLanguage, displayLanguage } from '/i18n.js';
+import { uiCopy, text, translate, setLanguage, displayLanguage } from '/i18n.js';
 import { compilePRFilter, indexPR, suggestPRFilters } from '/pr-filter.js';
 const chartModule=await import('/review-day-charts.js').catch(()=>null);
 const content = document.querySelector('#content');
 const drawer = document.querySelector('#detail');
 const connectionStatus = document.querySelector('#connection-status');
-const navNames = {queue:'PR 队列',reviewDay:'Review Day',assigned:'分配给我',approvals:'批准总结',author:'我的 PR',failedCI:'Failed CI',codexChat:'AI 任务',storage:'数据管理',identity:'人物与身份',projects:'项目',profile:'审查画像',activity:'活动记录',updates:'更新记录',deployments:'部署实例',settings:'连接与设置'};
-const phases = {checking:'读取中',queued:'等我 Review',ready:'草稿待看',reviewer:'等我 Review',manualReview:'待人工审查',author:'等作者',quiet:'已审查，无评论',
-  approved:'已批准',merged:'已合并',paused:'已暂停',ignored:'已忽略',closed:'已关闭',draftPR:'Draft PR',private:'私有仓库',own:'自己的 PR',
-  old:'超出时间范围',disabled:'项目已停用',filtered:'人物规则未通过',needs:'等我处理',prepared:'候选已验证',running:'等 CI',watching:'跟进中',
-  labels:'有标签建议',working:'处理中',reviewing:'正在审查',publishing:'正在发布',error:'需查看现场',protected:'专项验证',oversize:'超出自动审查范围'};
-const filters = {all:'全部',automatic:'自动审查队列',quotaFree:'免额度审查请求',reviewed:'已自动审查',running:'进行中',deferred:'等待额度',retrying:'等待重试',oversize:'超出自动审查范围',manualReview:'待人工审查',review:'等我 Review',author:'等作者',paused:'已暂停',complete:'其他'};
+const navNames = {queue:uiCopy("ui.review-queue"),reviewDay:'Review Day',assigned:uiCopy("ui.assigned-to-me"),approvals:uiCopy("ui.approval-brief"),author:uiCopy("ui.my-prs"),failedCI:'Failed CI',codexChat:uiCopy("ui.ai-tasks"),storage:uiCopy("ui.data-management"),identity:uiCopy("ui.people-identities"),projects:uiCopy("ui.projects"),profile:uiCopy("ui.review-profile"),activity:uiCopy("ui.activity"),updates:uiCopy("ui.update-log"),deployments:uiCopy("ui.deployments"),settings:uiCopy("ui.connections-settings")};
+const phases = {checking:uiCopy("ui.loading"),queued:uiCopy("ui.needs-my-review"),ready:uiCopy("ui.draft-ready"),reviewer:uiCopy("ui.needs-my-review"),manualReview:uiCopy("ui.needs-manual-review"),author:uiCopy("ui.waiting-for-author"),quiet:uiCopy("ui.reviewed-without-comment"),
+  approved:uiCopy("ui.approved"),merged:uiCopy("ui.merged"),paused:uiCopy("ui.paused"),ignored:uiCopy("ui.ignored"),closed:uiCopy("ui.closed"),draftPR:'Draft PR',private:uiCopy("ui.private-repository"),own:uiCopy("ui.own-pr"),
+  old:uiCopy("ui.outside-activity-window"),disabled:uiCopy("ui.project-disabled"),filtered:uiCopy("ui.requester-filtered"),needs:uiCopy("ui.needs-attention"),prepared:uiCopy("ui.candidate-verified"),running:uiCopy("ui.waiting-for-ci"),watching:uiCopy("ui.watching"),
+  labels:uiCopy("ui.labels-suggested"),working:uiCopy("ui.in-progress"),reviewing:uiCopy("ui.reviewing"),publishing:uiCopy("ui.publishing"),error:uiCopy("ui.needs-investigation"),protected:uiCopy("ui.special-purpose-validation"),oversize:uiCopy("ui.outside-automatic-review-scope")};
+const filters = {all:uiCopy("ui.all"),automatic:uiCopy("ui.automatic-review-queue"),quotaFree:uiCopy("ui.requests-without-quota-limit"),reviewed:uiCopy("ui.reviewed-prs"),running:uiCopy("ui.in-progress-2"),deferred:uiCopy("ui.waiting-for-daily-quota"),retrying:uiCopy("ui.waiting-to-retry"),oversize:uiCopy("ui.outside-automatic-review-scope"),manualReview:uiCopy("ui.needs-manual-review"),review:uiCopy("ui.needs-my-review"),author:uiCopy("ui.waiting-for-author"),paused:uiCopy("ui.paused"),complete:uiCopy("ui.other")};
 let savedPrefs={};
 try { savedPrefs=JSON.parse(localStorage.getItem('reviewer-preferences') || '{}') || {}; } catch {}
 let active=Object.hasOwn(navNames,savedPrefs.view)?savedPrefs.view:'queue';
@@ -74,31 +74,31 @@ const github = link => /^https:\/\/github\.com\//i.test(link || '') ? escape(lin
 const external=(url,text)=>/^https:\/\/(?:github\.com|buildkite\.com)\//i.test(url || '') ? `<a href="${escape(url)}" target="_blank" rel="noreferrer">${escape(text)}</a>` : escape(text);
 const when = value => value ? new Date(value).toLocaleString(language==='en'?'en-US':'zh-CN',
   { timeZone:state?.quotaTimeZone,month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23' }) : '—';
-const chip = phase => `<span class="chip ${phase}">${phases[phase] || '读取中'}</span>`;
+const chip = phase => `<span class="chip ${phase}">${phases[phase] || uiCopy("ui.loading")}</span>`;
 function prStatusMarkup(pr) {
   if (!pr || ['merged','closed'].includes(pr.phase)) return '';
   const ci=pr.ciStatusHead===pr.head?pr.requiredCI?.ci:'unknown';
-  const labels={failed:['error','必需 CI 失败'],pending:['checking','必需 CI 进行中'],passed:['approved','必需 CI 已通过'],
-    none:['watching','无必需 CI'],unknown:['checking','必需 CI 待核对']};
+  const labels={failed:['error',uiCopy("ui.required-ci-failed")],pending:['checking',uiCopy("ui.required-ci-pending")],passed:['approved',uiCopy("ui.required-ci-passed")],
+    none:['watching',uiCopy("ui.no-required-ci")],unknown:['checking',uiCopy("ui.required-ci-unknown")]};
   const [kind,text]=labels[ci] || labels.unknown;
   const failures=ci==='failed'?(pr.requiredCI?.ciFailures || []):[];
   return `<div class="pr-status"><span class="chip ${kind}">${text}</span>${pr.autoMergeEnabled===true?
-    '<span class="chip watching">已开启自动合并</span>':''}${failures.length?`<div class="pr-meta">${failures.map(escape).join(' · ')}</div>`:''}</div>`;
+    `<span class="chip watching">${uiCopy("ui.auto-merge-enabled")}</span>`:''}${failures.length?`<div class="pr-meta">${failures.map(escape).join(' · ')}</div>`:''}</div>`;
 }
 
 const label = pr => pr.repo + '#' + pr.number;
-const ciPlanText={skip:'可跳过昂贵 CI',smoke:'保留 smoke',full:'需要完整验证',standard:'保留默认 CI'};
+const ciPlanText={skip:uiCopy("ui.expensive-ci-may-be-skipped"),smoke:uiCopy("ui.keep-smoke-tests"),full:uiCopy("ui.full-validation-needed"),standard:uiCopy("ui.keep-default-ci")};
 function ciPlanMarkup(plan) {
   if (!plan) return '';
   return `<div class="description"><strong>${ciPlanText[plan.kind] || ''}</strong> · ${escape(plan.reason)}
-    ${plan.hasSkip && plan.kind!=='skip'?`<div>已有跳过标签，建议先核对 smoke 覆盖</div>`:''}</div>`;
+    ${plan.hasSkip && plan.kind!=='skip'?`<div>${uiCopy("ui.a-skip-label-is-present-check-smoke-coverage-first")}</div>`:''}</div>`;
 }
 const action = (label,name,id='',variant='') =>
   `<button type="button" class="button ${variant}" data-action="${name}" data-id="${escape(id)}">${escape(label)}</button>`;
 const bucket = pr => ['queued','ready','reviewer','checking','manualReview'].includes(pr.phase) ? 'review' :
   ['author','paused','oversize'].includes(pr.phase) ? pr.phase : 'complete';
-const ruleSource = source => github(source) ? `<a href="${github(source)}" target="_blank" rel="noreferrer">查看历史评论 ↗</a>` :
-  escape(state.feedback.some(item => item.id === source) ? '来自你的反馈' : (/^[a-f\d-]{36}$/i.test(source) ? '来自你的反馈' : source));
+const ruleSource = source => github(source) ? `<a href="${github(source)}" target="_blank" rel="noreferrer">${uiCopy("ui.view-historical-comment")}</a>` :
+  escape(state.feedback.some(item => item.id === source) ? uiCopy("ui.from-your-feedback") : (/^[a-f\d-]{36}$/i.test(source) ? uiCopy("ui.from-your-feedback") : source));
 function toast(text) {
   const toast = document.querySelector('#toast');
   toast.textContent = translate(text);
@@ -125,14 +125,14 @@ async function request(path, data) {
   }
   if (!response.ok) throw Error(result.error);
   if (response.status===202 && result.commandId) {
-    for (let attempt=0;attempt<(['own-review','pr-ci-repair'].includes(path)?720:24);attempt++) {
+    for (let attempt=0;attempt<(['own-review','pr-ci-repair','connection-install'].includes(path)?720:24);attempt++) {
       const command=await request('admin-command-status',{id:result.commandId});
       if (command.status==='done') return command.result ?? {ok:true};
       if (command.status==='failed') throw Error(command.error);
       if (!state.workerOnline) break;
       await new Promise(resolve=>setTimeout(resolve,500));
     }
-    throw Error('请求已保存，等待执行服务处理');
+    throw Error(uiCopy("ui.request-saved-waiting-for-the-worker"));
   }
   return result;
 }
@@ -214,14 +214,14 @@ function updateStorageStatus() {
   const status=document.querySelector('#storage-status');
   status.hidden=!state && connectionStatus.hidden;
   const storage=state?.storageTarget;
-  let detail=translate('存储目标未知');
-  if (!connectionStatus.hidden) detail=translate('存储状态未确认');
-  else if (storage?.engine==='sqlite') detail=translate('本地 SQLite')+' · '+storage.target;
+  let detail=translate(uiCopy("ui.storage-target-unknown"));
+  if (!connectionStatus.hidden) detail=translate(uiCopy("ui.storage-status-unverified"));
+  else if (storage?.engine==='sqlite') detail=translate(uiCopy("ui.local-sqlite"))+' · '+storage.target;
   else if (storage?.engine==='mongodb') {
     const name=storage.hosts.some(host=>/\.mongodb\.net(?::\d+)?$/i.test(host))?'MongoDB Atlas':'MongoDB';
     detail=[name,storage.target,...storage.hosts].join(' · ');
     const usage=state.databaseUsage;
-    if(usage?.available) detail+=' · '+mb(usage.usedBytes)+' / '+mb(usage.budgetBytes)+(usage.scope==='cluster'?' · cluster':' · database only')+(usage.ratio>=.8?' ⚠':'');
+    if(usage?.available) detail+=' · '+mb(usage.usedBytes)+' / '+mb(usage.budgetBytes)+(' · '+text(usage.scope==='cluster'?'ui.cluster-scope':'ui.database-only-scope'))+(usage.ratio>=.8?' ⚠':'');
   }
   for (const target of document.querySelectorAll('[data-storage-target]')) {
     if (target.textContent!==detail) target.textContent=detail;
@@ -238,30 +238,31 @@ function updateServiceMode() {
   banner.hidden=!admin;
   tracking.hidden=!mode;
   if (!mode) return;
-  label.textContent=translate(admin?'管理员模式':'执行模式');
-  tracking.textContent=translate(state.trackingPaused?'恢复所有自动跟进':'暂停所有自动跟进');
+  label.textContent=translate(admin?uiCopy("ui.administrator-mode"):uiCopy("ui.reviewer-worker-mode"));
+  tracking.textContent=translate(state.trackingPaused?uiCopy("ui.resume-all-automatic-tracking"):uiCopy("ui.pause-all-automatic-tracking"));
   tracking.setAttribute('aria-pressed',String(state.trackingPaused===true));
-  if (admin) banner.textContent=translate(state.workerOnline?'执行服务在线':'执行服务离线')+' · '+
-    translate('此界面读取数据库，手动请求交给执行服务处理。');
+  if (admin) banner.textContent=translate(state.workerOnline?uiCopy("ui.worker-online"):uiCopy("ui.worker-offline"))+' · '+
+    translate(uiCopy("ui.this-workspace-reads-from-the-database-and-sends-manual"));
 }
 function display() {
+  setLanguage(language);
+  for (const section of document.querySelectorAll("[data-summary-language]")) section.hidden=section.dataset.summaryLanguage!==language;
   document.querySelector('#workspace-title').textContent=state?.workspaceTitle?.[language] || '';
   const versionLabel=document.querySelector('#app-version');
   const version=state?.version;
   versionLabel.hidden=!state;
   versionLabel.title=version?.commit || '';
   if (version) {
-    versionLabel.textContent=(language==='en'?'Commit ':'提交 ')+version.commit.slice(0,12)+' · '+commitTime(version.committedAt);
-  } else versionLabel.textContent=language==='en'?'Deployment version unverified':'部署版本未核验';
+    versionLabel.textContent=(text('ui.commit').trimEnd()+' ')+version.commit.slice(0,12)+' · '+commitTime(version.committedAt);
+  } else versionLabel.textContent=text('ui.deployment-version-unverified');
   document.documentElement.dataset.theme=theme;
   document.documentElement.lang=language==='en'?'en':'zh-CN';
-  document.title=language==='en'?'Reviewer · Review workspace':'Reviewer · 审查工作台';
+  document.title=text('ui.reviewer-review-workspace');
   const languageButton=document.querySelector('[data-action=language]');
-  languageButton.textContent=language==='en'?'中文':'EN';
-  languageButton.setAttribute('aria-label',language==='en'?'Switch to Chinese':'切换英文');
+  languageButton.textContent=language==='en'?uiCopy("ui.chinese-language-toggle"):text('shell.language-en');
+  languageButton.setAttribute('aria-label',language==='en'?text('shell.switch-to-chinese'):text('ui.switch-to-english'));
   const themeButton=document.querySelector('[data-action=theme]');
-  themeButton.setAttribute('aria-label',theme==='dark'?'切换浅色主题':'切换深色主题');
-  setLanguage(language);
+  themeButton.setAttribute('aria-label',theme==='dark'?uiCopy("ui.switch-to-light-theme"):uiCopy("ui.switch-to-dark-theme"));
   updateStorageStatus();
   updateServiceMode();
   displayLanguage(document.body);
@@ -273,7 +274,7 @@ function updateReviewDayCharts() {
   const {drawReviewDayCharts,hourlyReviewDay}=chartModule;
   const board=state.reviewDay;
   const bins=hourlyReviewDay(board.rows.filter(matchesProject),board.window,state.status.login);
-  drawReviewDayCharts(content,bins,{language,timeZone:board.window?.timezone || state.quotaTimeZone,dark:theme==='dark',throughLabel:translate('截至')});
+  drawReviewDayCharts(content,bins,{language,timeZone:board.window?.timezone || state.quotaTimeZone,dark:theme==='dark',throughLabel:translate(uiCopy("ui.through"))});
 }
 
 function reviewDayCharts(board) {
@@ -287,29 +288,29 @@ function reviewDayCharts(board) {
     <div class="trend-plot"><canvas width="540" height="170" tabindex="0" aria-label="${title}"></canvas>
       <div class="trend-tooltip" aria-hidden="true" hidden></div></div><output></output>
   </section>`;
-  return `<section class="review-day-trends"><div class="trend-heading"><h2>累计趋势</h2>
+  return `<section class="review-day-trends"><div class="trend-heading"><h2>${uiCopy("ui.cumulative-trends")}</h2>
     <span>${time.formatRange(new Date(windowStart),new Date(windowEnd))} · ${escape(timezone)}</span></div>
-    <div class="trend-grid">${chart('合并 PR',['merged','myMerges'])}${chart('审查 PR',['reviewed'])}
-      ${chart('批准 PR',['approved','myApprovals'])}${chart('Slack PR 进度',['slackShared','slackReviewed','slackMerged'])}</div></section>`;
+    <div class="trend-grid">${chart(uiCopy("ui.merged-prs"),['merged','myMerges'])}${chart(uiCopy("ui.reviewed-prs-2"),['reviewed'])}
+      ${chart(uiCopy("ui.approved-prs"),['approved','myApprovals'])}${chart(uiCopy("ui.slack-pr-progress"),['slackShared','slackReviewed','slackMerged'])}</div></section>`;
 }
 const projectOptions = () => state.config.repos.filter(repo=>repo!=='*');
 function toolsMarkup() {
   const projects=projectOptions();
   const project=linkedQuery===undefined?selectedProject:'';
   return `<div class="pr-filter-field"><input id="queue-search" class="queue-search" type="search" maxlength="150"
-    aria-label="筛选 PR" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="pr-filter-options"
-    autocomplete="off" placeholder='筛选 PR，如 is:open ci:failed' value="${escape(searchQuery())}">
-    <details class="pr-filter-guide"><summary>筛选语法</summary>
-      <p>空格连接多个条件，加引号匹配带空格的文字，前缀 - 排除条件。</p>
+    aria-label="${uiCopy("ui.filter-prs")}" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="pr-filter-options"
+    autocomplete="off" placeholder='${uiCopy("ui.filter-prs-e-g-is-open-ci-failed")}' value="${escape(searchQuery())}">
+    <details class="pr-filter-guide"><summary>${uiCopy("ui.filter-syntax")}</summary>
+      <p>${uiCopy("ui.separate-filters-with-spaces-quote-phrases-prefix-a-condition")}</p>
       <div><code>is:open ci:failed -is:draft</code></div>
       <div><code>author:@me label:"needs review"</code></div>
-      <p>条件取决于当前列表已同步的数据。</p>
+      <p>${uiCopy("ui.filters-use-the-data-available-in-this-list")}</p>
       <div><code>repo:</code> <code>author:</code> <code>reviewer:</code> <code>assignee:</code> <code>base:</code> <code>label:</code>
       <code>is:</code> <code>status:</code> <code>ci:</code> <code>merge:</code> <code>source:</code> <code>recommendation:</code> <code>result:</code></div>
     </details></div>
-    <button type="button" class="button ghost" data-action="clear-search" hidden>清除搜索</button>
-    <span class="description" data-search-empty role="status" hidden>没有匹配的 PR</span>
-    ${projects.length>1?`<select id="project-filter" aria-label="筛选项目"><option value="">所有项目</option>
+    <button type="button" class="button ghost" data-action="clear-search" hidden>${uiCopy("ui.clear-search")}</button>
+    <span class="description" data-search-empty role="status" hidden>${uiCopy("ui.no-prs-match-your-search")}</span>
+    ${projects.length>1?`<select id="project-filter" aria-label="${uiCopy("ui.filter-by-project")}"><option value="">${uiCopy("ui.all-projects")}</option>
     ${projects.map(repo=>`<option value="${escape(repo)}" ${repo===project?'selected':''}>${escape(repo)}</option>`).join('')}</select>`:''}`;
 }
 function matchesProject(pr) { return linkedQuery!==undefined || !selectedProject || pr.repo.toLowerCase()===selectedProject.toLowerCase(); }
@@ -438,15 +439,15 @@ function slackRequestSource(signal) {
 }
 function trackForm() {
   return trackOpen ? `<section class="panel"><form class="form" data-form="track">
-    <label>PR 链接或编号<input type="text" name="pr" required maxlength="500" placeholder="owner/repo#123"></label>
-    <div class="actions"><button class="button" value="normal">加入队列</button>
-    <button class="button primary" value="urgent">立即审查 · 免额度</button></div></form></section>` : '';
+    <label>${uiCopy("ui.pr-url-or-reference")}<input type="text" name="pr" required maxlength="500" placeholder="owner/repo#123"></label>
+    <div class="actions"><button class="button" value="normal">${uiCopy("ui.add-to-queue")}</button>
+    <button class="button primary" value="urgent">${uiCopy("ui.review-now-no-quota-charge")}</button></div></form></section>` : '';
 }
 function reviewHistory() {
   const history=state.reviewHistory.filter(matchesProject);
   const activeRows=history.filter(item=>!item.removed);
-  const choices={all:'全部已审',sent:'已发评论',quiet:'无评论',removed:'已移除'};
-  const results={draft:'已生成草稿',sent:'已发评论',approved:'已批准',resolved:'已解决审查讨论',quiet:'无评论',sending:'发送中',uncertain:'发送待确认',discarded:'略过草稿'};
+  const choices={all:uiCopy("ui.all-reviewed"),sent:uiCopy("ui.comment-posted"),quiet:uiCopy("ui.no-comments"),removed:uiCopy("ui.removed")};
+  const results={draft:uiCopy("ui.draft-generated"),sent:uiCopy("ui.comment-posted"),approved:uiCopy("ui.approved"),resolved:uiCopy("ui.review-threads-resolved"),quiet:uiCopy("ui.no-comments"),sending:uiCopy("ui.sending"),uncertain:uiCopy("ui.delivery-unconfirmed"),discarded:uiCopy("ui.skip-draft")};
   const rows=reviewedFilter==='removed' ? history.filter(item=>item.removed) :
     activeRows.filter(item=>reviewedFilter==='sent' ? item.sentAt : reviewedFilter!=='quiet' || item.result==='quiet');
   const sorted=tableSorts.reviewed?.key;
@@ -459,24 +460,24 @@ function reviewHistory() {
       <td><button class="link-button pr-title" data-action="detail" data-id="${escape(item.id)}">${escape(item.title || label(item))}</button>
       <div class="pr-meta">${escape(label(item))}</div>${requestSourceMarkup(item.id,'GitHub')}</td>
       <td>${chip(item.phase)}${prStatusMarkup(current)}</td>
-      <td><div class="review-outcome"><span class="chip ${item.result==='draft'?'reviewer':item.result}">${results[item.result] || '已审查'}</span>
-        ${item.approvalUrl && github(item.approvalUrl)?`<a href="${github(item.approvalUrl)}" target="_blank" rel="noreferrer">${item.approvalOrigin==='account-unmarked'?'看已有批准 ↗':'看批准 ↗'}</a>`:''}
-        ${item.sentAt?action('查看 Reviewer 评论','reviewer-comments',item.id,'ghost'):''}
-        ${item.sentAt && link?`<a href="${link}" target="_blank" rel="noreferrer">去 GitHub ↗</a>`:''}
-        ${item.resolvedThreads?.length && item.result!=='resolved'?'<span class="chip quiet">已解决审查讨论</span>':''}</div></td>
+      <td><div class="review-outcome"><span class="chip ${item.result==='draft'?'reviewer':item.result}">${results[item.result] || uiCopy("ui.reviewed")}</span>
+        ${item.approvalUrl && github(item.approvalUrl)?`<a href="${github(item.approvalUrl)}" target="_blank" rel="noreferrer">${item.approvalOrigin==='account-unmarked'?uiCopy("ui.view-existing-approval"):uiCopy("ui.view-approval")}</a>`:''}
+        ${item.sentAt?action(uiCopy("ui.view-reviewer-comments"),'reviewer-comments',item.id,'ghost'):''}
+        ${item.sentAt && link?`<a href="${link}" target="_blank" rel="noreferrer">${uiCopy("ui.open-github")}</a>`:''}
+        ${item.resolvedThreads?.length && item.result!=='resolved'?`<span class="chip quiet">${uiCopy("ui.review-threads-resolved")}</span>`:''}</div></td>
       <td>${when(item.reviewedAt || item.sentAt)}${reviewRunDetails(item)}</td>
-      <td><div class="row-actions history-actions">${item.removed?action('恢复显示','history-restore',item.id):
-        (['author','quiet','reviewer','queued','approved','ready'].includes(item.phase)?action('立即复审','generate-urgent',item.id,'ghost'):'')+
-        (sorted?'':action('上移','history-up',item.id,'ghost')+action('下移','history-down',item.id,'ghost'))+action('移除','history-remove',item.id,'ghost danger')}</div></td>
+      <td><div class="row-actions history-actions">${item.removed?action(uiCopy("ui.restore"),'history-restore',item.id):
+        (['author','quiet','reviewer','queued','approved','ready'].includes(item.phase)?action(uiCopy("ui.review-again-now"),'generate-urgent',item.id,'ghost'):'')+
+        (sorted?'':action(uiCopy("ui.move-up"),'history-up',item.id,'ghost')+action(uiCopy("ui.move-down"),'history-down',item.id,'ghost'))+action(uiCopy("ui.remove"),'history-remove',item.id,'ghost danger')}</div></td>
     </tr>`;
   }).join('');
-  return hero('已自动审查','查看审查结果与 PR 当前状态。顺序和移除记录会保存。',
-    `<div class="actions">${action('查找 Reviewer 评论','reviewer-comments')}${action('指定 PR','track-open')}${action('返回 PR 队列','history-back')}</div>`)+trackForm()+
+  return hero(uiCopy("ui.reviewed-prs"),uiCopy("ui.see-review-outcomes-and-current-pr-status-order-and"),
+    `<div class="actions">${action(uiCopy("ui.find-reviewer-comments"),'reviewer-comments')}${action(uiCopy("ui.add-a-pr"),'track-open')}${action(uiCopy("ui.back-to-review-queue"),'history-back')}</div>`)+trackForm()+
     `<section class="panel"><div class="panel-heading"><div class="actions">
       ${Object.entries(choices).map(([key,name])=>action(name,'history-filter',key,reviewedFilter===key?'primary':'')).join('')}
-      ${sorted?action('恢复自定义顺序','table-sort-reset','reviewed'):''}
+      ${sorted?action(uiCopy("ui.restore-custom-order"),'table-sort-reset','reviewed'):''}
       </div><div class="queue-tools">${toolsMarkup()}</div></div>
-      ${tableRows?`<div class="table-wrap"><table><thead><tr>${tableHeader('reviewed','pr','Pull request')}${tableHeader('reviewed','status','当前状态')}${tableHeader('reviewed','result','审查结果')}${tableHeader('reviewed','updated','最近审查')}<th scope="col">操作</th></tr></thead><tbody>${tableRows}</tbody></table></div>`:'<p class="empty">这个筛选下没有审查记录。</p>'}</section>`;
+      ${tableRows?`<div class="table-wrap"><table><thead><tr>${tableHeader('reviewed','pr',uiCopy('ui.pull-request'))}${tableHeader('reviewed','status',uiCopy("ui.current-status"))}${tableHeader('reviewed','result',uiCopy("ui.review-outcome"))}${tableHeader('reviewed','updated',uiCopy("ui.last-reviewed"))}<th scope="col">${uiCopy("ui.actions")}</th></tr></thead><tbody>${tableRows}</tbody></table></div>`:`<p class="empty">${uiCopy("ui.no-reviews-match-this-filter")}</p>`}</section>`;
 }
 function queue() {
   if (filter==='reviewed') return reviewHistory();
@@ -503,13 +504,13 @@ function queue() {
       filter==='retrying'?retrying.get(a.id)-retrying.get(b.id):
       (filter==='quotaFree'?quotaPosition(a.id)-quotaPosition(b.id):0) || String(b.updated || '').localeCompare(a.updated || ''));
   const metrics = Object.entries(counts).map(([key,count]) => `<button class="metric ${filter===key?'selected':''}" data-filter="${key}">
-    <span>${key==='all'?'跟进 PR':filters[key]}</span><strong>${count}</strong></button>`).join('');
+    <span>${key==='all'?uiCopy("ui.track-pr"):filters[key]}</span><strong>${count}</strong></button>`).join('');
   const queueStatus=pr=>{
     const job=running.get(pr.id);
     if (job) return phases[job.stage==='publish'?'publishing':'reviewing'];
     if (retrying.has(pr.id)) return filters.retrying;
     if (deferred.has(pr.id)) return filters.deferred;
-    return positions.has(pr.id)?'等待自动审查':phases[pr.phase];
+    return positions.has(pr.id)?uiCopy("ui.queued-for-automatic-review"):phases[pr.phase];
   };
   sortTable(visible,'queue',{pr:pr=>pr.title || label(pr),status:pr=>translate(queueStatus(pr)),
     trigger:pr=>translate(pr.triggers.at(-1)?.label),updated:pr=>pr.updated});
@@ -521,57 +522,57 @@ function queue() {
     const valid=state.drafts[pr.id];
     const draft = valid && valid.head===pr.head && valid.trigger===signal?.id ? valid : null;
     const hasDraft = draft && ['draft','sending','uncertain'].includes(draft.state) && !pr.paused;
-    const priority=state.manualPriority.includes(pr.id)?'手动优先 · 免额度':state.followupPriority.includes(pr.id)?'作者回复优先 · 免额度':
-      signal?.kind==='reviewDaySlack'?'Slack 优先 · 免额度':'VIP 优先 · 免额度';
+    const priority=state.manualPriority.includes(pr.id)?uiCopy("ui.manual-priority-no-quota-charge"):state.followupPriority.includes(pr.id)?uiCopy("ui.author-reply-priority-no-quota-charge"):
+      signal?.kind==='reviewDaySlack'?uiCopy("ui.slack-priority-no-quota-charge"):uiCopy("ui.vip-priority-no-quota-charge");
     const sourceKind=signal?.kind==='manual'?'manual':slackSignal || signal?.kind==='reviewDaySlack'?'slack':signal?'github':'';
     return `<tr ${searchAttributes(pr,{source:sourceKind,quotaFree:quotaFree.has(pr.id),running:Boolean(job),
       extra:[slackSignal?.slackSource?.workspaceName,slackSignal?.slackSource?.channelName].filter(Boolean),
       ...(pr.phase==='draftPR'?{draft:true}:{})})}><td><button class="link-button pr-title" data-action="detail" data-id="${escape(pr.id)}">${escape(pr.title || label(pr))}</button>
       <div class="pr-meta">${escape(label(pr))}${pr.author ? ' · @'+escape(pr.author):''}</div></td>
-      <td>${retryAt || deferred.has(pr.id) || positions.has(pr.id)?`<span class="chip queued">${retryAt?filters.retrying:deferred.has(pr.id)?filters.deferred:'等待自动审查'}</span>`:chip(job?job.stage==='publish'?'publishing':'reviewing':pr.phase)}${prStatusMarkup(pr)}
-      ${job?`<div class="pr-meta">开始于 ${when(job.startedAt)}</div>`:retryAt?`<div class="description">最早重试时间 · ${when(retryAt)}</div>`:pr.phase==='oversize'?`<div class="pr-meta">${pr.reviewScope?.lines ?? pr.changedLines} / ${state.config.autoReviewMaxLines} 行</div>`:''}</td><td>${escape(signal?.label || '—')}${slackSignal && slackSignal!==signal?`<div class="description">${escape(slackSignal.label)}</div>`:''}${slackRequestSource(slackSignal)}${quotaFree.has(pr.id)?`<div class="description">${priority}</div>`:''}</td><td>${when(pr.updated)}</td>
-      <td><div class="row-actions">${action(hasDraft ? '查看草稿':'详情','detail',pr.id,'ghost')}${!job && ['queued','oversize','manualReview'].includes(pr.phase) && (state.trackingPaused || !state.manualPriority.includes(pr.id))?action('立即审查','generate-urgent',pr.id,'ghost'):''}${!['closed','merged','ignored','own','filtered','old'].includes(pr.phase) ? action(pr.paused?'恢复':'暂停','pause',pr.id) : ''}</div></td></tr>`;
+      <td>${retryAt || deferred.has(pr.id) || positions.has(pr.id)?`<span class="chip queued">${retryAt?filters.retrying:deferred.has(pr.id)?filters.deferred:uiCopy("ui.queued-for-automatic-review")}</span>`:chip(job?job.stage==='publish'?'publishing':'reviewing':pr.phase)}${prStatusMarkup(pr)}
+      ${job?`<div class="pr-meta">${uiCopy("ui.started-at")} ${when(job.startedAt)}</div>`:retryAt?`<div class="description">${uiCopy("ui.earliest-retry")} ${when(retryAt)}</div>`:pr.phase==='oversize'?`<div class="pr-meta">${pr.reviewScope?.lines ?? pr.changedLines} / ${state.config.autoReviewMaxLines} ${uiCopy("ui.label")}</div>`:''}</td><td>${escape(signal?.label || '—')}${slackSignal && slackSignal!==signal?`<div class="description">${escape(slackSignal.label)}</div>`:''}${slackRequestSource(slackSignal)}${quotaFree.has(pr.id)?`<div class="description">${priority}</div>`:''}</td><td>${when(pr.updated)}</td>
+      <td><div class="row-actions">${action(hasDraft ? uiCopy("ui.view-draft"):uiCopy("ui.details"),'detail',pr.id,'ghost')}${!job && ['queued','oversize','manualReview'].includes(pr.phase) && (state.trackingPaused || !state.manualPriority.includes(pr.id))?action(uiCopy("ui.review-now"),'generate-urgent',pr.id,'ghost'):''}${!['closed','merged','ignored','own','filtered','old'].includes(pr.phase) ? action(pr.paused?uiCopy("ui.resume"):uiCopy("ui.pause"),'pause',pr.id) : ''}</div></td></tr>`;
   }).join('');
   const {status, config} = state;
-  const reviewMode=state.trackingPaused?'已暂停所有自动跟进':!config.scan?'后台跟进已暂停':config.reviewMode==='paused'?'审查已暂停，继续接收入队':'自动审查已开启';
+  const reviewMode=state.trackingPaused?uiCopy("ui.all-automatic-tracking-paused"):!config.scan?uiCopy("ui.intake-paused"):config.reviewMode==='paused'?uiCopy("ui.review-paused-new-requests-still-arrive"):uiCopy("ui.automatic-review-enabled");
   const countInProject=group=>prs.filter(pr=>group.has(pr.id)).length;
   const retryCount=countInProject(retrying);
   const deferredCount=countInProject(deferred);
-  const controls=`<div class="panel-heading"><div><h2>${reviewMode}</h2><p class="description">全局并发 ${running.size} / ${config.reviewConcurrency} · 今日额度已用 ${state.budget.used} / ${state.budget.limit}</p></div>
-  <div class="actions">${action('进行中 · '+countInProject(running),'show-running','','primary')}${action('已自动审查','show-reviewed')} ${action('自动审查队列 · '+countInProject(positions),'show-automatic')}${action('免额度审查请求','show-quota-free')}
-  ${retryCount?action('等待重试 · '+retryCount,'show-retrying'):''}${deferredCount?action('等待额度 · '+deferredCount,'show-deferred'):''}
-  ${action(config.reviewMode==='paused'?'恢复审查':'暂停审查',config.reviewMode==='paused'?'review-resume':'review-pause')}</div></div>`;
-  return hero('PR 队列','自动接收明确 @ 你的请求，也可以手动指定 PR。',action('指定 PR','track-open','','primary')) + trackForm() +
+  const controls=`<div class="panel-heading"><div><h2>${reviewMode}</h2><p class="description">${uiCopy("ui.global-review-slots")} ${running.size} / ${config.reviewConcurrency} ${uiCopy("ui.daily-quota-used")} ${state.budget.used} / ${state.budget.limit}</p></div>
+  <div class="actions">${action(uiCopy("ui.in-progress-3")+countInProject(running),'show-running','','primary')}${action(uiCopy("ui.reviewed-prs"),'show-reviewed')} ${action(uiCopy("ui.automatic-review-queue-2")+countInProject(positions),'show-automatic')}${action(uiCopy("ui.requests-without-quota-limit"),'show-quota-free')}
+  ${retryCount?action(uiCopy("ui.waiting-to-retry-2")+retryCount,'show-retrying'):''}${deferredCount?action(uiCopy("ui.waiting-for-daily-quota-2")+deferredCount,'show-deferred'):''}
+  ${action(config.reviewMode==='paused'?uiCopy("ui.resume-review"):uiCopy("ui.pause-review"),config.reviewMode==='paused'?'review-resume':'review-pause')}</div></div>`;
+  return hero(uiCopy("ui.review-queue"),uiCopy("ui.automatically-accept-explicit-mentions-or-add-a-pr-yourself"),action(uiCopy("ui.add-a-pr"),'track-open','','primary')) + trackForm() +
     `<div class="metrics">${metrics}</div><section class="panel control-panel">${controls}</section>` +
     (status.githubError || status.modelError ? `<div class="notice">${escape([status.githubError,status.modelError].filter(Boolean).join(' · '))}</div>`:'') +
-    `<section class="panel"><div class="panel-heading"><h2>${filter==='all'?'跟进列表':filters[filter]}</h2><div class="queue-tools">${tableSorts.queue?.key?action('恢复队列顺序','table-sort-reset','queue'):''}${toolsMarkup()}<select id="filter" aria-label="筛选状态">
+    `<section class="panel"><div class="panel-heading"><h2>${filter==='all'?uiCopy("ui.tracked-pull-requests"):filters[filter]}</h2><div class="queue-tools">${tableSorts.queue?.key?action(uiCopy("ui.restore-queue-order"),'table-sort-reset','queue'):''}${toolsMarkup()}<select id="filter" aria-label="${uiCopy("ui.filter-by-status")}">
     ${Object.entries(filters).map(([key,name])=>`<option value="${key}" ${key===filter?'selected':''}>${name}</option>`).join('')}</select></div></div>
-    ${rows ? `<div class="table-wrap"><table class="queue-table"><thead><tr>${tableHeader('queue','pr','Pull request')}${tableHeader('queue','status','状态')}${tableHeader('queue','trigger','最近触发')}${tableHeader('queue','updated','入队时间')}<th scope="col">操作</th></tr></thead><tbody>${rows}</tbody></table></div>` :
-    '<p class="empty">这个筛选下还没有 PR。</p>'}</section>
-    <p class="sync-note">${config.scan ? 'GitHub 同步 · '+when(status.lastPoll) : '后台跟进已暂停'}</p>`;
+    ${rows ? `<div class="table-wrap"><table class="queue-table"><thead><tr>${tableHeader('queue','pr',uiCopy('ui.pull-request'))}${tableHeader('queue','status',uiCopy("ui.status"))}${tableHeader('queue','trigger',uiCopy("ui.latest-trigger"))}${tableHeader('queue','updated',uiCopy("ui.added"))}<th scope="col">${uiCopy("ui.actions")}</th></tr></thead><tbody>${rows}</tbody></table></div>` :
+    `<p class="empty">${uiCopy("ui.no-prs-match-this-filter")}</p>`}</section>
+    <p class="sync-note">${config.scan ? uiCopy("ui.github-sync")+when(status.lastPoll) : uiCopy("ui.intake-paused")}</p>`;
 }
 function profile() {
   const proposals = state.proposals.map(rule => `<div class="rule"><span class="tag">${escape(rule.category)}</span>
     <div><p data-no-translate>${escape(rule.text)}</p><small>${ruleSource(rule.source)}</small></div>
-    <div class="actions">${action('采纳','accept',rule.id,'primary')}${action('略过','reject',rule.id)}</div></div>`).join('');
+    <div class="actions">${action(uiCopy("ui.accept"),'accept',rule.id,'primary')}${action(uiCopy("ui.skip"),'reject',rule.id)}</div></div>`).join('');
   const entries = state.profile.map(rule => `<div class="rule"><span class="tag">${escape(rule.category)}</span>
-    <div><p data-no-translate>${escape(rule.text)}</p><small>${ruleSource(rule.source)}${rule.edited?' · 已编辑':''}</small></div>
-    <div class="actions">${action('编辑','rule',rule.id)}${action('删除','delete-rule',rule.id,'ghost danger')}</div></div>`).join('');
+    <div><p data-no-translate>${escape(rule.text)}</p><small>${ruleSource(rule.source)}${rule.edited?uiCopy("ui.edited"):''}</small></div>
+    <div class="actions">${action(uiCopy("ui.edit"),'rule',rule.id)}${action(uiCopy("ui.delete"),'delete-rule',rule.id,'ghost danger')}</div></div>`).join('');
   const samples=(state.humanComments || []).map(item=>`<div class="rule">
-    <span class="tag">本人确认</span><div>${ruleSource(item.url)}<small>${when(item.at)}</small></div>
-    <div class="actions">${action('取消确认','human-comment-remove',item.id,'ghost')}</div></div>`).join('');
-  return hero('审查画像','调整替身如何判断、措辞和跟进。',action('＋ 添加规则','rule','','primary')) +
-    `<section class="panel"><div class="panel-heading"><h2>学习建议 ${state.proposals.length || ''}</h2>
-    <div class="actions">${action('学习历史','learn-history')}${action('学习反馈','learn-feedback')}</div></div>
-    ${proposals || '<p class="empty">目前没有待确认的学习建议。</p>'}</section>
-    <section class="panel"><div class="panel-heading"><div><h2>本人评论样本</h2>
-    <p class="description">历史学习只使用你确认过的本人评论。请粘贴 GitHub 评论或审查的链接。</p></div></div>
+    <span class="tag">${uiCopy("ui.confirmed-by-you")}</span><div>${ruleSource(item.url)}<small>${when(item.at)}</small></div>
+    <div class="actions">${action(uiCopy("ui.remove-confirmation"),'human-comment-remove',item.id,'ghost')}</div></div>`).join('');
+  return hero(uiCopy("ui.review-profile"),uiCopy("ui.edit-how-the-reviewer-decides-writes-and-follows-up"),action(uiCopy("ui.add-rule"),'rule','','primary')) +
+    `<section class="panel"><div class="panel-heading"><h2>${uiCopy("ui.suggested-rules")} ${state.proposals.length || ''}</h2>
+    <div class="actions">${action(uiCopy("ui.learn-from-history"),'learn-history')}${action(uiCopy("ui.learn-from-feedback"),'learn-feedback')}</div></div>
+    ${proposals || `<p class="empty">${uiCopy("ui.no-suggestions-pending")}</p>`}</section>
+    <section class="panel"><div class="panel-heading"><div><h2>${uiCopy("ui.your-review-examples")}</h2>
+    <p class="description">${uiCopy("ui.learning-from-history-uses-only-comments-you-confirm-as")}</p></div></div>
     <form class="form" data-form="human-comment-confirm">
-      <label>GitHub 评论链接<input type="url" name="url" required></label>
-      <div class="actions"><button class="button primary" type="submit">这是我发的</button></div>
+      <label>${uiCopy("ui.github-comment-link")}<input type="url" name="url" required></label>
+      <div class="actions"><button class="button primary" type="submit">${uiCopy("ui.i-wrote-this")}</button></div>
     </form>
-    ${samples || '<p class="empty">还没有确认过的本人评论。</p>'}</section>
-    <section class="panel"><div class="panel-heading"><h2>当前规则</h2></div>${entries || '<p class="empty">目前没有自定义规则。</p>'}</section>`;
+    ${samples || `<p class="empty">${uiCopy("ui.no-confirmed-comments-yet")}</p>`}</section>
+    <section class="panel"><div class="panel-heading"><h2>${uiCopy("ui.active-rules")}</h2></div>${entries || `<p class="empty">${uiCopy("ui.no-custom-rules-yet")}</p>`}</section>`;
 }
 const commitTime=value=>new Intl.DateTimeFormat('en-CA',{
   timeZone:state.quotaTimeZone,year:'numeric',month:'2-digit',day:'2-digit',
@@ -590,21 +591,21 @@ function updatesPage() {
     <time datetime="${escape(entry.committedAt)}" data-no-translate>${escape(commitTime(entry.committedAt))}</time>
     <div><strong data-no-translate>${escape(entry.subject)}</strong>
     <div class="description">${commitLink(entry.commit)}${entry.committer
-      ? ` · 提交者 <span data-committer data-no-translate>${escape(entry.committer)}</span>` : ''}</div></div>
+      ? ` ${uiCopy("ui.committer")} <span data-committer data-no-translate>${escape(entry.committer)}</span>` : ''}</div></div>
   </li>`).join('');
-  return hero('更新记录','查看当前部署包含的最近提交。')+
-    `<section class="panel"><div class="panel-heading"><h2>本机运行版本</h2>
+  return hero(uiCopy("ui.update-log"),uiCopy("ui.see-recent-commits-included-in-this-deployment"))+
+    `<section class="panel"><div class="panel-heading"><h2>${uiCopy("ui.running-version")}</h2>
     ${version?'<div>'+commitLink(version.commit)+' · <time data-no-translate>'+escape(commitTime(version.committedAt))+'</time></div>':''}</div>
-    ${version?'':'<p class="empty">部署版本未核验</p>'}</section>
-    <section class="panel"><div class="panel-heading"><h2>最近提交</h2></div>
-    ${rows?`<ol class="timeline update-log">${rows}</ol>`:'<p class="empty">当前部署没有提交记录。</p>'}</section>`;
+    ${version?'':`<p class="empty">${uiCopy("ui.deployment-version-unverified")}</p>`}</section>
+    <section class="panel"><div class="panel-heading"><h2>${uiCopy("ui.recent-commits")}</h2></div>
+    ${rows?`<ol class="timeline update-log">${rows}</ol>`:`<p class="empty">${uiCopy("ui.no-commit-history-for-this-deployment")}</p>`}</section>`;
 }
 const selectedInstances=new Set();
 function deploymentsPage() {
   const info=state.deployments;
-  const heading=hero('部署实例','显示连接同一 MongoDB 的 Reviewer 服务。每 5 秒上报一次心跳，超过 20 秒未上报即视为离线。');
+  const heading=hero(uiCopy("ui.deployments"),uiCopy("ui.reviewer-services-sharing-this-mongodb-database-report-every-5"));
   if (!info?.available) {
-    const message=info?.reason==='sqlite'?'当前使用本地 SQLite，共享实例列表需要 MongoDB。':'暂时无法读取部署实例。';
+    const message=info?.reason==='sqlite'?uiCopy("ui.this-service-uses-local-sqlite-a-shared-instance-list"):uiCopy("ui.the-deployment-registry-is-currently-unavailable");
     return heading+`<section class="panel"><p class="empty">${message}</p></section>`;
   }
   const heartbeatTime=value=>value && Number.isFinite(Date.parse(value))?
@@ -617,64 +618,64 @@ function deploymentsPage() {
     const current=row.id===info.currentId;
     const isAdmin=row.mode==='admin';
     return `<tr data-instance-id="${escape(row.id)}">
-      <td>${!row.online?`<label class="check"><input type="checkbox" data-instance-select="${escape(row.id)}" ${selectedInstances.has(row.id)?'checked':''} aria-label="${escape(translate('选择实例')+' '+row.machine+' PID '+row.pid)}"></label>`:''}<strong data-no-translate>${escape(row.machine)}</strong>${current?' <span class="chip watching">当前实例</span>':''}
+      <td>${!row.online?`<label class="check"><input type="checkbox" data-instance-select="${escape(row.id)}" ${selectedInstances.has(row.id)?'checked':''} aria-label="${escape(translate(uiCopy("ui.select-instance"))+' '+row.machine+' PID '+row.pid)}"></label>`:''}<strong data-no-translate>${escape(row.machine)}</strong>${current?` <span class="chip watching">${uiCopy("ui.current-instance")}</span>`:''}
         <div class="pr-meta">${escape(platform[row.platform] || row.platform)} · PID ${escape(row.pid)} · ${escape(row.port)}</div></td>
-      <td><span class="chip ${isAdmin?'queued':'watching'}">${isAdmin?'管理员':'执行端'}</span></td>
-      <td><span class="chip ${row.online?'watching':'paused'}">${row.online?'在线':'离线'}</span></td>
-      <td><span class="instance-label" aria-hidden="true">上次心跳</span>${heartbeatTime(row.lastHeartbeat)}</td>
-      <td><span class="instance-label" aria-hidden="true">启动时间</span>${heartbeatTime(row.startedAt)}</td>
+      <td><span class="chip ${isAdmin?'queued':'watching'}">${isAdmin?uiCopy("ui.administrator"):uiCopy("ui.worker")}</span></td>
+      <td><span class="chip ${row.online?'watching':'paused'}">${row.online?uiCopy("ui.online"):uiCopy("ui.offline")}</span></td>
+      <td><span class="instance-label" aria-hidden="true">${uiCopy("ui.last-heartbeat")}</span>${heartbeatTime(row.lastHeartbeat)}</td>
+      <td><span class="instance-label" aria-hidden="true">${uiCopy("ui.started")}</span>${heartbeatTime(row.startedAt)}</td>
       <td>${row.version?.commit?`<code title="${escape(row.version.commit)}">${escape(row.version.commit.slice(0,12))}</code>`:'—'}</td>
     </tr>`;
   }).join('');
   const counts=[
-    ['已登记机器',info.machineCount],['在线机器',info.onlineMachineCount],
-    ['在线实例',info.onlineInstanceCount],['已登记实例',info.instances.length],
+    [uiCopy("ui.registered-machines"),info.machineCount],[uiCopy("ui.online-machines"),info.onlineMachineCount],
+    [uiCopy("ui.online-instances"),info.onlineInstanceCount],[uiCopy("ui.registered-instances"),info.instances.length],
   ];
   return heading+`<div class="metrics">${counts.map(([label,value])=>`<div class="metric"><span>${label}</span><strong>${value}</strong></div>`).join('')}</div>
     <div class="instance-columns">${[true,false].map(online=>{
       const items=info.instances.filter(row=>row.online===online);
-      return `<section class="panel" data-instance-group="${online?'online':'offline'}"><div class="panel-heading"><h2>${online?'在线实例':'离线实例'} · ${items.length}</h2></div>
-        ${online?'':`<p class="description">离线记录仅保留最近 2 天。清理只移除记录，不停止任何服务。</p>
-          <div class="actions">${action('全选离线','instances-select-all')}${action('清空选择','instances-select-none')}
-          <button class="button" data-action="instances-cleanup" ${selectedInstances.size?'':'disabled'}>${translate('清理所选')} (${selectedInstances.size})</button></div>`}
+      return `<section class="panel" data-instance-group="${online?'online':'offline'}"><div class="panel-heading"><h2>${online?uiCopy("ui.online-instances"):uiCopy("ui.offline-instances")} · ${items.length}</h2></div>
+        ${online?'':`<p class="description">${uiCopy("ui.offline-records-are-retained-for-2-days-cleanup-removes")}</p>
+          <div class="actions">${action(uiCopy("ui.select-all-offline"),'instances-select-all')}${action(uiCopy("ui.clear-selection"),'instances-select-none')}
+          <button class="button" data-action="instances-cleanup" ${selectedInstances.size?'':'disabled'}>${translate(uiCopy("ui.clean-selected"))} (${selectedInstances.size})</button></div>`}
         ${items.length?`<div class="table-wrap"><table class="instance-table"><thead><tr>
-          <th scope="col">机器</th><th scope="col">角色</th><th scope="col">状态</th>
-          <th scope="col">上次心跳</th><th scope="col">启动时间</th><th scope="col">版本</th>
-        </tr></thead><tbody>${rows(items)}</tbody></table></div>`:`<p class="empty">${online?'当前没有在线实例。':'最近两天没有离线实例。'}</p>`}
+          <th scope="col">${uiCopy("ui.machine")}</th><th scope="col">${uiCopy("ui.role")}</th><th scope="col">${uiCopy("ui.status")}</th>
+          <th scope="col">${uiCopy("ui.last-heartbeat")}</th><th scope="col">${uiCopy("ui.started")}</th><th scope="col">${uiCopy("ui.version")}</th>
+        </tr></thead><tbody>${rows(items)}</tbody></table></div>`:`<p class="empty">${online?uiCopy("ui.no-instances-are-currently-online"):uiCopy("ui.no-offline-instances-in-the-past-2-days")}</p>`}
       </section>`;
     }).join('')}</div>`;
 
 }
 let chatMessages=[],chatDraft='',chatContext=true,chatRequestId,chatLoading=false,chatSending=false,chatDirectory='',chatTimeout=60,chatModel='',chatProvider='codex';
-const chatStatus={pending:'等待 Worker',running:'AI 正在执行',done:'执行结束',failed:'执行失败',interrupted:'执行已中断',cancelled:'已取消'};
+const chatStatus={pending:uiCopy("ui.waiting-for-worker"),running:uiCopy("ui.ai-is-executing"),done:uiCopy("ui.execution-finished"),failed:uiCopy("ui.execution-failed"),interrupted:uiCopy("ui.interrupted"),cancelled:uiCopy("ui.cancelled")};
 function codexChatPage() {
-  return hero('AI 任务','通过 MongoDB 把任务交给 Worker 的 AI 工具执行，保存最近 20 条任务及结果。')+
+  return hero(uiCopy("ui.ai-tasks"),uiCopy("ui.send-tasks-through-mongodb-to-an-ai-agent-on"))+
     `<section class="panel"><form class="form codex-chat-form" data-form="codex-chat">
-      <label>AI 工具<select name="provider">${(state.taskAgents?.length?state.taskAgents:[{id:'codex',label:'Codex',available:false},{id:'claude',label:'Claude Code',available:false},{id:'doubao',label:'Doubao CLI',available:false},{id:'workbuddy',label:'WorkBuddy Code',available:false}]).map(agent=>`<option value="${escape(agent.id)}" ${chatProvider===agent.id?'selected':''} ${!agent.available?'disabled':''}>${escape(agent.label)}${agent.available?'':' · Worker 未安装或未配置'}</option>`).join('')}</select></label>
-      <p class="description">可用表示 Worker 已找到命令行工具；使用前需在 Worker 登录对应账号。</p>
-      <label>任务指令<textarea name="message" maxlength="16000" rows="5" required placeholder="描述要在 Worker 上执行的任务…">${escape(chatDraft)}</textarea></label>
-      <label>Worker 工作目录（可选）<input name="directory" value="${escape(chatDirectory)}" maxlength="2000" placeholder="留空使用此任务的独立工作目录"></label>
-      <label>任务模型<input name="model" list="task-models" value="${escape(chatModel)}" maxlength="80" placeholder="${chatProvider==='codex'?'沿用 Reviewer 设置 · '+escape(state.config.codexModel || 'default'):'留空使用工具默认模型'}"><datalist id="task-models">${(chatProvider==='codex'?state.codexModels || []:[]).map(model=>`<option value="${escape(model.id)}">${escape(model.name || model.id)}</option>`).join('')}</datalist></label>
-      <label>超时（分钟）<input name="timeoutMinutes" type="number" min="1" max="1440" value="${chatTimeout}" required></label>
-      <label class="checkbox-label"><input type="checkbox" name="context" ${chatContext?'checked':''}> 携带最近对话</label>
-      <p class="description">所选 AI 工具使用 Worker 当前用户的权限执行命令、读写文件和联网。管理员端只读写 MongoDB。</p>
-      ${state.aiTasksSupported===false?'<p class="notice">当前 Worker 版本不支持 AI 任务，请先更新执行器；管理员端无需切换角色</p>':!state.workerOnline?'<p class="notice">Worker 当前离线，发送后将排队等待。</p>':''}
-      <div class="actions"><button type="submit" class="button primary" ${chatSending || state.aiTasksSupported===false?'disabled':''}>发送到 Worker</button>${action('刷新对话','codex-chat-refresh','','ghost')}</div>
+      <label>${uiCopy("ui.ai-agent")}<select name="provider">${(state.taskAgents?.length?state.taskAgents:[{id:'codex',label:'Codex',available:false},{id:'claude',label:'Claude Code',available:false},{id:'doubao',label:'Doubao CLI',available:false},{id:'workbuddy',label:'WorkBuddy Code',available:false}]).map(agent=>`<option value="${escape(agent.id)}" ${chatProvider===agent.id?'selected':''} ${!agent.available?'disabled':''}>${escape(agent.label)}${agent.available?'':uiCopy("ui.not-installed-or-configured-on-worker")}</option>`).join('')}</select></label>
+      <p class="description">${uiCopy("ui.available-means-the-worker-found-the-executable-sign-in")}</p>
+      <label>${uiCopy("ui.task-instruction")}<textarea name="message" maxlength="16000" rows="5" required placeholder="${uiCopy("ui.describe-the-task-to-execute-on-the-worker")}">${escape(chatDraft)}</textarea></label>
+      <label>${uiCopy("ui.worker-directory-optional")}<input name="directory" value="${escape(chatDirectory)}" maxlength="2000" placeholder="${uiCopy("ui.leave-empty-for-a-separate-task-workspace")}"></label>
+      <label>${uiCopy("ui.task-model")}<input name="model" list="task-models" value="${escape(chatModel)}" maxlength="80" placeholder="${chatProvider==='codex'?uiCopy("ui.use-reviewer-settings")+escape(state.config.codexModel || 'default'):uiCopy("ui.leave-blank-to-use-the-agent-s-default-model")}"><datalist id="task-models">${(chatProvider==='codex'?state.codexModels || []:[]).map(model=>`<option value="${escape(model.id)}">${escape(model.name || model.id)}</option>`).join('')}</datalist></label>
+      <label>${uiCopy("ui.timeout-minutes")}<input name="timeoutMinutes" type="number" min="1" max="1440" value="${chatTimeout}" required></label>
+      <label class="checkbox-label"><input type="checkbox" name="context" ${chatContext?'checked':''}> ${uiCopy("ui.include-recent-conversation")}</label>
+      <p class="description">${uiCopy("ui.the-selected-ai-agent-executes-with-the-worker-user")}</p>
+      ${state.aiTasksSupported===false?`<p class="notice">${uiCopy("ui.the-worker-version-does-not-support-ai-tasks-update")}</p>`:!state.workerOnline?`<p class="notice">${uiCopy("ui.the-worker-is-offline-sent-messages-will-be-queued")}</p>`:''}
+      <div class="actions"><button type="submit" class="button primary" ${chatSending || state.aiTasksSupported===false?'disabled':''}>${uiCopy("ui.send-to-worker")}</button>${action(uiCopy("ui.refresh-chat"),'codex-chat-refresh','','ghost')}</div>
       <p role="status" data-chat-notice></p>
-    </form></section><section class="panel"><div class="panel-heading"><h2>最近 20 条任务</h2></div><div data-chat-history aria-live="polite">${chatHistoryMarkup()}</div></section>`;
+    </form></section><section class="panel"><div class="panel-heading"><h2>${uiCopy("ui.latest-20-tasks")}</h2></div><div data-chat-history aria-live="polite">${chatHistoryMarkup()}</div></section>`;
 }
 function chatHistoryMarkup() {
   return chatMessages.length?chatMessages.map(row=>`<article class="codex-chat-message" data-chat-id="${escape(row.id)}">
-    <header><time>${when(row.at)}</time> <span class="chip">${escape(row.agent || row.progress?.agent || row.provider || 'Codex')}</span> <span class="chip ${row.status==='failed' || row.status==='interrupted'?'error':row.status==='done'?'approved':'checking'}">${chatStatus[row.status] || '等待 Worker'}</span></header>
-    <h3>你</h3><pre data-no-translate>${escape(row.text)}</pre>
+    <header><time>${when(row.at)}</time> <span class="chip">${escape(row.agent || row.progress?.agent || row.provider || 'Codex')}</span> <span class="chip ${row.status==='failed' || row.status==='interrupted'?'error':row.status==='done'?'approved':'checking'}">${chatStatus[row.status] || uiCopy("ui.waiting-for-worker")}</span></header>
+    <h3>${uiCopy("ui.you")}</h3><pre data-no-translate>${escape(row.text)}</pre>
     ${row.reply?`<h3>${escape(row.agent || row.progress?.agent || ({codex:'Codex',claude:'Claude Code',doubao:'Doubao CLI',workbuddy:'WorkBuddy Code'}[row.provider || 'codex']) || row.provider)}</h3><pre data-no-translate>${escape(row.reply)}</pre>`:''}
-    ${row.workspace || row.progress?.workspace?`<p class="description">Worker 工作目录 <code>${escape(row.workspace || row.progress.workspace)}</code></p>`:''}
-    ${(row.commands || row.progress?.commands)?.length?`<details><summary>执行的命令</summary>${(row.commands || row.progress.commands).map(command=>`<pre data-no-translate>${escape(command.command)} · ${escape(command.status)}${command.exitCode!==null?' · exit '+escape(command.exitCode):''}</pre>`).join('')}</details>`:''}
-    ${row.outputTail || row.progress?.outputTail?`<details><summary>执行输出</summary><pre data-no-translate>${escape(row.outputTail || row.progress.outputTail)}</pre></details>`:''}
-    ${row.exitCode!==undefined && row.exitCode!==null?`<p class="description">Exit code: ${escape(row.exitCode)}</p>`:''}
-    ${['pending','running'].includes(row.status)?action(row.cancelRequested?'已请求取消':'取消任务','codex-task-cancel',row.id,'ghost danger'):''}
-    ${row.error?`<p class="notice" data-no-translate>${escape(row.error==='管理员模式不支持此操作'?'旧版 Worker 不认识 AI 任务指令，任务未执行。请更新执行器后重新发送。':row.error)}</p>`:''}
-    </article>`).join(''):'<p class="empty">暂无任务，发送第一条指令。</p>';
+    ${row.workspace || row.progress?.workspace?`<p class="description">${uiCopy("ui.worker-directory")} <code>${escape(row.workspace || row.progress.workspace)}</code></p>`:''}
+    ${(row.commands || row.progress?.commands)?.length?`<details><summary>${uiCopy("ui.executed-commands")}</summary>${(row.commands || row.progress.commands).map(command=>`<pre data-no-translate>${escape(command.command)} · ${escape(command.status)}${command.exitCode!==null?' · exit '+escape(command.exitCode):''}</pre>`).join('')}</details>`:''}
+    ${row.outputTail || row.progress?.outputTail?`<details><summary>${uiCopy("ui.execution-output")}</summary><pre data-no-translate>${escape(row.outputTail || row.progress.outputTail)}</pre></details>`:''}
+    ${row.exitCode!==undefined && row.exitCode!==null?`<p class="description">${uiCopy('ui.exit-code')} · ${escape(row.exitCode)}</p>`:''}
+    ${['pending','running'].includes(row.status)?action(row.cancelRequested?uiCopy("ui.cancellation-requested"):uiCopy("ui.cancel-task"),'codex-task-cancel',row.id,'ghost danger'):''}
+    ${row.error?`<p class="notice">${escape(row.error===uiCopy("ui.this-action-is-unavailable-in-administrator-mode")?uiCopy("ui.the-old-worker-did-not-recognize-the-ai-task"):row.error)}</p>`:''}
+    </article>`).join(''):`<p class="empty">${uiCopy("ui.no-tasks-yet-send-your-first-instruction")}</p>`;
 }
 async function loadCodexChat() {
   if (chatLoading) return;
@@ -695,17 +696,17 @@ let storageData,storageSource='records',storageBucket='',storageOffset=0,storage
 const selectedStorage=new Set();
 const mb=bytes=>(Number(bytes || 0)/1000000).toFixed(2)+' MB';
 function storagePage() {
-  return hero('数据管理','按 500 MB 预算监控整个集群，设置保留上限并清理记录。')+
+  return hero(uiCopy("ui.data-management"),uiCopy("ui.monitor-the-whole-cluster-against-a-500-mb-budget"))+
     `<section class="panel storage-manager"><div data-storage-usage></div>
-    <p class="description">所有记录受条数、大小和 TTL 限制。进行中的任务不自动删除；配置和去重记录达到上限后需手工清理。删除仍在跟进的 PR 数据会先暂停该 PR，缓存可能在后续同步重新生成。</p>
-    <div class="actions">${action('刷新容量','storage-refresh')}${action('按保留规则清理','storage-sweep')}</div>
-    <label>数据类型<select data-storage-source></select></label>
-    <form class="form" data-form="retention" hidden><label>最多保留条数<input name="maxEntries" type="number" min="1" max="10000" required></label>
-      <label>TTL（天，0 表示使用条数上限）<input name="ttlDays" type="number" min="0" max="365" required></label><button type="submit" class="button">保存保留规则</button></form>
-    <div class="actions">${action('全选本页','storage-select-page')}${action('清空选择','storage-select-none')}${action('删除所选记录','storage-delete-selected','','danger')}</div>
-    <p class="description">删除记录不停止服务，也不删除 Worker 本机文件。正在运行的任务请先取消或等待结束。</p>
-    <div class="table-wrap"><table><thead><tr><th>选择</th><th>记录</th><th>大小</th><th>最近存储</th></tr></thead><tbody data-storage-rows></tbody></table></div>
-    <div class="actions">${action('上一页','storage-prev')}${action('下一页','storage-next')}</div>
+    <p class="description">${uiCopy("ui.records-have-entry-size-and-ttl-limits-running-tasks")}</p>
+    <div class="actions">${action(uiCopy("ui.refresh-usage"),'storage-refresh')}${action(uiCopy("ui.apply-retention-cleanup"),'storage-sweep')}</div>
+    <label>${uiCopy("ui.data-type")}<select data-storage-source></select></label>
+    <form class="form" data-form="retention" hidden><label>${uiCopy("ui.maximum-entries")}<input name="maxEntries" type="number" min="1" max="10000" required></label>
+      <label>${uiCopy("ui.ttl-days-0-uses-the-entry-limit")}<input name="ttlDays" type="number" min="0" max="365" required></label><button type="submit" class="button">${uiCopy("ui.save-retention-policy")}</button></form>
+    <div class="actions">${action(uiCopy("ui.select-this-page"),'storage-select-page')}${action(uiCopy("ui.clear-selection"),'storage-select-none')}${action(uiCopy("ui.delete-selected-records"),'storage-delete-selected','','danger')}</div>
+    <p class="description">${uiCopy("ui.deleting-records-does-not-stop-services-or-delete-worker")}</p>
+    <div class="table-wrap"><table><thead><tr><th>${uiCopy("ui.select")}</th><th>${uiCopy("ui.record")}</th><th>${uiCopy("ui.size")}</th><th>${uiCopy("ui.last-stored")}</th></tr></thead><tbody data-storage-rows></tbody></table></div>
+    <div class="actions">${action(uiCopy("ui.previous-page"),'storage-prev')}${action(uiCopy("ui.next-page"),'storage-next')}</div>
     <p role="status" data-storage-notice></p></section>`;
 }
 async function loadStorage() {
@@ -717,10 +718,10 @@ async function loadStorage() {
     const section=content.querySelector('.storage-manager'),usage=summary.usage;
     const usageNode=section.querySelector('[data-storage-usage]');
     usageNode.innerHTML=usage.available?`<h2>${mb(usage.usedBytes)} / ${mb(usage.budgetBytes)}</h2><progress max="1" value="${Math.min(1,usage.ratio)}"></progress>
-      <p>${usage.scope==='cluster'?'整个 MongoDB 集群':'仅当前数据库'} · 剩余预算 ${mb(usage.remainingBytes)} · ${when(usage.checkedAt)}</p>
-      ${usage.scope!=='cluster'?'<p class="notice">当前账号无法读取集群总量，其他数据库用量未计入，剩余预算可能被高估。</p>':''}
-      ${usage.ratio>=.8?'<p class="notice">容量已接近上限，请清理历史与缓存；95% 起限制新增指令。</p>':''}`:
-      `<p class="notice">${escape(usage.error || '容量统计暂不可用')}</p>`;
+      <p>${usage.scope==='cluster'?uiCopy("ui.entire-mongodb-cluster"):uiCopy("ui.current-database-only")} ${uiCopy("ui.remaining-budget")} ${mb(usage.remainingBytes)} · ${when(usage.checkedAt)}</p>
+      ${usage.scope!=='cluster'?`<p class="notice">${uiCopy("ui.this-account-cannot-read-usage-for-the-entire-cluster")}</p>`:''}
+      ${usage.ratio>=.8?`<p class="notice">${uiCopy("ui.storage-is-nearing-its-limit-clear-history-or-caches")}</p>`:''}`:
+      `<p class="notice">${escape(usage.error || uiCopy("ui.storage-statistics-are-unavailable"))}</p>`;
     const groups=summary.records.buckets;
     if(!groups.some(group=>group.bucket===storageBucket)) storageBucket=groups[0]?.bucket || '';
     const select=section.querySelector('[data-storage-source]');
@@ -735,7 +736,7 @@ async function loadStorage() {
     const form=section.querySelector('[data-form=retention]');form.hidden=storageSource!=='records' || !policy;
     if(policy) {form.elements.maxEntries.value=policy.maxEntries;form.elements.ttlDays.value=policy.ttlDays;form.elements.ttlDays.disabled=policy.manualExpiry;}
     section.querySelector('[data-storage-rows]').innerHTML=page.rows.map(row=>`<tr><td><input type="checkbox" data-storage-id="${escape(row.id)}" aria-label="${escape(row.id)}" ${selectedStorage.has(row.id)?'checked':''}></td>
-      <td><code>${escape(row.id)}</code><div data-no-translate>${escape(row.label)}</div>${row.status?`<small>${escape(row.status)}</small>`:''}${row.pinned?'<small>自动清理保护</small>':''}</td><td>${mb(row.bytes)}</td><td>${when(row.at)}</td></tr>`).join('');
+      <td><code>${escape(row.id)}</code><div data-no-translate>${escape(row.label)}</div>${row.status?`<small>${escape(row.status)}</small>`:''}${row.pinned?`<small>${uiCopy("ui.protected-from-automatic-cleanup")}</small>`:''}</td><td>${mb(row.bytes)}</td><td>${when(row.at)}</td></tr>`).join('');
     section.querySelector('[data-action=storage-prev]').disabled=storageOffset===0;
     section.querySelector('[data-action=storage-next]').disabled=page.next===null;
     displayLanguage(section);
@@ -745,119 +746,126 @@ async function loadStorage() {
 function activity() {
   const intake=state.intake.map(item=>`<li><time>${when(item.at)}</time><div>${escape(item.repo+'#'+item.number+' · '+item.label+' · '+item.reason)}${item.actor?' · @'+escape(item.actor):''}</div></li>`).join('');
   const incidents=state.maintenance.map(item=>`<li><time>${when(item.at)}</time><div>${escape(item.text)}${item.detail?'<p>'+escape(item.detail)+'</p>':''}</div></li>`).join('');
-  return hero('活动记录','查看草稿、发布、反馈、画像和本机自维护记录。') +
-    `<section class="panel"><div class="panel-heading"><h2>本机自维护</h2></div><ol class="timeline">${incidents || '<li>暂无故障记录</li>'}</ol></section>
-    <section class="panel"><div class="panel-heading"><h2>未入队触发</h2></div><ol class="timeline">${intake || '<li>暂无被拦下的触发</li>'}</ol></section>
-    <section class="panel"><div class="panel-heading"><h2>最近事件</h2></div><ol class="timeline">
+  return hero(uiCopy("ui.activity"),uiCopy("ui.see-drafts-publishing-feedback-profile-and-maintenance-events")) +
+    `<section class="panel"><div class="panel-heading"><h2>${uiCopy("ui.local-maintenance")}</h2></div><ol class="timeline">${incidents || `<li>${uiCopy("ui.no-incidents")}</li>`}</ol></section>
+    <section class="panel"><div class="panel-heading"><h2>${uiCopy("ui.filtered-requests")}</h2></div><ol class="timeline">${intake || `<li>${uiCopy("ui.no-filtered-requests")}</li>`}</ol></section>
+    <section class="panel"><div class="panel-heading"><h2>${uiCopy("ui.recent-events")}</h2></div><ol class="timeline">
     ${state.activity.map(item => `<li><time datetime="${escape(item.at)}">${when(item.at)}</time>
-      <div>${escape(item.text)}${item.count>1?' · ×'+escape(item.count)+' · '+when(item.lastAt):''}${item.pr ? ' · '+action(item.pr,'detail',item.pr,'ghost'):''}</div></li>`).join('') || '<li>暂无活动</li>'}</ol></section>
-    <section class="panel"><div class="panel-heading"><h2>反馈记录</h2></div><ol class="timeline">
-    ${state.feedback.map(item => `<li><time datetime="${escape(item.at)}">${when(item.at)}</time><div>${{good:'语气合适',edit:'改法',discard:'略过'}[item.verdict]} · ${escape(item.pr)}
-      ${github(item.commentUrl)?` · <a href="${github(item.commentUrl)}" target="_blank" rel="noreferrer">在 GitHub 查看 ↗</a>`:''}
+      <div>${escape(item.text)}${item.count>1?' · ×'+escape(item.count)+' · '+when(item.lastAt):''}${item.pr ? ' · '+action(item.pr,'detail',item.pr,'ghost'):''}</div></li>`).join('') || `<li>${uiCopy("ui.no-activity")}</li>`}</ol></section>
+    <section class="panel"><div class="panel-heading"><h2>${uiCopy("ui.feedback-history")}</h2></div><ol class="timeline">
+    ${state.feedback.map(item => `<li><time datetime="${escape(item.at)}">${when(item.at)}</time><div>${{good:uiCopy("ui.tone-fits"),edit:uiCopy("ui.correction"),discard:uiCopy("ui.skip")}[item.verdict]} · ${escape(item.pr)}
+      ${github(item.commentUrl)?` · <a href="${github(item.commentUrl)}" target="_blank" rel="noreferrer">${uiCopy("ui.view-on-github")}</a>`:''}
       ${item.note ? '<p data-no-translate>'+escape(item.note)+'</p>':''}
-      ${item.commentUrl && item.after?`<blockquote data-no-translate>${escape(item.after.summary || item.after.comments?.[0]?.body)}</blockquote>`:''}</div></li>`).join('') || '<li>暂无反馈</li>'}</ol></section>`;
+      ${item.commentUrl && item.after?`<blockquote data-no-translate>${escape(item.after.summary || item.after.comments?.[0]?.body)}</blockquote>`:''}</div></li>`).join('') || `<li>${uiCopy("ui.no-feedback")}</li>`}</ol></section>`;
 }
 const check = (name,nameText,value) => `<label class="check"><input type="checkbox" name="${name}" ${value?'checked':''}> ${nameText}</label>`;
-const effortNames={low:'低',medium:'中',high:'高',xhigh:'很高',max:'最大',ultra:'极限'};
+const effortNames={low:uiCopy("ui.low"),medium:uiCopy("ui.medium-2"),high:uiCopy("ui.high"),xhigh:uiCopy("ui.extra-high"),max:uiCopy("ui.max"),ultra:uiCopy("ui.ultra")};
 const effortOptions=(model,selected)=>model.efforts.map(effort=>
   `<option value="${effort}" ${effort===selected?'selected':''}>${effortNames[effort]}</option>`).join('');
+const connectionToolIds={Codex:'codex','Claude Code':'claude',Doubao:'doubao',WorkBuddy:'workbuddy'};
+function connectionInstallButton(name) {
+  const id=connectionToolIds[name];
+  if (!state.workerOnline || !state.connections.installable?.includes(id) ||
+      state.taskAgents?.some(agent=>agent.id===id && agent.available)) return '';
+  return action(uiCopy('connections.install'),'connection-install',id);
+}
+
 function settingsPage() {
   const {config,connections,status} = state;
   const model=state.codexModels.find(choice=>choice.id===config.codexModel) || state.codexModels[0];
   const providers=state.reviewProviders ?? [
     {id:'codex',label:'Codex',available:true},
     {id:'claude',label:'Claude Code',available:false},
-    {id:'doubao',label:'豆包 · 火山方舟',available:connections.doubao},
+    {id:'doubao',label:uiCopy("ui.doubao-volcano-ark"),available:connections.doubao},
     {id:'workbuddy',label:'WorkBuddy Code',available:false},
   ];
-  const selectedProvider=providers.find(agent=>agent.id===config.provider);
   const items = [
-    ['GitHub', status.login ? '@'+status.login+' · 仅接收 @ 提及' : '等待 gh 登录验证'],
-    [selectedProvider?.label || '审查工具', status.modelError || (config.provider==='codex'
-      ? model.name+' · '+config.reasoningEffort
-      : selectedProvider?.available?'沿用工具配置':'Worker 未安装或未配置')],
-    ['Slack', connections.slackStatus.connected ? '已连接' : connections.slackBridgeRuns?.length
-      ? translate('复用 ChatGPT Slack 连接')+' · '+when(connections.slackBridgeRuns[0].at)
-      : connections.slackBridgeConfigured ? '已配置 ChatGPT Slack 连接，等待同步'
-      : connections.slackConfigured ? (connections.slackStatus.error || '正在连接') : '待配置 Slack App 凭证'],
-    ['豆包', connections.doubao ? '方舟凭证已配置' : '待配置火山方舟凭证'],
-    ['Buildkite', connections.buildkiteConfigured ? '日志凭证已配置' : 'Buildkite 尚未连接'],
-    ['Jira', '通过 Codex 的 Atlassian 连接创建'],
-    ['WorkBuddy', '本机 MCP 可读取队列和画像，支持提交反馈'],
+    ['GitHub', status.login ? '@'+status.login+uiCopy("ui.explicit-mentions-only") : uiCopy("ui.waiting-for-github-cli-sign-in")],
+    ...Object.entries(connectionToolIds).map(([name,id])=>[name,
+      id===config.provider && status.modelError ? status.modelError :
+      state.taskAgents?.some(agent=>agent.id===id && agent.available) ? uiCopy('connections.cliFound') : uiCopy('connections.cliMissing')]),
+    ['Slack', connections.slackStatus.connected ? uiCopy("ui.connected") : connections.slackBridgeRuns?.length
+      ? translate(uiCopy("ui.using-the-existing-chatgpt-slack-connection"))+' · '+when(connections.slackBridgeRuns[0].at)
+      : connections.slackBridgeConfigured ? uiCopy("ui.chatgpt-slack-connection-configured-awaiting-sync")
+      : connections.slackConfigured ? (connections.slackStatus.error || uiCopy("ui.connecting")) : uiCopy("ui.needs-slack-app-credentials")],
+    ['Volcano Ark', connections.doubao ? uiCopy("ui.ark-credentials-configured") : uiCopy("ui.needs-volcano-ark-credentials")],
+    ['Buildkite', connections.buildkiteConfigured ? uiCopy("ui.log-access-token-configured") : uiCopy("ui.buildkite-not-connected")],
+    ['Jira', uiCopy("ui.uses-the-atlassian-connection-in-codex")],
   ];
-  return hero('连接与设置','设置更改后自动保存并立即生效。') +
-    `<section class="panel"><div class="panel-heading"><h2>当前存储</h2></div>
+  return hero(uiCopy("ui.connections-settings"),uiCopy("ui.settings-save-and-take-effect-as-soon-as-you")) +
+    `<section class="panel"><div class="panel-heading"><h2>${uiCopy("ui.current-storage")}</h2></div>
     <div class="connection"><code class="storage-target" data-storage-target></code></div></section>` +
-    `<section class="panel"><div class="panel-heading"><h2>共享配置</h2></div>
+    `<section class="panel"><div class="panel-heading"><h2>${uiCopy("ui.share-configuration")}</h2></div>
     <div class="form">
-      <p class="description">把项目规则、审查设置和画像规则分享给同事。同事在自己的 Reviewer 中导入，再连接自己的账号。</p>
-      <div class="actions">${action('导出配置','config-export')}${action('导入配置','config-picker')}</div>
+      <p class="description">${uiCopy("ui.share-project-review-and-profile-rules-your-teammate-can")}</p>
+      <div class="actions">${action(uiCopy("ui.export-configuration"),'config-export')}${action(uiCopy("ui.import-configuration"),'config-picker')}</div>
     </div>
     <form class="form" data-form="config-backup-settings">
-      <label>GitHub 私有备份仓库
-        <small>留空使用当前 GitHub 账号下的 reviewer_cfg。首次备份时会创建缺少的个人仓库。</small>
+      <label>${uiCopy("ui.private-github-backup-repository")}
+        <small>${uiCopy("ui.leave-blank-to-use-reviewer-cfg-under-your-github")}</small>
         <input name="repo" value="${escape(state.configBackup?.repo || '')}" placeholder="${escape(status.login?status.login+'/reviewer_cfg':'owner/repo')}">
       </label>
-      <small>备份包含选中的共享配置。账号凭证保存在本机，运行记录由当前存储保存。</small>
-      <div class="actions"><button type="submit" class="button">保存备份地址</button>
-        ${action('备份到 GitHub','config-backup-open')}${action('从 GitHub 恢复','config-backup-restore')}</div>
+      <small>${uiCopy("ui.backups-include-the-selected-shareable-settings-credentials-stay-local")}</small>
+      <div class="actions"><button type="submit" class="button">${uiCopy("ui.save-backup-repository")}</button>
+        ${action(uiCopy("ui.back-up-to-github"),'config-backup-open')}${action(uiCopy("ui.restore-from-github"),'config-backup-restore')}</div>
     </form></section>` +
-    `<section class="panel"><div class="panel-heading"><h2>应用连接</h2></div><div class="connections">
-    ${items.map(([name,desc])=>`<div class="connection"><h3>${name}</h3><p>${escape(desc)}</p><div class="actions connection-actions">${action('连接指南','connection',name)}</div></div>`).join('')}</div></section>
-    <section class="panel"><div class="panel-heading"><h2>跟进规则</h2></div>
+    `<section class="panel"><div class="panel-heading"><h2>${uiCopy("ui.app-connections")}</h2></div>
+    ${state.mode==='admin'?`<p class="description">${uiCopy('connections.admin')}</p>`:''}<div class="connections">
+    ${items.map(([name,desc])=>`<div class="connection"><h3>${name}</h3><p>${escape(desc)}</p><div class="actions connection-actions">${action(uiCopy("ui.connection-guide"),'connection',name)}${connectionInstallButton(name)}</div></div>`).join('')}</div></section>
+    <section class="panel"><div class="panel-heading"><h2>${uiCopy("ui.tracking-rules")}</h2></div>
     <form class="form" data-form="settings">
-    <label>仓库范围 <small>每行一个 owner/repo。填 * 可覆盖账号可见的仓库。</small><textarea name="repos">${escape(config.repos.join('\n'))}</textarea></label>
-    <label>审查并发度 <small>同时处理的 PR 数。VIP 请求优先进入空位。</small><input type="number" name="reviewConcurrency" min="1" max="20" required value="${config.reviewConcurrency}"></label>
-    <label>每日审查上限 <small><span>按配置的时区按日计数。同一个 PR 当天只计一次。VIP 请求免额度。</span> · ${escape(state.quotaTimeZone)}</small><input type="number" name="dailyLimit" min="1" max="100" required value="${config.dailyLimit}"></label>
-    <label>自动审查改动行数上限 <small>新增行加删除行。已配置的目录可免计行数。超出上限仍会跟进，VIP 和手动请求可以直接入队。</small><input type="number" name="autoReviewMaxLines" min="1" max="100000" required value="${config.autoReviewMaxLines}"></label>
-    <label>最近活动范围 <small>最近多少天内有活动的 PR</small><input type="number" name="days" min="1" max="365" required value="${config.days}"></label>
-    <label>忽略的 GitHub 用户 <small>每行一个 GitHub ID。忽略这些作者发起的 PR，以及他们触发的消息。</small><textarea name="ignore">${escape(config.ignore.join('\n'))}</textarea></label>
-    <p class="description">VIP 请求自动审查。其他人单独 @ 你或私聊发来 PR 链接时，只进入待人工审查。</p>
-    <label>VIP 成员 <small>每行填一个 GitHub ID、Slack 名称或 Slack ID。名称可以包含空格。</small><textarea name="allowedActors">${escape(config.allowedActors.join('\n'))}</textarea></label>
+    <label>${uiCopy("ui.repositories")} <small>${uiCopy("ui.use-one-owner-repo-per-line-use-for-all")}</small><textarea name="repos">${escape(config.repos.join('\n'))}</textarea></label>
+    <label>${uiCopy("ui.review-concurrency")} <small>${uiCopy("ui.number-of-prs-processed-at-once-vip-requests-get")}</small><input type="number" name="reviewConcurrency" min="1" max="20" required value="${config.reviewConcurrency}"></label>
+    <label>${uiCopy("ui.daily-review-limit")} <small><span>${uiCopy("ui.resets-daily-in-the-configured-time-zone-each-pr")}</span> · ${escape(state.quotaTimeZone)}</small><input type="number" name="dailyLimit" min="1" max="100" required value="${config.dailyLimit}"></label>
+    <label>${uiCopy("ui.automatic-review-line-limit")} <small>${uiCopy("ui.counts-added-and-deleted-lines-configured-directories-can-be")}</small><input type="number" name="autoReviewMaxLines" min="1" max="100000" required value="${config.autoReviewMaxLines}"></label>
+    <label>${uiCopy("ui.activity-window")} <small>${uiCopy("ui.number-of-days-of-recent-pr-activity")}</small><input type="number" name="days" min="1" max="365" required value="${config.days}"></label>
+    <label>${uiCopy("ui.ignored-github-users")} <small>${uiCopy("ui.one-github-id-per-line-ignore-prs-and-requests")}</small><textarea name="ignore">${escape(config.ignore.join('\n'))}</textarea></label>
+    <p class="description">${uiCopy("ui.vip-requests-are-reviewed-automatically-direct-mentions-and-pr")}</p>
+    <label>${uiCopy("ui.vip-members")} <small>${uiCopy("ui.enter-one-github-id-slack-name-or-slack-id")}</small><textarea name="allowedActors">${escape(config.allowedActors.join('\n'))}</textarea></label>
     ${config.allowedActors.length?`<ul class="description">${config.allowedActors.map(value=>{
       const key=identityNameKey(value);
       const linked=state.identities.some(identity=>['manual','email'].includes(identity.source) &&
         [...identity.github,...(identity.aliases || [])].some(name=>identityNameKey(name)===key) && identity.slack.length);
-      const status=linked?'已关联 Slack 身份':/^(?:T[A-Z0-9]{3,}:)?[UW][A-Z0-9]{3,}$/i.test(key)?'按 Slack ID 匹配':'按账号或 Slack 名称匹配';
+      const status=linked?uiCopy("ui.slack-identity-linked"):/^(?:T[A-Z0-9]{3,}:)?[UW][A-Z0-9]{3,}$/i.test(key)?uiCopy("ui.match-by-slack-id"):uiCopy("ui.match-by-account-or-slack-name");
       return `<li><code>${escape(value)}</code> · ${status}</li>`;
     }).join('')}</ul>`:''}
-    <label>发布方式<select name="mode"><option value="draft" ${config.mode==='draft'?'selected':''}>生成草稿，由我发布</option><option value="auto" ${config.mode==='auto'?'selected':''}>自动评论或批准</option></select></label>
-    <label>模型提供方<select name="provider">${providers.map(agent=>`<option value="${escape(agent.id)}" ${config.provider===agent.id?'selected':''} ${!agent.available && config.provider!==agent.id?'disabled':''}>${escape(agent.label)}${agent.available?'':' · Worker 未安装或未配置'}</option>`).join('')}</select></label>
-    <label>Codex 模型 <small>以下模型和思考深度仅在使用 Codex 时生效。</small><select name="codexModel">
+    <label>${uiCopy("ui.publishing-mode")}<select name="mode"><option value="draft" ${config.mode==='draft'?'selected':''}>${uiCopy("ui.draft-for-me-to-publish")}</option><option value="auto" ${config.mode==='auto'?'selected':''}>${uiCopy("ui.automatically-comment-or-approve")}</option></select></label>
+    <label>${uiCopy("ui.model-provider")}<select name="provider">${providers.map(agent=>`<option value="${escape(agent.id)}" ${config.provider===agent.id?'selected':''} ${!agent.available && config.provider!==agent.id?'disabled':''}>${escape(agent.label)}${agent.available?'':uiCopy("ui.not-installed-or-configured-on-worker")}</option>`).join('')}</select></label>
+    <label>${uiCopy("ui.codex-model")} <small>${uiCopy("ui.these-model-and-reasoning-settings-apply-to-codex")}</small><select name="codexModel">
     ${state.codexModels.map(choice=>`<option value="${escape(choice.id)}" ${choice.id===model.id?'selected':''}>${escape(choice.name)}</option>`).join('')}
     </select></label>
-    <label>思考深度<select name="reasoningEffort">${effortOptions(model,config.reasoningEffort)}</select></label>
-    <label>我的 PR
-    <select name="authorMode">${[['observe','观察，由我选择操作'],['labels','自动打标签'],['auto','自动 rebase、修复、打标和回复']].map(([key,label])=>`<option value="${key}" ${config.authorMode===key?'selected':''}>${label}</option>`).join('')}</select></label>
-    <label>每个 PR 的自动推送上限 <small>仅用于我自己的 PR。自动 rebase 和修复成功推送后各计一次。</small>
+    <label>${uiCopy("ui.reasoning-effort")}<select name="reasoningEffort">${effortOptions(model,config.reasoningEffort)}</select></label>
+    <label>${uiCopy("ui.my-prs")}
+    <select name="authorMode">${[['observe',uiCopy("ui.observe-and-let-me-choose-actions")],['labels',uiCopy("ui.apply-labels-automatically")],['auto',uiCopy("ui.rebase-fix-label-and-reply-automatically")]].map(([key,label])=>`<option value="${key}" ${config.authorMode===key?'selected':''}>${label}</option>`).join('')}</select></label>
+    <label>${uiCopy("ui.automatic-push-limit-per-pr")} <small>${uiCopy("ui.applies-to-your-own-prs-each-successful-automatic-push")}</small>
     <input type="number" name="authorAutoPushLimit" min="1" max="${Number.MAX_SAFE_INTEGER}" required value="${config.authorAutoPushLimit}"></label>
-    <label>工作台自维护
-    <select name="maintenance">${[['off','关闭'],['recover','收集现场并恢复服务'],['repair','验证后自动部署支持的修复']].map(([key,label])=>`<option value="${key}" ${config.maintenance===key?'selected':''}>${label}</option>`).join('')}</select></label>
-    <fieldset>${check('authorEnabled','跟进我自己的 PR',config.authorEnabled)}${check('scan','接收 GitHub / Slack 触发并更新 PR 状态',config.scan)}${check('learn','根据我的反馈和历史评论主动提出规则',config.learn)}
-    ${check('notify','macOS 通知',config.notify)}${check('private','允许模型审查名单内的私有仓库',config.private)}</fieldset>
-    <div class="actions"><span class="description" role="status" data-settings-status>${escape(settingsStatusMessage)}</span><button class="button">保存全部</button></div></form></section>`;
+    <label>${uiCopy("ui.workspace-maintenance")}
+    <select name="maintenance">${[['off',uiCopy("ui.close")],['recover',uiCopy("ui.capture-incidents-and-recover-the-service")],['repair',uiCopy("ui.deploy-supported-repairs-after-validation")]].map(([key,label])=>`<option value="${key}" ${config.maintenance===key?'selected':''}>${label}</option>`).join('')}</select></label>
+    <fieldset>${check('authorEnabled',uiCopy("ui.track-my-own-prs"),config.authorEnabled)}${check('scan',uiCopy("ui.receive-github-and-slack-requests-and-update-pr-status"),config.scan)}${check('learn',uiCopy("ui.suggest-rules-from-my-feedback-and-review-history"),config.learn)}
+    ${check('notify',uiCopy("ui.macos-notifications"),config.notify)}${check('private',uiCopy("ui.allow-the-chosen-model-to-review-private-repositories-in"),config.private)}</fieldset>
+    <div class="actions"><span class="description" role="status" data-settings-status>${escape(settingsStatusMessage)}</span><button class="button">${uiCopy("ui.save-all")}</button></div></form></section>`;
 }
 const shareableSettings=[
-  ['repos','仓库范围'],
-  ['mode','发布方式'],['provider','模型提供方'],['authorMode','我的 PR'],['maintenance','工作台自维护'],['reviewMode','审查模式'],
-  ['scan','接收 GitHub / Slack 触发并更新 PR 状态'],['learn','根据我的反馈和历史评论主动提出规则'],['notify','macOS 通知'],['private','允许模型审查名单内的私有仓库'],['authorEnabled','跟进我自己的 PR'],['preferences','界面偏好'],
-  ['days','关注时间范围'],['dailyLimit','每日审查上限'],['autoReviewMaxLines','自动审查行数上限'],
-  ['reviewConcurrency','审查并发度'],['authorAutoPushLimit','每个 PR 的自动推送上限'],
-  ['ignore','忽略名单'],['allowedActors','VIP 成员与接收规则','restrictActors'],
-  ['codexModel','Codex 模型与思考深度','reasoningEffort'],
+  ['repos',uiCopy("ui.repositories")],
+  ['mode',uiCopy("ui.publishing-mode")],['provider',uiCopy("ui.model-provider")],['authorMode',uiCopy("ui.my-prs")],['maintenance',uiCopy("ui.workspace-maintenance")],['reviewMode',uiCopy("ui.review-mode")],
+  ['scan',uiCopy("ui.receive-github-and-slack-requests-and-update-pr-status")],['learn',uiCopy("ui.suggest-rules-from-my-feedback-and-review-history")],['notify',uiCopy("ui.macos-notifications")],['private',uiCopy("ui.allow-the-chosen-model-to-review-private-repositories-in")],['authorEnabled',uiCopy("ui.track-my-own-prs")],['preferences',uiCopy("ui.interface-preferences")],
+  ['days',uiCopy("ui.lookback-window")],['dailyLimit',uiCopy("ui.daily-review-limit")],['autoReviewMaxLines',uiCopy("ui.automatic-review-line-limit-2")],
+  ['reviewConcurrency',uiCopy("ui.review-concurrency")],['authorAutoPushLimit',uiCopy("ui.automatic-push-limit-per-pr")],
+  ['ignore',uiCopy("ui.ignore-list")],['allowedActors',uiCopy("ui.vip-members-and-request-rules"),'restrictActors'],
+  ['codexModel',uiCopy("ui.codex-model-and-reasoning-effort"),'reasoningEffort'],
 ];
 
 function configurationImport() {
-  openDrawer('导入配置','',`<form class="form" data-form="config-preview">
-    <label>选择 Reviewer JSON 文件<input type="file" name="preset" accept=".json,application/json" required></label>
-    <div class="actions"><button class="button primary">预览配置</button></div></form>`);
+  openDrawer(uiCopy("ui.import-configuration"),'',`<form class="form" data-form="config-preview">
+    <label>${uiCopy("ui.choose-a-reviewer-json-file")}<input type="file" name="preset" accept=".json,application/json" required></label>
+    <div class="actions"><button class="button primary">${uiCopy("ui.preview-configuration")}</button></div></form>`);
 }
 
 function configurationChoices(file, importing, fileName='', destination) {
   const backingUp=destination!==undefined;
   const kind=importing?'config-import':backingUp?'config-backup-save':'config-download';
-  const title=importing?'预览配置':backingUp?'备份到 GitHub':'导出配置';
-  const submitLabel=importing?'确认导入':backingUp?'备份选中的配置':'下载选中的配置';
+  const title=importing?uiCopy("ui.preview-configuration"):backingUp?uiCopy("ui.back-up-to-github"):uiCopy("ui.export-configuration");
+  const submitLabel=importing?uiCopy("ui.confirm-import"):backingUp?uiCopy("ui.back-up-selected-configuration"):uiCopy("ui.download-selected-configuration");
   const choice=(name,value,label)=>`<label class="check"><input type="checkbox" name="${name}" value="${value}" checked>${label}</label>`;
   const group=(title,rows)=>rows.length?`<fieldset><legend>${title}</legend>${rows.join('')}</fieldset>`:'';
   const values=shareableSettings.filter(([key])=>Object.hasOwn(file.settings,key)).map(([key,label])=>{
@@ -870,13 +878,13 @@ function configurationChoices(file, importing, fileName='', destination) {
   const rules=file.rules.map(({category,text},index)=>choice('rule',index,`<span data-no-translate><strong>${escape(category)}</strong> · ${escape(text)}</span>`));
   openDrawer(title,fileName?`<p class="description" data-no-translate>${escape(fileName)}</p>`:'',
     `<form class="form config-selection" data-form="${kind}" data-destination="${escape(destination || '')}">
-      <p class="description">${importing?'只导入勾选的内容。发布方式、自动跟进和自动维护开关将按所选配置恢复。重复的画像规则只保留一条。':backingUp?'勾选内容将替换仓库中的当前备份。历史版本保留在 GitHub 提交记录中。':'只导出勾选的内容。'}</p>
-      <div class="actions">${action('全选','config-select','all')}${action('取消全选','config-select','none')}</div>
-      ${group('设置',values)}${group('项目',projects)}${group('画像规则',rules)}${group('其它配置',sections)}
-      ${file.modelAvailable===false?`<div class="notice" data-config-model-warning>${file.version===2?'模型可用性未确认；导入会保留所选模型，执行前请确认 Worker 支持。':'当前设备没有文件中指定的模型或思考深度，将保留现有模型设置。'}</div>`:''}
-      <details><summary>查看全部配置内容</summary><pre class="config-preview" data-no-translate>${escape(JSON.stringify({settings:file.settings,projects:file.projects,rules:file.rules,sections:file.sections},null,2))}</pre></details>
+      <p class="description">${importing?uiCopy("ui.import-selected-entries-publishing-and-automatic-tracking-and-maintenance"):backingUp?uiCopy("ui.selected-items-replace-the-current-backup-previous-versions-are"):uiCopy("ui.only-selected-items-are-exported")}</p>
+      <div class="actions">${action(uiCopy("ui.select-all"),'config-select','all')}${action(uiCopy("ui.clear-selection-2"),'config-select','none')}</div>
+      ${group(uiCopy("ui.settings"),values)}${group(uiCopy("ui.projects"),projects)}${group(uiCopy("ui.profile-rules"),rules)}${group(uiCopy("ui.other-configuration"),sections)}
+      ${file.modelAvailable===false?`<div class="notice" data-config-model-warning>${file.version===2?uiCopy("ui.model-availability-is-unconfirmed-the-selected-model-will-be"):uiCopy("ui.the-model-or-reasoning-level-in-this-file-is")}</div>`:''}
+      <details><summary>${uiCopy("ui.view-all-configuration-contents")}</summary><pre class="config-preview" data-no-translate>${escape(JSON.stringify({settings:file.settings,projects:file.projects,rules:file.rules,sections:file.sections},null,2))}</pre></details>
       <div class="actions"><button type="submit" class="button primary">${submitLabel}</button>
-      ${importing?action('选择其他文件','config-picker'):''}</div></form>`);
+      ${importing?action(uiCopy("ui.choose-another-file"),'config-picker'):''}</div></form>`);
   configFile=file;
   updateConfigurationChoices(drawer.querySelector('.config-selection'));
 }
@@ -909,74 +917,74 @@ function downloadConfiguration(file) {
 
 let configFile;
 
-const fullStatus = {waiting:'等 Full Build',running:'Full Build 运行中',passed:'Full Build 通过',failed:'Full Build 失败',
-  incomplete:'Full Build 不完整',draft:'Draft，等待 Full Build',unknown:'Full Build 待核对'};
+const fullStatus = {waiting:uiCopy("ui.waiting-for-full-build"),running:uiCopy("ui.full-build-running"),passed:uiCopy("ui.full-build-passed"),failed:uiCopy("ui.full-build-failed"),
+  incomplete:uiCopy("ui.full-build-incomplete"),draft:uiCopy("ui.draft-full-build-pending"),unknown:uiCopy("ui.full-build-status-unavailable")};
 const authorNeedsAttention=pr=>Boolean(pr.attention);
 const authorAttentionText={
-  signoff:'需要原作者补签或重新签名',conflict:'冲突需要你处理',noFix:'需要你判断如何修改',patchScope:'候选改动需要你确认',
-  tests:'本机测试环境未就绪',publish:'Git 推送未完成',operation:'自动维护遇到问题',fetch:'Git 拉取失败',branch:'分支无法由 Reviewer 更新',
-  limit:'已达本轮自动推送上限',ci:'CI 需要你核对',ciScope:'无法确认哪些 CI 是必需的',
-  candidate:'候选补丁待你发布',manual:'有待你处理的改动',protected:'专项验证需要你处理',
+  signoff:uiCopy("ui.the-original-author-needs-to-add-or-renew-the"),conflict:uiCopy("ui.conflict-needs-your-input"),noFix:uiCopy("ui.needs-a-decision-on-the-fix"),patchScope:uiCopy("ui.patch-needs-your-approval"),
+  tests:uiCopy("ui.local-test-environment-unavailable"),publish:uiCopy("ui.git-push-did-not-complete"),operation:uiCopy("ui.automatic-maintenance-failed"),fetch:uiCopy("ui.git-fetch-failed"),branch:uiCopy("ui.reviewer-cannot-update-this-branch"),
+  limit:uiCopy("ui.automatic-push-limit-reached"),ci:uiCopy("ui.ci-needs-your-input"),ciScope:uiCopy("ui.could-not-verify-required-ci-checks"),
+  candidate:uiCopy("ui.candidate-ready-for-you-to-publish"),manual:uiCopy("ui.changes-need-your-input"),protected:uiCopy("ui.special-purpose-pr-needs-your-input"),
 };
 function authorIntervention(pr,showReason=true) {
   const item=pr.attention;
   if (!item) return '';
-  const badge='<span class="chip author">需要你介入</span>';
+  const badge=`<span class="chip author">${uiCopy("ui.needs-your-attention")}</span>`;
   if (!showReason) return badge;
   return `${badge}<div class="description">${authorAttentionText[item.kind]}
     ${item.detail?`<div>${escape(item.detail)}</div>`:''}</div>`;
 }
 const authorValidationText={
-  retry:'等待重新验证',unavailable:'本机验证环境未就绪',
-  baseline:'目标分支同样未通过单测',failed:'候选提交未通过本机单测',
+  retry:uiCopy("ui.queued-for-revalidation"),unavailable:uiCopy("ui.local-test-environment-unavailable-2"),
+  baseline:uiCopy("ui.same-unit-test-failure-on-the-base-branch"),failed:uiCopy("ui.candidate-failed-local-unit-tests"),
 };
 function authorStatusText(pr) {
-  if (pr.retryingFetch) return 'Git 拉取待重试';
-  if (pr.publishRetry) return 'Git 推送待重试';
-  if (pr.awaitingEvidence) return '等待新证据';
-  if (pr.followThroughStatus) return '等待自动复查';
-  if (pr.attention) return '需要你介入';
+  if (pr.retryingFetch) return uiCopy("ui.waiting-to-retry-git-fetch");
+  if (pr.publishRetry) return uiCopy("ui.waiting-to-retry-git-push");
+  if (pr.awaitingEvidence) return uiCopy("ui.waiting-for-new-evidence");
+  if (pr.followThroughStatus) return uiCopy("ui.automatic-reassessment-queued");
+  if (pr.attention) return uiCopy("ui.needs-your-attention");
   if (pr.validationStatus) return authorValidationText[pr.validationStatus.status];
-  if (pr.patchStatus) return pr.patchStatus.retry?'等待自动处理':'自动补丁未通过校验';
-  if (pr.phase==='needs' && state.config.authorMode==='auto') return '等待自动处理';
+  if (pr.patchStatus) return pr.patchStatus.retry?uiCopy("ui.queued-for-maintenance"):uiCopy("ui.automatic-patch-rejected");
+  if (pr.phase==='needs' && state.config.authorMode==='auto') return uiCopy("ui.queued-for-maintenance");
   return phases[pr.phase];
 }
 function authorFailureReason(pr) {
   if(pr.localValidation?.summary && pr.localValidation.source===pr.head && pr.localValidation.base===pr.baseSha) return pr.localValidation.summary;
   const detail=pr.followThroughStatus?.detail || pr.error || '';
   return /pre-commit 未通过/.test(detail) && /Passed/.test(detail) && !/Failed/.test(detail)
-    ? '上次校验日志不完整' : detail;
+    ? uiCopy("ui.previous-validation-log-was-incomplete") : detail;
 }
 function authorPhase(pr,showReason=true) {
-  if (pr.retryingFetch) return '<span class="chip reviewing">Git 拉取待重试</span>';
-  if (pr.publishRetry) return `<span class="chip reviewing">Git 推送待重试</span>
+  if (pr.retryingFetch) return `<span class="chip reviewing">${uiCopy("ui.waiting-to-retry-git-fetch")}</span>`;
+  if (pr.publishRetry) return `<span class="chip reviewing">${uiCopy("ui.waiting-to-retry-git-push")}</span>
     ${showReason && pr.publishRetry.detail?`<div class="description">${escape(pr.publishRetry.detail)}</div>`:''}`;
-  if (pr.awaitingEvidence) return `<span class="chip checking">等待新证据</span>
+  if (pr.awaitingEvidence) return `<span class="chip checking">${uiCopy("ui.waiting-for-new-evidence")}</span>
     ${showReason && pr.intervention?.detail?`<div class="description">${escape(pr.intervention.detail)}</div>`:''}`;
   if (pr.followThroughStatus) {
     const reason=authorFailureReason(pr);
     const {at,due}=pr.followThroughStatus;
-    return `<span class="chip reviewing">等待自动复查</span>
-      ${showReason?`<div class="description">${reason?escape(reason)+' · ':''}${at && !due?'下次复查 '+when(at):'等待执行器接单'}</div>`:''}`;
+    return `<span class="chip reviewing">${uiCopy("ui.automatic-reassessment-queued")}</span>
+      ${showReason?`<div class="description">${reason?escape(reason)+' · ':''}${at && !due?uiCopy("ui.next-reassessment")+when(at):uiCopy("ui.waiting-for-worker-pickup")}</div>`:''}`;
   }
   if (pr.attention) return authorIntervention(pr,showReason);
   if (pr.validationStatus) return `<span class="chip checking">${authorValidationText[pr.validationStatus.status]}</span>
     ${showReason && pr.validationStatus.detail?`<div class="description">${escape(pr.validationStatus.detail)}</div>`:''}`;
-  if (pr.patchStatus && !pr.patchStatus.retry) return `<span class="chip checking">自动补丁未通过校验</span>
+  if (pr.patchStatus && !pr.patchStatus.retry) return `<span class="chip checking">${uiCopy("ui.automatic-patch-rejected")}</span>
     ${showReason?`<div class="description">${escape(pr.patchStatus.detail)}</div>`:''}`;
-  if (pr.patchStatus?.retry || (pr.phase==='needs' && state.config.authorMode==='auto')) return '<span class="chip reviewing">等待自动处理</span>';
+  if (pr.patchStatus?.retry || (pr.phase==='needs' && state.config.authorMode==='auto')) return `<span class="chip reviewing">${uiCopy("ui.queued-for-maintenance")}</span>`;
   return chip(pr.phase);
 }
 const authorConflict=pr=>pr.conflict ?? pr.merge==='DIRTY';
-const ciEvidenceStatus={read:'已读取日志',retry:'日志暂不可用，将重试',unavailable:'日志不可访问',
-  unconfigured:'Buildkite 尚未连接',unsupported:'此 CI 来源暂无日志接入'};
-const ciOrigin={base:'目标分支也失败',shared:'其他 PR 有相同错误',pr:'由当前 PR 引入',transient:'暂时性失败',unknown:'归因未确认'};
-const ciAction={repair:'修当前 PR',hold:'继续观察',awaitRetry:'等待可重跑',retryUnconfirmed:'重跑结果待核对',retried:'已重跑'};
-const ciFixState={notReproduced:'本机未复现相同错误',noSafeFix:'暂无通过验证的小修复',publishUnconfirmed:'独立 PR 发布结果待核对'};
+const ciEvidenceStatus={read:uiCopy("ui.log-read"),retry:uiCopy("ui.logs-temporarily-unavailable-will-retry"),unavailable:uiCopy("ui.logs-unavailable"),
+  unconfigured:uiCopy("ui.buildkite-not-connected"),unsupported:uiCopy("ui.logs-from-this-ci-provider-are-unsupported")};
+const ciOrigin={base:uiCopy("ui.target-branch-also-failed"),shared:uiCopy("ui.other-prs-hit-the-same-error"),pr:uiCopy("ui.introduced-by-this-pr"),transient:uiCopy("ui.transient-failure"),unknown:uiCopy("ui.cause-unconfirmed")};
+const ciAction={repair:uiCopy("ui.fix-this-pr"),hold:uiCopy("ui.keep-watching"),awaitRetry:uiCopy("ui.waiting-until-rerun-is-available"),retryUnconfirmed:uiCopy("ui.rerun-unconfirmed"),retried:uiCopy("ui.rerun-requested")};
+const ciFixState={notReproduced:uiCopy("ui.same-error-did-not-reproduce-locally"),noSafeFix:uiCopy("ui.no-verified-small-fix-yet"),publishUnconfirmed:uiCopy("ui.separate-pr-publication-unconfirmed")};
 function authorPage() {
   const auth=state.authorStatus;
   const all=state.own.filter(x=>matchesProject(x) && !['old','closed','disabled'].includes(x.phase));
-  const filters={all:'全部',needs:'等我处理',failedCI:'失败检查',conflict:'有冲突',prepared:'候选已验证',paused:'已暂停',history:'已关闭或超期'};
+  const filters={all:uiCopy("ui.all"),needs:uiCopy("ui.needs-attention"),failedCI:uiCopy("ui.failed-checks"),conflict:uiCopy("ui.conflicts"),prepared:uiCopy("ui.candidate-verified"),paused:uiCopy("ui.paused"),history:uiCopy("ui.closed-or-outside-window")};
   const result=ownFilter==='history'?state.own.filter(x=>matchesProject(x) && ['old','closed','disabled'].includes(x.phase)):
     all.filter(x=>ownFilter==='all' || (ownFilter==='needs'?authorNeedsAttention(x):x.phase===ownFilter) ||
       (ownFilter==='failedCI' && x.checks?.length) || (ownFilter==='conflict' && authorConflict(x)));
@@ -990,22 +998,22 @@ function authorPage() {
     ci:pr.checks?.length?'failed':pr.checksPending?'pending':undefined})}>
     <td><button class="link-button pr-title" data-action="own-detail" data-id="${escape(pr.id)}">${escape(pr.title)}</button>
     <div class="pr-meta">${escape(label(pr))} · ${escape(pr.headRef || '')}</div>${requestSourceMarkup(pr.id,'GitHub')}</td>
-    <td>${authorPhase(pr)}</td><td>${pr.checks?.length?`<div class="description">${pr.checks.length} · 失败检查</div>`:''}
-    ${escape(pr.full?fullStatus[pr.full.state]:pr.checksPending?'等 CI':pr.checks?.length?'':'—')}</td>
-    <td>${authorConflict(pr)?'<span class="chip error">有冲突</span>':pr.behind?'落后基线':'—'}</td>
-    <td>${when(pr.remoteUpdated)}</td><td><div class="row-actions">${action('详情','own-detail',pr.id,'ghost')}${!pr.paused && !['old','closed','merged','draftPR'].includes(pr.phase)?action('Review now','own-review',pr.id,'ghost'):''}
-    ${['old','closed'].includes(pr.phase)?'':action(pr.paused?'恢复':'暂停','own-pause',pr.id)}</div></td></tr>`).join('');
-  const mode={observe:'观察模式',labels:'自动打标',auto:'自动维护'}[state.config.authorMode];
-  return hero('我的 PR',`${mode} · ${all.length} 个 PR · ${all.filter(authorNeedsAttention).length} 个待处理 · 最近 ${state.config.days} 天`,action('同步我的 PR','own-sync','','primary')) +
+    <td>${authorPhase(pr)}</td><td>${pr.checks?.length?`<div class="description">${pr.checks.length} ${uiCopy("ui.failed-checks-2")}</div>`:''}
+    ${escape(pr.full?fullStatus[pr.full.state]:pr.checksPending?uiCopy("ui.waiting-for-ci"):pr.checks?.length?'':'—')}</td>
+    <td>${authorConflict(pr)?`<span class="chip error">${uiCopy("ui.conflicts")}</span>`:pr.behind?uiCopy("ui.behind-base"):'—'}</td>
+    <td>${when(pr.remoteUpdated)}</td><td><div class="row-actions">${action(uiCopy("ui.details"),'own-detail',pr.id,'ghost')}${!pr.paused && !['old','closed','merged','draftPR'].includes(pr.phase)?action('Review now','own-review',pr.id,'ghost'):''}
+    ${['old','closed'].includes(pr.phase)?'':action(pr.paused?uiCopy("ui.resume"):uiCopy("ui.pause"),'own-pause',pr.id)}</div></td></tr>`).join('');
+  const mode={observe:uiCopy("ui.observe-mode"),labels:uiCopy("ui.auto-label"),auto:uiCopy("ui.automatic-maintenance")}[state.config.authorMode];
+  return hero(uiCopy("ui.my-prs"),`${mode} · ${all.length} ${uiCopy("ui.pr")} ${all.filter(authorNeedsAttention).length} ${uiCopy("ui.label-2")} ${state.config.days} ${uiCopy("ui.label-3")}`,action(uiCopy("ui.sync-my-prs"),'own-sync','','primary')) +
     (auth.error?`<div class="notice">${escape(auth.error)}</div>`:'') +
-    `<section class="panel"><div class="panel-heading"><h2>作者队列</h2><div class="queue-tools">${toolsMarkup()}<select id="own-filter" aria-label="筛选我的 PR">
+    `<section class="panel"><div class="panel-heading"><h2>${uiCopy("ui.author-queue")}</h2><div class="queue-tools">${toolsMarkup()}<select id="own-filter" aria-label="${uiCopy("ui.filter-my-prs")}">
     ${Object.entries(filters).map(([key,name])=>`<option value="${key}" ${key===ownFilter?'selected':''}>${name}</option>`).join('')}</select></div></div>
-    ${rows?`<div class="table-wrap"><table><thead><tr>${tableHeader('author','pr','Pull request')}${tableHeader('author','status','状态')}${tableHeader('author','ci','CI')}${tableHeader('author','merge','合并状态')}${tableHeader('author','updated','最近活动')}<th scope="col">操作</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p class="empty">当前范围内没有匹配的 PR。</p>'}</section>
-    <p class="sync-note">${auth.running?'正在处理 '+escape(auth.running)+' · ':''}上次同步 ${when(auth.lastPoll)}</p>`;
+    ${rows?`<div class="table-wrap"><table><thead><tr>${tableHeader('author','pr',uiCopy('ui.pull-request'))}${tableHeader('author','status',uiCopy("ui.status"))}${tableHeader('author','ci','CI')}${tableHeader('author','merge',uiCopy("ui.merge-status"))}${tableHeader('author','updated',uiCopy("ui.last-activity"))}<th scope="col">${uiCopy("ui.actions")}</th></tr></thead><tbody>${rows}</tbody></table></div>`:`<p class="empty">${uiCopy("ui.no-matching-prs-in-this-activity-window")}</p>`}</section>
+    <p class="sync-note">${auth.running?uiCopy("ui.working-on")+escape(auth.running)+' · ':''}${uiCopy("ui.last-synced")} ${when(auth.lastPoll)}</p>`;
 }
 function authorDetail(key) {
   const pr=state.own.find(item=>item.id===key);
-  if (!pr) throw Error('找不到这个 PR');
+  if (!pr) throw Error(uiCopy("ui.pr-not-found"));
   const preserved=drawer.open && drawer.dataset.own===key ? drawer.querySelector('[data-pr-context]') : null;
   const published=drawer.open && drawer.dataset.own===key ? drawer.querySelector('[data-pr-reviewer-comments]') : null;
   const plan=pr.labelPlan || {add:[],remove:[]};
@@ -1017,41 +1025,41 @@ function authorDetail(key) {
     const ciLink=url=>github(url) || (/^https:\/\/buildkite\.com\//i.test(url || '') ? escape(url) : '');
     const link=ciLink(check.url);
     const result=pr.ciDiagnosis?.checks.find(item=>item.name===check.name && item.url===check.url);
-    const status=result ? ` · ${ciEvidenceStatus[result.logState] || '待诊断'}${result.http?` (HTTP ${escape(result.http)})`:''}` : ' · 待诊断';
+    const status=result ? ` · ${ciEvidenceStatus[result.logState] || uiCopy("ui.awaiting-diagnosis")}${result.http?` (HTTP ${escape(result.http)})`:''}` : uiCopy("ui.awaiting-diagnosis-2");
     const finding=result?.conclusion;
     const witnesses=(finding?.witnesses || []).map(item=>{
       const href=ciLink(item.url);
-      return href?`<a href="${href}" target="_blank" rel="noreferrer">${item.kind==='base'?'目标分支记录':'其他 PR 记录'} ↗</a>`:'';
+      return href?`<a href="${href}" target="_blank" rel="noreferrer">${item.kind==='base'?uiCopy("ui.target-branch-run"):uiCopy("ui.other-pr-run")} ↗</a>`:'';
     }).filter(Boolean);
     const fix=finding && github(finding.fixURL);
     return (link?`<a href="${link}" target="_blank" rel="noreferrer">${escape(check.name)} ↗</a>`:escape(check.name))+status+
-      (finding?`<div class="description"><strong>${ciOrigin[finding.origin]}</strong> · ${ciAction[finding.action] || '继续观察'}
+      (finding?`<div class="description"><strong>${ciOrigin[finding.origin]}</strong> · ${ciAction[finding.action] || uiCopy("ui.keep-watching")}
       ${finding.reason?`<div>${escape(finding.reason)}</div>`:''}
       ${finding.changedFile?`<div>${escape(finding.changedFile)}</div>`:''}
-      ${witnesses.join(' · ')} ${fix?`<a href="${fix}" target="_blank" rel="noreferrer">独立修复 PR ↗</a>`:ciFixState[finding.fixState] || ''}</div>`:'');
+      ${witnesses.join(' · ')} ${fix?`<a href="${fix}" target="_blank" rel="noreferrer">${uiCopy("ui.separate-fix-pr")}</a>`:ciFixState[finding.fixState] || ''}</div>`:'');
   };
   openDrawer(pr.title,external(pr.url,label(pr)),`
-    <div class="actions">${active?action('Review now','own-review',key,'primary'):''}${action(pr.paused?'恢复维护':'暂停维护','own-pause',key)}
-    ${active && pr.canPush ? action('准备 rebase','own-rebase',key)+action('准备修复','own-repair',key) : ''}
-    ${active && (plan.add.length || plan.remove.length)?action('应用标签','own-labels',key):''}
-    ${active && candidate?.head && candidate.source===pr.head && candidate.base===pr.baseSha && !['failed','baseline'].includes(candidate.validation?.testStatus)? action('发布候选补丁','own-publish',key,'primary'):''}</div>
-    <p class="description">${escape(pr.headRef)} · ${escape(pr.head?.slice(0,8))}${(pr.approved||pr.decision==='APPROVED')?' · 已批准':''}
-    ${authorConflict(pr)?' · 有冲突':(pr.merge==='BEHIND'||pr.behind)?' · 落后基线':''}</p>
-    ${pr.retryingFetch?'<div class="notice">Git 拉取待重试</div>':pr.attention?`<div class="notice">${authorIntervention(pr)}</div>`:(pr.awaitingEvidence||pr.followThroughStatus||pr.patchStatus||pr.validationStatus||pr.publishRetry)?`<div class="notice">${authorPhase(pr)}</div>`:pr.error?`<div class="notice">${escape(pr.error)}</div>`:''}
+    <div class="actions">${active?action('Review now','own-review',key,'primary'):''}${action(pr.paused?uiCopy("ui.resume-maintenance"):uiCopy("ui.pause-maintenance"),'own-pause',key)}
+    ${active && pr.canPush ? action(uiCopy("ui.prepare-rebase"),'own-rebase',key)+action(uiCopy("ui.prepare-fix"),'own-repair',key) : ''}
+    ${active && (plan.add.length || plan.remove.length)?action(uiCopy("ui.apply-labels"),'own-labels',key):''}
+    ${active && candidate?.head && candidate.source===pr.head && candidate.base===pr.baseSha && !['failed','baseline'].includes(candidate.validation?.testStatus)? action(uiCopy("ui.publish-candidate"),'own-publish',key,'primary'):''}</div>
+    <p class="description">${escape(pr.headRef)} · ${escape(pr.head?.slice(0,8))}${(pr.approved||pr.decision==='APPROVED')?uiCopy("ui.approved-2"):''}
+    ${authorConflict(pr)?uiCopy("ui.conflicts-2"):(pr.merge==='BEHIND'||pr.behind)?uiCopy("ui.behind-base-2"):''}</p>
+    ${pr.retryingFetch?`<div class="notice">${uiCopy("ui.waiting-to-retry-git-fetch")}</div>`:pr.attention?`<div class="notice">${authorIntervention(pr)}</div>`:(pr.awaitingEvidence||pr.followThroughStatus||pr.patchStatus||pr.validationStatus||pr.publishRetry)?`<div class="notice">${authorPhase(pr)}</div>`:pr.error?`<div class="notice">${escape(pr.error)}</div>`:''}
     ${pr.lastAction?`<p class="description">${escape(pr.lastAction)}</p>`:''}
     ${pr.full?`<p>${external(pr.full.url,fullStatus[pr.full.state] || 'Full Build')}</p>`:''}
-    ${list('当前标签',(pr.labels||[]).map(escape))}
-    ${list('标签建议',[...plan.add.map(x=>escape(x.label+' · '+x.reason)),...plan.remove.map(x=>escape('移除 '+x))])}
+    ${list(uiCopy("ui.current-labels"),(pr.labels||[]).map(escape))}
+    ${list(uiCopy("ui.suggested-labels"),[...plan.add.map(x=>escape(x.label+' · '+x.reason)),...plan.remove.map(x=>escape(uiCopy("ui.remove-2")+x))])}
     ${ciPlanMarkup(plan.validation)}
-    ${list('失败检查',(pr.checks||[]).map(checkItem))}
+    ${list(uiCopy("ui.failed-checks"),(pr.checks||[]).map(checkItem))}
     ${pr.ciDiagnosis?.note?`<p class="description">${escape(pr.ciDiagnosis.note)}</p>`:''}
-    ${list('冲突文件',(pr.conflictFiles||[]).map(escape))}
-    ${publishedCommentsSection('Reviewer 已发布的回复')}
-    ${list('待处理反馈',(pr.feedback||[]).map(x=>external(x.url,x.author+' · '+x.body.slice(0,160))))}
+    ${list(uiCopy("ui.conflicting-files"),(pr.conflictFiles||[]).map(escape))}
+    ${publishedCommentsSection(uiCopy("ui.replies-posted-by-reviewer"))}
+    ${list(uiCopy("ui.open-feedback"),(pr.feedback||[]).map(x=>external(x.url,x.author+' · '+x.body.slice(0,160))))}
     ${summaryMarkup(state.approvals.find(x=>x.id===key))}
-    ${candidate?.head?`<div><h3>候选提交 ${escape(candidate.head.slice(0,8))}</h3><p class="description">${escape(candidate.note)}</p>
-      <p class="description">pre-commit 通过${candidate.validation.testStatus==='passed'?' · 本机 UT 通过':authorValidationText[candidate.validation.testStatus]?' · '+authorValidationText[candidate.validation.testStatus]:''}</p>
-      ${list('候选文件',(candidate.changed||[]).map(escape))}${list('待发回复',(candidate.replies||[]).map(x=>escape(x.body)))}</div>`:''}
+    ${candidate?.head?`<div><h3>${uiCopy("ui.candidate-commit")} ${escape(candidate.head.slice(0,8))}</h3><p class="description">${escape(candidate.note)}</p>
+      <p class="description">${uiCopy("ui.pre-commit-passed")}${candidate.validation.testStatus==='passed'?uiCopy("ui.local-unit-tests-passed"):authorValidationText[candidate.validation.testStatus]?' · '+authorValidationText[candidate.validation.testStatus]:''}</p>
+      ${list(uiCopy("ui.changed-files"),(candidate.changed||[]).map(escape))}${list(uiCopy("ui.pending-replies"),(candidate.replies||[]).map(x=>escape(x.body)))}</div>`:''}
     `,authorPhase(pr,false));
   drawer.dataset.own=key;
   attachPRContext(key,preserved);
@@ -1061,17 +1069,17 @@ function authorDetail(key) {
 const identityNameKey=value=>value.trim().replace(/^@/,'').trim().normalize('NFC').toLowerCase();
 const nameLines=value=>String(value || '').split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
 function identityPage() {
-  const provenance={manual:'手动确认',email:'公开邮箱匹配',profile:'资料链接 · 待确认'};
-  const entries=state.identities.map(item=>`<div class="rule"><span class="tag">${provenance[item.source]||'已关联'}</span>
+  const provenance={manual:uiCopy("ui.manually-verified"),email:uiCopy("ui.public-email-match"),profile:uiCopy("ui.profile-link-needs-confirmation")};
+  const entries=state.identities.map(item=>`<div class="rule"><span class="tag">${provenance[item.source]||uiCopy("ui.linked")}</span>
     <div><p>${item.github.map(name=>'@'+escape(name)).join('、')}</p>${item.slack.map(id=>`<small>${slackIdentityText(id)}</small>`).join('<br>')}
-    ${item.aliases?.length?`<div class="description">Slack 名称 · <span data-no-translate>${escape(item.aliases.join('、'))}</span></div>`:''}</div>
-    <div class="actions">${action(item.source==='profile'?'确认 / 修改':'修改','identity-edit',item.id)}${action('删除','identity-delete',item.id,'ghost danger')}</div></div>`).join('');
+    ${item.aliases?.length?`<div class="description">${uiCopy("ui.slack-name")} <span data-no-translate>${escape(item.aliases.join('、'))}</span></div>`:''}</div>
+    <div class="actions">${action(item.source==='profile'?uiCopy("ui.confirm-edit"):uiCopy("ui.edit-2"),'identity-edit',item.id)}${action(uiCopy("ui.delete"),'identity-delete',item.id,'ghost danger')}</div></div>`).join('');
   const unlinked=state.slackSeen.filter(seen=>!state.identities.some(x=>x.slack.includes(seen.slackId) || x.slack.includes(seen.slackId.split(':').at(-1))));
-  const pending=unlinked.map(item=>`<div class="rule"><div><p><strong>${item.displayName?`<span data-no-translate>${escape(item.displayName)}</span>`:'Slack 名称待同步'}</strong></p>
-    <small>${item.workspaceName?`<span data-no-translate>${escape(item.workspaceName)}</span>`:'工作区名称待同步'} · <code>${escape(item.slackId)}</code></small></div>
-    <div class="actions">${action('建立映射','identity-new',item.slackId)}</div></div>`).join('');
-  return hero('人物与身份','同一个人可以关联多个 GitHub ID、Slack ID 和 Slack 名称。',action('＋ 添加映射','identity-edit','','primary')) +
-    `<section class="panel"><div class="panel-heading"><h2>GitHub / Slack 映射</h2></div>${entries || '<p class="empty">收到 Slack 事件后会尝试匹配，也可以手动添加。</p>'}</section>` + (pending?`<section class="panel"><div class="panel-heading"><h2>尚未关联 GitHub 的 Slack 联系人</h2></div>${pending}</section>`:'');
+  const pending=unlinked.map(item=>`<div class="rule"><div><p><strong>${item.displayName?`<span data-no-translate>${escape(item.displayName)}</span>`:uiCopy("ui.waiting-for-slack-name")}</strong></p>
+    <small>${item.workspaceName?`<span data-no-translate>${escape(item.workspaceName)}</span>`:uiCopy("ui.waiting-for-workspace-name")} · <code>${escape(item.slackId)}</code></small></div>
+    <div class="actions">${action(uiCopy("ui.link-identity"),'identity-new',item.slackId)}</div></div>`).join('');
+  return hero(uiCopy("ui.people-identities"),uiCopy("ui.link-multiple-github-ids-slack-ids-and-slack-names"),action(uiCopy("ui.add-mapping"),'identity-edit','','primary')) +
+    `<section class="panel"><div class="panel-heading"><h2>${uiCopy("ui.github-slack-mapping")}</h2></div>${entries || `<p class="empty">${uiCopy("ui.incoming-slack-events-are-matched-automatically-when-possible-you")}</p>`}</section>` + (pending?`<section class="panel"><div class="panel-heading"><h2>${uiCopy("ui.slack-contacts-without-a-github-link")}</h2></div>${pending}</section>`:'');
 }
 function slackIdentityText(id) {
   const matches=state.slackSeen.filter(row=>row.slackId===id || (!id.includes(':') && row.slackId.endsWith(':'+id)));
@@ -1086,27 +1094,27 @@ window.addEventListener('error', event => {
 function editIdentity(id, member='') {
   const item=state.identities.find(row=>row.id===id);
   const slackMembers=item?.slack || (member?[member]:[]);
-  openDrawer(item?'编辑身份映射':'添加身份映射','',`${slackMembers.length?`<p class="description">${slackMembers.map(slackIdentityText).join('<br>')}</p>`:''}<form class="form" data-form="identity" data-id="${escape(id)}">
-    <label>GitHub ID <small>每行一个</small><textarea name="github" required>${escape(item?.github.join('\n'))}</textarea></label>
-    <label>Slack ID <small>每行一个，支持 workspace:member 或 member</small><textarea name="slack">${escape(item?.slack.join('\n') || member)}</textarea></label>
-    <label>Slack 名称 <small>每行一个。没有 Slack ID 时，使用名称匹配。</small><textarea name="aliases">${escape(item?.aliases?.join('\n'))}</textarea></label>
-    <div><button class="button primary">保存映射</button></div></form>`);
+  openDrawer(item?uiCopy("ui.edit-identity-mapping"):uiCopy("ui.add-identity-mapping"),'',`${slackMembers.length?`<p class="description">${slackMembers.map(slackIdentityText).join('<br>')}</p>`:''}<form class="form" data-form="identity" data-id="${escape(id)}">
+    <label>${uiCopy("ui.github-id")} <small>${uiCopy("ui.one-per-line")}</small><textarea name="github" required>${escape(item?.github.join('\n'))}</textarea></label>
+    <label>${uiCopy("ui.slack-id")} <small>${uiCopy("ui.one-per-line-use-workspace-member-or-member")}</small><textarea name="slack">${escape(item?.slack.join('\n') || member)}</textarea></label>
+    <label>${uiCopy("ui.slack-name-2")} <small>${uiCopy("ui.one-per-line-use-the-slack-name-when-the")}</small><textarea name="aliases">${escape(item?.aliases?.join('\n'))}</textarea></label>
+    <div><button class="button primary">${uiCopy("ui.save-mapping")}</button></div></form>`);
 }
 
 function approvalReviewMarkup(item) {
   if (!Object.hasOwn(item,'reviewEvidence')) return '';
   const evidence=item.reviewEvidence;
   const link=(url,text)=>github(url)?`<a href="${github(url)}" target="_blank" rel="noreferrer">${escape(text)} ↗</a>`:escape(text);
-  const assessments={addressed:'改动支持已处理',verified:'已核对处理结果',tracked:'后续事项已跟踪',order:'合并顺序已明确'};
+  const assessments={addressed:uiCopy("ui.addressed-in-the-diff"),verified:uiCopy("ui.verified-as-addressed"),tracked:uiCopy("ui.follow-up-tracked"),order:uiCopy("ui.merge-order-documented")};
   const assessment=(url,needsCheck)=>{
     const note=evidence?.status==='ok'?evidence.assessments?.[url]:null;
     if (!note && !needsCheck) return '';
-    return `<div class="description"><strong>${assessments[note?.status] || '是否已处理待确认'}</strong>
+    return `<div class="description"><strong>${assessments[note?.status] || uiCopy("ui.needs-verification")}</strong>
       ${note?`<span data-no-translate> · ${escape(note[language])}</span>`:''}
       ${note?.links?.map(ref=>` · ${link(ref.url,ref.label)}`).join('') || ''}
-      ${note?.path?`<details><summary>查看改动依据</summary><code>${escape(note.path)}</code><pre><code>${escape(note.quote)}</code></pre></details>`:''}</div>`;
+      ${note?.path?`<details><summary>${uiCopy("ui.view-diff-evidence")}</summary><code>${escape(note.path)}</code><pre><code>${escape(note.quote)}</code></pre></details>`:''}</div>`;
   };
-  const opinions={APPROVED:'已批准',CHANGES_REQUESTED:'要求修改',COMMENTED:'已提交审查',DISMISSED:'审查已撤销'};
+  const opinions={APPROVED:uiCopy("ui.approved"),CHANGES_REQUESTED:uiCopy("ui.changes-requested"),COMMENTED:uiCopy("ui.review-submitted"),DISMISSED:uiCopy("ui.review-dismissed")};
   const rows=(evidence?.reviewers || []).map(person=>{
     const open=person.threads.filter(thread=>!thread.resolved).length;
     const review=person.opinion || person.latest;
@@ -1114,48 +1122,45 @@ function approvalReviewMarkup(item) {
       ...person.threads.filter(thread=>!thread.resolved && !thread.reply),...person.comments,
     ].some(entry=>!Object.hasOwn(assessments,evidence.assessments?.[entry.url]?.status));
     return `<li><strong data-no-translate>@${escape(person.login)}</strong>
-      ${review?` · ${opinions[review.state] || '已提交审查'} · ${link(review.url,when(review.at))}`:''}
-      ${person.threads.length?`<div>${open} 条未解决 · ${person.threads.length-open} 条已解决</div>`:'<div>未参与行内讨论</div>'}
-      ${askAgain?'<div class="description">有反馈待确认，可邀请该 reviewer 复审。</div>':''}
+      ${review?` · ${opinions[review.state] || uiCopy("ui.review-submitted")} · ${link(review.url,when(review.at))}`:''}
+      ${person.threads.length?`<div>${open} ${uiCopy("ui.open")} ${person.threads.length-open} ${uiCopy("ui.resolved")}</div>`:`<div>${uiCopy("ui.no-inline-discussions")}</div>`}
+      ${askAgain?`<div class="description">${uiCopy("ui.some-feedback-needs-verification-consider-requesting-another-review")}</div>`:''}
       ${person.threads.length || person.comments.length?`<ul>${person.threads.map(thread=>`<li>
-        <span class="chip ${thread.resolved?'approved':'checking'}">${thread.resolved?'已解决':'未解决'}</span>
-        ${thread.reply?'<span class="description">参与回复</span>':''}
-        ${thread.outdated?'<span class="description">位置已过时</span>':''}
-        ${thread.text?`<span data-no-translate>${link(thread.url,thread.text)}</span>`:link(thread.url,'查看讨论')}
+        <span class="chip ${thread.resolved?'approved':'checking'}">${thread.resolved?uiCopy("ui.resolved-2"):uiCopy("ui.open-2")}</span>
+        ${thread.reply?`<span class="description">${uiCopy("ui.replied")}</span>`:''}
+        ${thread.outdated?`<span class="description">${uiCopy("ui.outdated")}</span>`:''}
+        ${thread.text?`<span data-no-translate>${link(thread.url,thread.text)}</span>`:link(thread.url,uiCopy("ui.view-discussion"))}
         ${assessment(thread.url,!thread.resolved && !thread.reply)}</li>`).join('')}
-        ${person.comments.map(review=>`<li>审查总评 · 无讨论状态 <span data-no-translate>${link(review.url,review.text)}</span>
+        ${person.comments.map(review=>`<li>${uiCopy("ui.review-message-no-thread-status")} <span data-no-translate>${link(review.url,review.text)}</span>
           ${assessment(review.url,true)}</li>`).join('')}</ul>`:''}
     </li>`;
   }).join('');
-  const message=evidence?.status==='head-changed'?'PR 已有新提交，当前批准总结对应旧提交。':
-    evidence?.status==='unavailable'?'GitHub 讨论暂时无法核实。':
-    evidence?.status==='ok' && !rows?'未发现其他 reviewer 参与。':!evidence?'等待同步 GitHub 审查讨论。':'';
+  const message=evidence?.status==='head-changed'?uiCopy("ui.the-pr-head-changed-this-brief-is-for-an"):
+    evidence?.status==='unavailable'?uiCopy("ui.could-not-verify-github-discussions"):
+    evidence?.status==='ok' && !rows?uiCopy("ui.no-other-reviewers-found"):!evidence?uiCopy("ui.waiting-to-sync-github-discussions"):'';
   return `<section class="approval-review-evidence" data-approval-review="${escape(item.id)}">
-    <div class="actions"><h4>其他审查者与讨论</h4>${action('刷新讨论状态','approval-review-refresh',item.id,'ghost')}</div>
+    <div class="actions"><h4>${uiCopy("ui.other-reviewers-and-discussions")}</h4>${action(uiCopy("ui.refresh-discussions"),'approval-review-refresh',item.id,'ghost')}</div>
     ${message?`<p class="description">${message}</p>`:''}
-    ${evidence?.partial?'<p class="description">部分较长讨论有更多回复，请在 GitHub 查看完整记录。</p>':''}
-    ${evidence?.checked?`<p class="description">上次核实 ${when(evidence.checked)}</p>`:''}
+    ${evidence?.partial?`<p class="description">${uiCopy("ui.some-long-discussions-have-more-replies-open-github-for")}</p>`:''}
+    ${evidence?.checked?`<p class="description">${uiCopy("ui.last-verified")} ${when(evidence.checked)}</p>`:''}
     ${rows?`<ul class="details-list">${rows}</ul>`:''}</section>`;
 }
 
 function summaryMarkup(item) {
   if (!item) return '';
   const sections=['background','changes','validation'];
-  const labels={
-    zh:{background:'背景',changes:'如何修改',validation:'验证情况'},
-    en:{background:'Background',changes:'What changed',validation:'Validation'},
-  };
+  const labels={background:'ui.background',changes:'ui.what-changed',validation:'ui.validation'};
   const sectionText=value=>value.replace(/^(?:(?:为什么需要|改了什么|验证情况|Why it was needed|What changed|Validation)[:：]\s*)/i,'');
-  const group=lang=>`<section class="summary-copy"><h3>${lang==='zh'?'中文':'English'}</h3>
-    ${sections.map(key=>`<div><h4 data-no-translate>${labels[lang][key]}</h4><p data-no-translate>${escape(sectionText(item.summary[lang][key]))}</p></div>`).join('')}</section>`;
+  const group=lang=>`<section class="summary-copy" data-summary-language="${lang}" ${lang===language?'':'hidden'}>
+    ${sections.map(key=>`<div><h4 data-no-translate>${text(labels[key],lang)}</h4><p data-no-translate>${escape(sectionText(item.summary[lang][key]))}</p></div>`).join('')}</section>`;
   const results=Object.entries(item.counts || {}).map(([key,n])=>escape(key)+' '+n).join(' · ');
-  return `<div class="summary"><h3>批准总结 · ${escape(item.head.slice(0,8))}</h3>
-    <p class="description">${item.available ? 'GitHub 检查 · '+(results||'无已报告检查') : 'GitHub 检查暂不可用'} · ${when(item.checked)}</p>
+  return `<div class="summary"><h3>${uiCopy("ui.approval-brief-2")} ${escape(item.head.slice(0,8))}</h3>
+    <p class="description">${item.available ? uiCopy("ui.github-checks")+(results||uiCopy("ui.no-checks-reported")) : uiCopy("ui.github-checks-unavailable")} · ${when(item.checked)}</p>
     <div class="summary-languages">${group(language)}${group(language==='zh'?'en':'zh')}</div>
     ${approvalReviewMarkup(item)}
-    ${item.checks?.length?`<details><summary>查看 GitHub 检查证据</summary><ul class="details-list">${item.checks.map(check=>`<li>${github(check.url)?`<a href="${github(check.url)}" target="_blank" rel="noreferrer">${escape(check.name)}</a>`:escape(check.name)} · ${escape(check.result)}</li>`).join('')}</ul></details>`:''}</div>`;
+    ${item.checks?.length?`<details><summary>${uiCopy("ui.show-github-check-evidence")}</summary><ul class="details-list">${item.checks.map(check=>`<li>${github(check.url)?`<a href="${github(check.url)}" target="_blank" rel="noreferrer">${escape(check.name)}</a>`:escape(check.name)} · ${escape(check.result)}</li>`).join('')}</ul></details>`:''}</div>`;
 }
-const mergeStates={all:'所有合并状态',ready:'可合并',clear:'无冲突',conflicting:'有冲突',unknown:'待核对',ended:'已关闭或已合并'};
+const mergeStates={all:uiCopy("ui.all-merge-statuses"),ready:uiCopy("ui.ready-to-merge"),clear:uiCopy("ui.no-conflicts"),conflicting:uiCopy("ui.conflicts"),unknown:uiCopy("ui.awaiting-confirmation"),ended:uiCopy("ui.closed-or-merged")};
 const boardEnded=row=>row.state && row.state!=='OPEN';
 const boardMergeRank=row=>boardEnded(row)?0:row.stale || row.draft?1:row.merge==='conflicting'?2:row.merge==='unknown'?3:
     row.ready?7:row.approved && row.ci!=='failed'?6:row.ci!=='failed'?5:4;
@@ -1187,25 +1192,25 @@ function boardReviewStatus(row) {
     const url=github(item.commentUrl || item.reviewUrl);
     const at=when(item.lastCommentAt || item.lastReviewAt);
     return `<div class="description"><strong data-no-translate>@${escape(item.login)}</strong> ·
-      ${item.lastCommentAt?'上次评论':'上次审查'} ${url?`<a href="${url}" target="_blank" rel="noreferrer">${at} ↗</a>`:at}</div>`;
+      ${item.lastCommentAt?uiCopy("ui.last-comment"):uiCopy("ui.last-review")} ${url?`<a href="${url}" target="_blank" rel="noreferrer">${at} ↗</a>`:at}</div>`;
   });
-  return `${row.approved?'<span class="chip approved">已批准</span>':''}
-        ${followup?`<a class="chip author" href="${followup}" target="_blank" rel="noreferrer">已评论，等作者修改 ↗</a>`:
-          row.decision==='CHANGES_REQUESTED'?'<span class="chip author">还有修改请求</span>':row.approved?'':'待审查'}
+  return `${row.approved?`<span class="chip approved">${uiCopy("ui.approved")}</span>`:''}
+        ${followup?`<a class="chip author" href="${followup}" target="_blank" rel="noreferrer">${uiCopy("ui.commented-waiting-for-author")}</a>`:
+          row.decision==='CHANGES_REQUESTED'?`<span class="chip author">${uiCopy("ui.changes-requested-2")}</span>`:row.approved?'':uiCopy("ui.pending-review")}
         ${row.draft?'<span class="chip draftPR">Draft PR</span>':''}
-        ${recentReviews.slice(0,3).join('')}${recentReviews.length>3?`<details><summary>更多审查者</summary>${recentReviews.slice(3).join('')}</details>`:''}`;
+        ${recentReviews.slice(0,3).join('')}${recentReviews.length>3?`<details><summary>${uiCopy("ui.more-reviewers")}</summary>${recentReviews.slice(3).join('')}</details>`:''}`;
 }
 function boardMergeStatus(row) {
-  const status=boardEnded(row)?row.state==='MERGED'?'已合并':'已关闭':row.stale?'待核对':row.ready?'可合并':mergeStates[row.merge];
+  const status=boardEnded(row)?row.state==='MERGED'?uiCopy("ui.merged"):uiCopy("ui.closed"):row.stale?uiCopy("ui.awaiting-confirmation"):row.ready?uiCopy("ui.ready-to-merge"):mergeStates[row.merge];
   const kind=boardEnded(row)?'closed':row.stale||row.merge==='unknown'?'checking':row.ready?'approved':row.merge==='conflicting'?'error':'watching';
   const autoMerge=boardAutoMerge(row);
-  const advice=autoMerge==='suggested'?'<span class="chip watching">建议自动合并</span>':
-    autoMerge==='enabled'?'<span class="chip approved">已开启自动合并</span>':'';
+  const advice=autoMerge==='suggested'?`<span class="chip watching">${uiCopy("ui.auto-merge-suggested")}</span>`:
+    autoMerge==='enabled'?`<span class="chip approved">${uiCopy("ui.auto-merge-enabled")}</span>`:'';
   return `<span class="chip ${kind}">${status}</span>${advice?`<div>${advice}</div>`:''}${autoMerge!=='suggested' && !row.stale && row.approved && !row.ready && row.merge==='clear' && !row.draft?
-        `<div class="description">${row.fullMissing?'缺少 full 标签':'还有合并条件待满足'}</div>`:''}`;
+        `<div class="description">${row.fullMissing?uiCopy("ui.missing-full-label"):uiCopy("ui.merge-requirements-remain")}</div>`:''}`;
 }
 function boardCIStatus(row) {
-  return `<span class="chip ${row.ci==='failed'?'error':row.ci==='passed'?'watching':'checking'}">${{failed:'必需检查失败',passed:'必需检查通过',pending:'必需检查进行中',none:'暂无必需检查',unknown:'必需检查待核对'}[row.ci] || '必需检查待核对'}</span>
+  return `<span class="chip ${row.ci==='failed'?'error':row.ci==='passed'?'watching':'checking'}">${{failed:uiCopy("ui.required-checks-failed"),passed:uiCopy("ui.required-checks-passed"),pending:uiCopy("ui.required-checks-pending"),none:uiCopy("ui.no-required-checks-reported"),unknown:uiCopy("ui.required-checks-unconfirmed")}[row.ci] || uiCopy("ui.required-checks-unconfirmed")}</span>
         ${row.ciFailures?.length?`<div class="pr-meta">${escape(row.ciFailures.slice(0,2).join(' · '))}</div>`:''}`;
 }
 function reviewDayDateTimeFields(name, title, value) {
@@ -1217,39 +1222,39 @@ function reviewDayDateTimeFields(name, title, value) {
   return `<fieldset>
     <legend>${title}</legend>
     <div class="review-day-date-time">
-      <label>日期<input type="date" name="${name}Date" value="${escape(date)}" required></label>
-      <label>小时<select name="${name}Hour" required><option value="">—</option>${options(24,hour)}</select></label>
-      <label>分钟<select name="${name}Minute" required><option value="">—</option>${options(60,minute)}</select></label>
+      <label>${uiCopy("ui.date")}<input type="date" name="${name}Date" value="${escape(date)}" required></label>
+      <label>${uiCopy("ui.hour")}<select name="${name}Hour" required><option value="">—</option>${options(24,hour)}</select></label>
+      <label>${uiCopy("ui.minute")}<select name="${name}Minute" required><option value="">—</option>${options(60,minute)}</select></label>
     </div>
   </fieldset>`;
 }
 function reviewDayWindowMarkup(board) {
   const window=board.window;
   if (!window) return '';
-  const statuses={unset:'尚未设置窗口',scheduled:'等待窗口开始',active:'正在同步 PR',ended:'窗口已结束，PR 同步已停止'};
-  const reportStatuses={pending:'报告已排队',running:'正在生成报告',blocked:'报告生成受阻',published:'报告已发布'};
+  const statuses={unset:uiCopy("ui.no-window-set"),scheduled:uiCopy("ui.waiting-for-the-window"),active:uiCopy("ui.pr-sync-active"),ended:uiCopy("ui.window-ended-pr-sync-stopped")};
+  const reportStatuses={pending:uiCopy("ui.report-queued"),running:uiCopy("ui.generating-report"),blocked:uiCopy("ui.report-blocked"),published:uiCopy("ui.report-published")};
   const jobRows=(board.reports || []).map(job=>`<li>${reportStatuses[job.status]} · ${when(job.requestedAt)}
-    ${job.partial?' · 阶段报告':''} ${job.url?`<a href="${escape(job.url)}" target="_blank" rel="noreferrer">查看报告 ↗</a>`:''}
+    ${job.partial?uiCopy("ui.interim-report"):''} ${job.url?`<a href="${escape(job.url)}" target="_blank" rel="noreferrer">${uiCopy("ui.open-report")}</a>`:''}
     ${job.error?`<div class="description">${escape(job.error)}</div>`:''}</li>`).join('');
   const reportReady=window.id && window.state!=='scheduled' && window.wiki && window.destination && window.repo && window.displayName;
   return `<details class="panel review-day-source" ${!window.id?'open':''}>
-    <summary>时间窗口与报告 <span class="description">· ${statuses[window.state]}
+    <summary>${uiCopy("ui.window-and-reports")} <span class="description">· ${statuses[window.state]}
       ${window.id?` · <time>${escape(window.startLocal.replace('T',' '))}</time> → <time>${escape(window.endLocal.replace('T',' '))}</time> · <span data-no-translate>${escape(window.timezone)}</span>`:''}
     </span></summary><form class="form review-day-window-form" data-form="review-day-window">
-      <label>时区 <small>例如 Asia/Shanghai</small><input name="timezone" value="${escape(window.timezone)}" required></label>
+      <label>${uiCopy("ui.time-zone")} <small>${uiCopy("ui.for-example-asia-shanghai")}</small><input name="timezone" value="${escape(window.timezone)}" required></label>
       <div class="review-day-window-dates">
-        ${reviewDayDateTimeFields('start','开始日期和时间',window.startLocal)}
-        ${reviewDayDateTimeFields('end','结束日期和时间',window.endLocal)}
+        ${reviewDayDateTimeFields('start',uiCopy("ui.start-date-and-time"),window.startLocal)}
+        ${reviewDayDateTimeFields('end',uiCopy("ui.end-date-and-time"),window.endLocal)}
       </div>
-      <label>报告规范 Wiki<input type="url" name="wiki" value="${escape(window.wiki)}"></label>
-      <label>报告目标页面<input type="url" name="destination" value="${escape(window.destination)}"></label>
+      <label>${uiCopy("ui.report-instructions-wiki")}<input type="url" name="wiki" value="${escape(window.wiki)}"></label>
+      <label>${uiCopy("ui.report-destination-page")}<input type="url" name="destination" value="${escape(window.destination)}"></label>
       <div class="actions">
-      <label>GitHub 仓库<select name="repo"><option value="">选择仓库</option>${projectOptions().map(repo=>`<option value="${escape(repo)}" ${window.repo===repo?'selected':''}>${escape(repo)}</option>`).join('')}</select></label>
-      <label>报告显示名称<input name="displayName" maxlength="80" value="${escape(window.displayName)}"></label></div>
-      ${check('autoReport','窗口结束后自动生成并发布报告',window.autoReport)}
-      <div class="actions"><button class="button primary">保存时间窗口</button>
-      ${reportReady?action('生成并发布报告','review-day-report'):'<button type="button" class="button" disabled>生成并发布报告</button>'}</div>
-      <small>报告通过 Codex 连接发布。窗口内手动生成时，统计截至当前时间。</small>
+      <label>${uiCopy("ui.github-repository")}<select name="repo"><option value="">${uiCopy("ui.choose-a-repository")}</option>${projectOptions().map(repo=>`<option value="${escape(repo)}" ${window.repo===repo?'selected':''}>${escape(repo)}</option>`).join('')}</select></label>
+      <label>${uiCopy("ui.report-display-name")}<input name="displayName" maxlength="80" value="${escape(window.displayName)}"></label></div>
+      ${check('autoReport',uiCopy("ui.automatically-generate-and-publish-when-the-window-ends"),window.autoReport)}
+      <div class="actions"><button class="button primary">${uiCopy("ui.save-window")}</button>
+      ${reportReady?action(uiCopy("ui.generate-and-publish-report"),'review-day-report'):`<button type="button" class="button" disabled>${uiCopy("ui.generate-and-publish-report")}</button>`}</div>
+      <small>${uiCopy("ui.reports-publish-through-codex-during-the-window-a-manual")}</small>
       ${jobRows?`<ul class="details-list">${jobRows}</ul>`:''}
     </form></details>`;
 }
@@ -1258,7 +1263,7 @@ function reviewDayPage() {
   const projects=board.rows.filter(matchesProject);
   const live=projects.filter(row=>!row.removed);
   const removed=projects.filter(row=>row.removed);
-  const groups={all:'全部',small:'近两周小 PR',approved:'已批准未合并',autoMerge:'建议自动合并',removed:'已移除'};
+  const groups={all:uiCopy("ui.all"),small:uiCopy("ui.small-prs-from-the-past-two-weeks"),approved:uiCopy("ui.approved-and-unmerged"),autoMerge:uiCopy("ui.auto-merge-suggested"),removed:uiCopy("ui.removed")};
   const sortKey=Object.hasOwn(boardSortOptions,reviewDaySort)?reviewDaySort:'merge';
   const header=boardSortHeader('review-day-sort',sortKey,reviewDaySortReverse);
   const suggested=live.filter(row=>boardAutoMerge(row)==='suggested');
@@ -1270,7 +1275,7 @@ function reviewDayPage() {
       b.updated.localeCompare(a.updated) || a.id.localeCompare(b.id));
   const counts={all:live.length,small:live.filter(row=>row.small).length,approved:live.filter(row=>row.approved).length,autoMerge:suggested.length,removed:removed.length};
   const tabs=Object.entries(groups).map(([id,name])=>action(name+' '+counts[id],'review-day-group',id,reviewDayGroup===id?'primary':'')).join('');
-  const select=`<select id="review-day-merge" aria-label="筛选合并状态">${Object.entries(mergeStates).map(([id,name])=>
+  const select=`<select id="review-day-merge" aria-label="${uiCopy("ui.filter-merge-status")}">${Object.entries(mergeStates).map(([id,name])=>
     `<option value="${id}" ${reviewDayMerge===id?'selected':''}>${name}</option>`).join('')}</select>`;
   const list=rows.map(row=>{
     const link=github(row.url);
@@ -1287,7 +1292,7 @@ function reviewDayPage() {
       <td><input type="checkbox" data-review-day-select="${escape(row.id)}" aria-label="${escape(label(row))}" ${reviewDaySelection.has(row.id)?'checked':''}></td>
       <td><a class="pr-title" href="${link}" target="_blank" rel="noreferrer" data-no-translate>${escape(row.title)} ↗</a>
         <div class="pr-meta">${escape(label(row))}${row.author?' · @'+escape(row.author):''} · ${escape(row.baseRef)}</div>
-        ${action('详情','detail',row.id,'ghost')}${action(row.removed?'恢复显示':'移除','review-day-remove',row.id,'ghost review-day-row-remove')}</td>
+        ${action(uiCopy("ui.details"),'detail',row.id,'ghost')}${action(row.removed?uiCopy("ui.restore"):uiCopy("ui.remove"),'review-day-remove',row.id,'ghost review-day-row-remove')}</td>
       <td>${source?`${slackURL?`<a href="${slackURL}" target="_blank" rel="noreferrer" data-no-translate>${sourceLabel} ↗</a>`:sourceLabel}
         ${row.githubSource?' · GitHub':''}${source.name?`<div class="pr-meta">${escape(source.name)}</div>`:''}`:'GitHub'}${requestSourceMarkup(row.id)}</td>
       <td>${row.changedLines ?? '—'}</td>
@@ -1295,56 +1300,56 @@ function reviewDayPage() {
       <td>${boardMergeStatus(row)}</td>
       <td>${boardCIStatus(row)}
         ${ciPlanMarkup(row.validation)}
-        ${row.canAnalyzeCI && !row.removed?action(row.validation?'重新分析 CI 范围':'分析 CI 范围','review-day-ci-plan',row.id,'ghost'):''}</td>
+        ${row.canAnalyzeCI && !row.removed?action(row.validation?uiCopy("ui.reanalyze-ci-scope"):uiCopy("ui.analyze-ci-scope"),'review-day-ci-plan',row.id,'ghost'):''}</td>
       <td>${when(row.updated)}</td>
       <td><div class="row-actions">${row.removed || boardEnded(row)?'':`
-        ${slackAdmitted?action('Slack 优先 · 免额度','show-quota-free','','ghost'):
-          queued?'<span class="chip watching">已转入审查队列</span>':!own && !row.draft?action('转入审查队列 · 免额度','review-day-queue',row.id,'ghost'):''}
-        ${row.merge==='conflicting' && !row.stale?(reminder?`<a href="${reminder}" target="_blank" rel="noreferrer">已提醒作者 ↗</a>`:
-          own?`<a href="${link}" target="_blank" rel="noreferrer">去 GitHub 处理冲突 ↗</a>`:action('请作者解决冲突','review-day-conflict',row.id,'ghost')):
-          row.ready?`<a href="${link}" target="_blank" rel="noreferrer">去 GitHub 合并 ↗</a>`:''}
-        ${row.ci==='failed' && !row.stale && !own?(ciReceipt?`<a href="${ciReceipt}" target="_blank" rel="noreferrer">已提醒作者查看 CI ↗</a>`:
-          action('提醒作者查看 CI','review-day-ci',row.id,'ghost')):''}`}</div></td>
+        ${slackAdmitted?action(uiCopy("ui.slack-priority-no-quota-charge"),'show-quota-free','','ghost'):
+          queued?`<span class="chip watching">${uiCopy("ui.queued-for-review")}</span>`:!own && !row.draft?action(uiCopy("ui.queue-for-review-no-quota-charge"),'review-day-queue',row.id,'ghost'):''}
+        ${row.merge==='conflicting' && !row.stale?(reminder?`<a href="${reminder}" target="_blank" rel="noreferrer">${uiCopy("ui.view-conflict-reminder")}</a>`:
+          own?`<a href="${link}" target="_blank" rel="noreferrer">${uiCopy("ui.resolve-conflicts-on-github")}</a>`:action(uiCopy("ui.ask-author-to-resolve-conflicts"),'review-day-conflict',row.id,'ghost')):
+          row.ready?`<a href="${link}" target="_blank" rel="noreferrer">${uiCopy("ui.merge-on-github")}</a>`:''}
+        ${row.ci==='failed' && !row.stale && !own?(ciReceipt?`<a href="${ciReceipt}" target="_blank" rel="noreferrer">${uiCopy("ui.asked-the-author-to-check-ci-2")}</a>`:
+          action(uiCopy("ui.ask-author-to-check-ci"),'review-day-ci',row.id,'ghost')):''}`}</div></td>
       </tr>`;
   }).join('');
   const canSync=board.window?.windowActive && !board.discovering;
   const refresh=`<button type="button" class="button primary" data-action="review-day-sync" ${canSync?'':'disabled'}
-    ${board.window?.windowActive?'':`title="${translate('只能在 Review Day 时间窗口内同步 PR')}"`}>
-    ${board.discovering?'正在收录 PR':'手动收录 PR'}</button>`;
+    ${board.window?.windowActive?'':`title="${translate(uiCopy("ui.pr-sync-is-available-during-the-review-day-window"))}"`}>
+    ${board.discovering?uiCopy("ui.importing-prs"):uiCopy("ui.import-prs")}</button>`;
   const slack=board.slack;
-  const slackStatus=!slack.enabled?'Slack 收录未开启':!slack.windowActive?'当前不在收录时段':
-    slack.since?'上次 Slack 同步 '+when(slack.since):'等待本时段首次同步';
+  const slackStatus=!slack.enabled?uiCopy("ui.slack-import-is-off"):!slack.windowActive?uiCopy("ui.outside-the-import-window"):
+    slack.since?uiCopy("ui.last-slack-sync")+when(slack.since):uiCopy("ui.waiting-for-the-first-sync-in-this-window");
   const sources=board.slackWorkspaces.length?`<details class="panel review-day-source" ${slack.enabled?'open':''}>
-    <summary>Slack PR 来源 <span class="description">· ${slackStatus}</span></summary>
+    <summary>${uiCopy("ui.slack-pr-source")} <span class="description">· ${slackStatus}</span></summary>
     <form class="form" data-form="review-day-slack">
-      <label><input name="enabled" type="checkbox" ${slack.enabled?'checked':''}>优先审查 Slack 频道新发的 PR</label>
-      <label>Slack 工作区<select name="workspace">${board.slackWorkspaces.map(item=>`<option value="${escape(item.workspace)}" ${slack.workspace===item.workspace?'selected':''}>${escape(item.name)}</option>`).join('')}</select></label>
-      <label>Slack 频道 <small>频道名称或 ID</small><input name="channel" value="${escape(slack.channel)}" required></label>
-      <div><button class="button">保存 Slack 来源</button></div>
+      <label><input name="enabled" type="checkbox" ${slack.enabled?'checked':''}>${uiCopy("ui.prioritize-new-prs-shared-in-the-slack-channel")}</label>
+      <label>${uiCopy("ui.slack-workspace")}<select name="workspace">${board.slackWorkspaces.map(item=>`<option value="${escape(item.workspace)}" ${slack.workspace===item.workspace?'selected':''}>${escape(item.name)}</option>`).join('')}</select></label>
+      <label>${uiCopy("ui.slack-channel")} <small>${uiCopy("ui.channel-name-or-id")}</small><input name="channel" value="${escape(slack.channel)}" required></label>
+      <div><button class="button">${uiCopy("ui.save-slack-source")}</button></div>
     </form></details>`:'';
-  return hero('Review Day','在指定时间窗口内自动收录 GitHub 和 Slack 的 PR。',refresh)+reviewDayWindowMarkup(board)+sources+
+  return hero('Review Day',uiCopy("ui.automatically-import-github-and-slack-prs-during-the-configured"),refresh)+reviewDayWindowMarkup(board)+sources+
     (board.error?`<p class="notice">${escape(board.error)}</p>`:'')+
     reviewDayCharts(board)+
     `<section class="panel"><div class="panel-heading"><div class="actions">${tabs}
-      ${list?`<button type="button" id="review-day-remove-selected" class="button" data-action="review-day-remove" disabled>${reviewDayGroup==='removed'?'恢复已选':'移除已选'}<span></span></button>`:''}</div>
+      ${list?`<button type="button" id="review-day-remove-selected" class="button" data-action="review-day-remove" disabled>${reviewDayGroup==='removed'?uiCopy("ui.restore-selected"):uiCopy("ui.remove-selected")}<span></span></button>`:''}</div>
       <div class="queue-tools">${select}${toolsMarkup()}</div></div>
-      ${list?`<div class="table-wrap"><table class="review-day-table"><thead><tr><th scope="col"><input type="checkbox" id="review-day-select-all" aria-label="选择可见 PR"></th>
-        ${header('pr','Pull request')}${header('source','来源')}${header('size','改动行数')}${header('review','审查状态')}
-        ${header('merge','合并状态')}${header('ci','CI')}${header('updated','最近活动')}<th scope="col">下一步</th></tr></thead><tbody>${list}</tbody></table></div>`:
-      `<p class="empty">${!board.configured?'请在项目中添加要跟进的 GitHub 仓库。':board.running?'正在读取 GitHub PR…':'当前筛选下没有 PR。'}</p>`}</section>
-      <p class="sync-note">上次收录 ${when(board.lastDiscovery)} · 状态更新 ${when(board.lastSync)}</p>`;
+      ${list?`<div class="table-wrap"><table class="review-day-table"><thead><tr><th scope="col"><input type="checkbox" id="review-day-select-all" aria-label="${uiCopy("ui.select-visible-prs")}"></th>
+        ${header('pr',uiCopy('ui.pull-request'))}${header('source',uiCopy("ui.source"))}${header('size',uiCopy("ui.changed-lines"))}${header('review',uiCopy("ui.review-status"))}
+        ${header('merge',uiCopy("ui.merge-status"))}${header('ci','CI')}${header('updated',uiCopy("ui.last-activity"))}<th scope="col">${uiCopy("ui.next-step")}</th></tr></thead><tbody>${list}</tbody></table></div>`:
+      `<p class="empty">${!board.configured?uiCopy("ui.add-a-github-repository-in-projects"):board.running?uiCopy("ui.loading-github-pull-requests"):uiCopy("ui.no-prs-match-these-filters")}</p>`}</section>
+      <p class="sync-note">${uiCopy("ui.last-import")} ${when(board.lastDiscovery)} ${uiCopy("ui.status-refresh")} ${when(board.lastSync)}</p>`;
 }
 function approvalsPage() {
   const items=state.approvals.filter(matchesProject);
   sortTable(items,'approvals',{pr:item=>item.title || label(item),updated:item=>item.checked});
   const rows=items.map(item=>`<tr><td><button class="link-button pr-title" data-action="approval-detail" data-id="${escape(item.id)}">${escape(item.title || label(item))}</button>
-    <div class="pr-meta">${escape(label(item))}</div>${requestSourceMarkup(item.id,'GitHub')}</td><td>${prStatusMarkup(state.pullRequests.find(pr=>pr.id===item.id) || {...item,phase:'approved'})}</td><td>${when(item.checked)}</td><td>${action('查看双语总结','approval-detail',item.id)}</td></tr>`).join('');
-  return hero('批准总结','批准后自动整理背景、修改方式和验证证据。')+
-    `<section class="panel"><div class="panel-heading"><h2>已生成的总结</h2></div>
-    ${rows?`<div class="table-wrap"><table><thead><tr>${tableHeader('approvals','pr','Pull request')}<th scope="col">当前状态</th>${tableHeader('approvals','updated','总结更新时间')}<th scope="col">操作</th></tr></thead>
-    <tbody>${rows}</tbody></table></div>`:'<p class="empty">批准后会自动生成总结。</p>'}</section>`;
+    <div class="pr-meta">${escape(label(item))}</div>${requestSourceMarkup(item.id,'GitHub')}</td><td>${prStatusMarkup(state.pullRequests.find(pr=>pr.id===item.id) || {...item,phase:'approved'})}</td><td>${when(item.checked)}</td><td>${action(uiCopy("ui.view-bilingual-brief"),'approval-detail',item.id)}</td></tr>`).join('');
+  return hero(uiCopy("ui.approval-brief"),uiCopy("ui.automatically-capture-the-background-changes-and-validation-after-approval"))+
+    `<section class="panel"><div class="panel-heading"><h2>${uiCopy("ui.available-briefs")}</h2></div>
+    ${rows?`<div class="table-wrap"><table><thead><tr>${tableHeader('approvals','pr',uiCopy('ui.pull-request'))}<th scope="col">${uiCopy("ui.current-status")}</th>${tableHeader('approvals','updated',uiCopy("ui.summary-updated"))}<th scope="col">${uiCopy("ui.actions")}</th></tr></thead>
+    <tbody>${rows}</tbody></table></div>`:`<p class="empty">${uiCopy("ui.briefs-are-generated-after-approval")}</p>`}</section>`;
 }
-const incidentKinds={all:'全部',flaky:'疑似 Flaky',failure:'测试或构建失败',unknown:'原因待确认'};
+const incidentKinds={all:uiCopy("ui.all"),flaky:uiCopy("ui.likely-flaky"),failure:uiCopy("ui.test-or-build-failure"),unknown:uiCopy("ui.cause-unconfirmed-2")};
 function ciIncidentsPage() {
   const groups=(state.ciIncidents || []).filter(matchesProject);
   const filters=Object.entries(incidentKinds).map(([kind,label])=>
@@ -1354,7 +1359,7 @@ function ciIncidentsPage() {
   const task=(group,kind,create,open,available)=>{
     const receipt=group[kind];
     if (receipt?.url) return external(receipt.url,open);
-    if (receipt?.pending) return `<span class="chip checking">${kind==='jira'?'等待 Codex 创建 Jira':'创建结果待核对'}</span>`;
+    if (receipt?.pending) return `<span class="chip checking">${kind==='jira'?uiCopy("ui.waiting-for-codex-to-create-jira-issue"):uiCopy("ui.creation-result-needs-verification")}</span>`;
     return available?action(create,'ci-incident-'+kind,group.id,'ghost'):
       `<button class="button ghost" type="button" disabled>${create}</button>`;
   };
@@ -1362,77 +1367,77 @@ function ciIncidentsPage() {
     const prs=new Set(group.rows.map(row=>row.pr));
     return `<details class="ci-incident" data-ci-incident="${escape(group.id)}" ${openCIIncidents.has(group.id)?'open':''}><summary><strong data-no-translate>${escape(group.name)}</strong>
       <span class="chip ${group.kind==='flaky'?'checking':'error'}">${incidentKinds[group.kind]}</span>
-      <span class="description">${prs.size} 个受影响的 PR · ${when(group.at)}</span></summary>
+      <span class="description">${prs.size} ${uiCopy("ui.affected-prs")} ${when(group.at)}</span></summary>
       ${group.signature?`<p class="description" data-no-translate>${escape(group.signature)}</p>`:''}
       <ul class="details-list">${group.rows.map(row=>{
         const failure=row.check;
         const diagnosis=ciOrigin[failure.conclusion.origin] || ciOrigin.unknown;
         return `<li>${external('https://github.com/'+row.repo+'/pull/'+row.number,escape(label(row)))}
-          · <code>${escape(row.head.slice(0,8))}</code> · ${row.active?'仍记录为失败':'非当前失败'}
-          · ${diagnosis} ${external(failure.url,'查看失败日志')}
-          ${action('详情','detail',row.pr,'ghost')}${requestSourceMarkup(row.pr)}
+          · <code>${escape(row.head.slice(0,8))}</code> · ${row.active?uiCopy("ui.last-seen-failing"):uiCopy("ui.no-longer-current")}
+          · ${diagnosis} ${external(failure.url,uiCopy("ui.open-failure-log"))}
+          ${action(uiCopy("ui.details"),'detail',row.pr,'ghost')}${requestSourceMarkup(row.pr)}
           ${failure.step?`<div data-no-translate>${escape(failure.step)}</div>`:''}
           ${failure.test?`<div><code>${escape(failure.test)}</code></div>`:''}
           ${failure.conclusion.changedFile?`<div><code>${escape(failure.conclusion.changedFile)}</code></div>`:''}
-          ${(failure.conclusion.witnesses || []).slice(0,3).map(witness=>external(witness.url,witness.kind==='base'?'目标分支检查':'其他 PR 检查')).join(' · ')}
+          ${(failure.conclusion.witnesses || []).slice(0,3).map(witness=>external(witness.url,witness.kind==='base'?uiCopy("ui.base-branch-run"):uiCopy("ui.other-pr-run-2"))).join(' · ')}
         </li>`;
       }).join('')}</ul>
-      <div class="actions">${group.goodSecond?.url?external(group.goodSecond.url,group.goodSecond.linked?'查看 Good second 子 Issue':'查看已创建的 Issue'):''}
-        ${group.goodSecond?.linked?'':group.goodSecond?.pending?'<span class="chip checking">创建结果待核对</span>':group.canIssue && group.goodSecondParent?action(group.goodSecond?.url?'重试关联子 Issue':'提交 Good second 子 Issue','ci-incident-good-second',group.id,'ghost'):''}
-        ${task(group,'issue','创建 GitHub Issue','查看 GitHub Issue',group.canIssue)}
-        ${task(group,'fix','提交修复 PR','查看修复 PR',group.canFix)}
-        ${task(group,'jira','创建 Jira','查看 Jira',group.canJira)}</div>
-      ${group.goodSecondParent?`<p class="description">Good second parent: ${external(group.goodSecondParent.url,escape(group.goodSecondParent.repo+'#'+group.goodSecondParent.number))}</p>`:''}
+      <div class="actions">${group.goodSecond?.url?external(group.goodSecond.url,group.goodSecond.linked?uiCopy("ui.view-good-second-sub-issue"):uiCopy("ui.view-created-issue")):''}
+        ${group.goodSecond?.linked?'':group.goodSecond?.pending?`<span class="chip checking">${uiCopy("ui.creation-result-needs-verification")}</span>`:group.canIssue && group.goodSecondParent?action(group.goodSecond?.url?uiCopy("ui.retry-sub-issue-link"):uiCopy("ui.create-good-second-sub-issue"),'ci-incident-good-second',group.id,'ghost'):''}
+        ${task(group,'issue',uiCopy("ui.create-github-issue"),uiCopy("ui.open-github-issue"),group.canIssue)}
+        ${task(group,'fix',uiCopy("ui.submit-fix-pr"),uiCopy("ui.open-fix-pr"),group.canFix)}
+        ${task(group,'jira',uiCopy("ui.create-jira-issue"),uiCopy("ui.open-jira-issue"),group.canJira)}</div>
+      ${group.goodSecondParent?`<p class="description">${uiCopy('ui.good-second-parent')} · ${external(group.goodSecondParent.url,escape(group.goodSecondParent.repo+'#'+group.goodSecondParent.number))}</p>`:''}
       ${group.goodSecond?.error?`<p class="notice">${escape(group.goodSecond.error)}</p>`:''}
       ${group.jira?.error?`<p class="notice">${escape(group.jira.error)}</p>`:''}
-      ${!group.canFix || !group.canJira?`<p class="description">${!group.canFix?'自动修复需能在目标分支复现，并配置可写 fork。':''}
-        ${!group.canJira?'Jira 需要配置目标项目。':''}</p>`:''}
+      ${!group.canFix || !group.canJira?`<p class="description">${!group.canFix?uiCopy("ui.automatic-repairs-require-a-reproducible-failure-on-the-base"):''}
+        ${!group.canJira?uiCopy("ui.configure-a-jira-destination-project"):''}</p>`:''}
     </details>`;
   }).join('');
-  return hero('Failed CI','仅收录必需检查的失败。展开查看受影响的 PR、分类依据和修复入口。',action('配置 Good second 父 Issue','ci-good-second-config')+action('配置 Jira 目标','ci-jira-config'))+
+  return hero('Failed CI',uiCopy("ui.only-failed-required-checks-expand-a-group-for-affected"),action(uiCopy("ui.configure-good-second-parent"),'ci-good-second-config')+action(uiCopy("ui.configure-jira-destination"),'ci-jira-config'))+
     `<section class="panel"><div class="panel-heading"><div class="actions">${filters}</div></div>
-      ${list || '<p class="empty">当前没有符合条件的 CI 记录。</p>'}</section>`;
+      ${list || `<p class="empty">${uiCopy("ui.no-matching-ci-findings")}</p>`}</section>`;
 }
 function editGoodSecondParent() {
   const repos=projectOptions(),repo=selectedProject || repos[0] || '';
-  openDrawer('配置 Good second 父 Issue','',`<form class="form" data-form="ci-good-second-settings">
-    <label>GitHub 仓库<select name="repo">${repos.map(item=>`<option value="${escape(item)}" ${item===repo?'selected':''}>${escape(item)}</option>`).join('')}</select></label>
-    <label>父 Issue 地址<input name="url" type="url" value="${escape(state.ciGoodSecondParents?.[repo]?.url || '')}" placeholder="https://github.com/owner/repo/issues/123"></label>
-    <button class="button primary">保存</button></form>`);
+  openDrawer(uiCopy("ui.configure-good-second-parent"),'',`<form class="form" data-form="ci-good-second-settings">
+    <label>${uiCopy("ui.github-repository")}<select name="repo">${repos.map(item=>`<option value="${escape(item)}" ${item===repo?'selected':''}>${escape(item)}</option>`).join('')}</select></label>
+    <label>${uiCopy("ui.parent-issue-url")}<input name="url" type="url" value="${escape(state.ciGoodSecondParents?.[repo]?.url || '')}" placeholder="https://github.com/owner/repo/issues/123"></label>
+    <button class="button primary">${uiCopy("ui.save")}</button></form>`);
 }
 function editCIJira() {
   const repos=projectOptions();
   const repo=selectedProject || repos[0];
   const jira=state.ciJiraTargets?.[repo];
-  openDrawer('配置 Jira 目标','',`<form class="form" data-form="ci-jira-settings">
-    <label>GitHub 仓库<select name="repo" required>${repos.map(item=>`<option ${item===repo?'selected':''} value="${escape(item)}">${escape(item)}</option>`).join('')}</select></label>
-    <label>Jira 站点<input type="url" name="url" value="${escape(jira?.url)}" placeholder="https://example.atlassian.net" required></label>
-    <label>Jira 项目键<input name="project" value="${escape(jira?.project)}" placeholder="PROJECT" required></label>
-    <label>Jira 工单类型<input name="issueType" value="${escape(jira?.issueType || 'Bug')}" required></label>
-    <p class="description">通过 Codex 的 Atlassian 连接创建</p>
-    <div><button class="button primary">保存 Jira 目标</button></div></form>`);
+  openDrawer(uiCopy("ui.configure-jira-destination"),'',`<form class="form" data-form="ci-jira-settings">
+    <label>${uiCopy("ui.github-repository")}<select name="repo" required>${repos.map(item=>`<option ${item===repo?'selected':''} value="${escape(item)}">${escape(item)}</option>`).join('')}</select></label>
+    <label>${uiCopy("ui.jira-site")}<input type="url" name="url" value="${escape(jira?.url)}" placeholder="https://example.atlassian.net" required></label>
+    <label>${uiCopy("ui.jira-project-key")}<input name="project" value="${escape(jira?.project)}" placeholder="PROJECT" required></label>
+    <label>${uiCopy("ui.jira-issue-type")}<input name="issueType" value="${escape(jira?.issueType || 'Bug')}" required></label>
+    <p class="description">${uiCopy("ui.uses-the-atlassian-connection-in-codex")}</p>
+    <div><button class="button primary">${uiCopy("ui.save-jira-destination")}</button></div></form>`);
 }
 const assignedAdvice={
-  merge:['merge','approved','建议合并','有效批准，合并条件已满足'],
-  empty:['close','error','建议关闭','当前没有文件改动'],
-  inactiveDraft:['close','checking','确认后关闭','草稿已超过关注时限未更新'],
-  inactiveConflict:['close','checking','确认后关闭','有冲突且已超过关注时限未更新'],
-  unknown:['wait','checking','待核对','GitHub 状态需要刷新'],
-  draft:['wait','checking','等作者','仍为草稿'],
-  conflict:['wait','error','等作者','需要解决合并冲突'],
-  failedCI:['wait','error','等 CI','必需检查失败'],
-  author:['wait','author','等作者','还有修改请求'],
-  pendingCI:['wait','checking','等 CI','必需检查进行中'],
-  full:['wait','checking','等完整验证','缺少 full 标签'],
-  review:['wait','reviewer','待审查','尚无具备合并效力的批准'],
-  blocked:['wait','checking','待满足条件','还有合并条件待满足'],
+  merge:['merge','approved',uiCopy("ui.recommend-merging"),uiCopy("ui.binding-approval-and-merge-requirements-satisfied")],
+  empty:['close','error',uiCopy("ui.recommend-closing"),uiCopy("ui.no-file-changes-remain")],
+  inactiveDraft:['close','checking',uiCopy("ui.check-before-closing"),uiCopy("ui.draft-inactive-beyond-your-tracking-window")],
+  inactiveConflict:['close','checking',uiCopy("ui.check-before-closing"),uiCopy("ui.conflicts-and-no-updates-within-your-tracking-window")],
+  unknown:['wait','checking',uiCopy("ui.awaiting-confirmation"),uiCopy("ui.github-status-needs-refreshing")],
+  draft:['wait','checking',uiCopy("ui.waiting-for-author"),uiCopy("ui.still-a-draft")],
+  conflict:['wait','error',uiCopy("ui.waiting-for-author"),uiCopy("ui.merge-conflicts-need-resolving")],
+  failedCI:['wait','error',uiCopy("ui.waiting-for-ci"),uiCopy("ui.required-checks-failed")],
+  author:['wait','author',uiCopy("ui.waiting-for-author"),uiCopy("ui.changes-requested-2")],
+  pendingCI:['wait','checking',uiCopy("ui.waiting-for-ci"),uiCopy("ui.required-checks-pending")],
+  full:['wait','checking',uiCopy("ui.waiting-for-full-validation"),uiCopy("ui.missing-full-label")],
+  review:['wait','reviewer',uiCopy("ui.pending-review"),uiCopy("ui.no-binding-approval-yet")],
+  blocked:['wait','checking',uiCopy("ui.blocked"),uiCopy("ui.merge-requirements-remain")],
 };
 const assignedRecommendationRank={merge:4,empty:3,inactiveDraft:2,inactiveConflict:2,unknown:0};
 const compareAssignedAdvice=(a,b)=>(assignedRecommendationRank[b.recommendation] ?? 1)-(assignedRecommendationRank[a.recommendation] ?? 1);
 function assignedPage() {
   const board=state.assigned;
   const projects=board.rows.filter(matchesProject);
-  const groups={all:'全部',merge:'可合并',close:'建议关闭',wait:'待跟进'};
+  const groups={all:uiCopy("ui.all"),merge:uiCopy("ui.ready-to-merge"),close:uiCopy("ui.recommend-closing"),wait:uiCopy("ui.needs-follow-up")};
   const group=row=>assignedAdvice[row.recommendation][0];
   const sortKey=Object.hasOwn(boardSortOptions,assignedSort)?assignedSort:'recommendation';
   const sort=sortKey==='recommendation'?compareAssignedAdvice:boardSortOptions[sortKey];
@@ -1453,30 +1458,30 @@ function assignedPage() {
     const queued=pr && pr.head===row.head && ['queued','checking','ready'].includes(pr.phase) && exempt.has(row.id);
     const own=row.author?.toLowerCase()===board.login.toLowerCase();
     const blocked=pr?.phase==='paused' || state.config.ignore.some(login=>login.toLowerCase()===row.author?.toLowerCase());
-    const review=job?`<span class="chip reviewing">${job.stage==='publish'?'正在发布':'正在审查'}</span>`:
-      queued?`<span class="chip watching">${pr.phase==='ready'?'草稿待看':'已转入审查队列'}</span>`:
-      own?'<span class="description">自己的 PR</span>':blocked?`<span class="chip paused">${pr?.phase==='paused'?'已暂停':'已忽略'}</span>`:
-      row.draft?'':action('立即审查 · 免额度','assigned-queue',row.id,'ghost');
+    const review=job?`<span class="chip reviewing">${job.stage==='publish'?uiCopy("ui.publishing"):uiCopy("ui.reviewing")}</span>`:
+      queued?`<span class="chip watching">${pr.phase==='ready'?uiCopy("ui.draft-ready"):uiCopy("ui.queued-for-review")}</span>`:
+      own?`<span class="description">${uiCopy("ui.own-pr")}</span>`:blocked?`<span class="chip paused">${pr?.phase==='paused'?uiCopy("ui.paused"):uiCopy("ui.ignored")}</span>`:
+      row.draft?'':action(uiCopy("ui.review-now-no-quota-charge"),'assigned-queue',row.id,'ghost');
     return `<tr ${searchAttributes(row,{...boardSearch(row,['assigned','github'],[board.login]),quotaFree:exempt.has(row.id),running:Boolean(job)})}>
       <td><a class="pr-title" href="${link}" target="_blank" rel="noreferrer" data-no-translate>${escape(row.title)} ↗</a>
-        <div class="pr-meta">${escape(label(row))}${row.author?' · @'+escape(row.author):''} · ${escape(row.baseRef)}</div>${requestSourceMarkup(row.id,'GitHub 分配')}</td>
+        <div class="pr-meta">${escape(label(row))}${row.author?' · @'+escape(row.author):''} · ${escape(row.baseRef)}</div>${requestSourceMarkup(row.id,uiCopy("ui.github-assignment"))}</td>
       <td><span class="chip ${tone}">${title}</span><div class="description">${detail}</div></td>
       <td>${row.changedLines ?? '—'}</td><td>${boardReviewStatus(row)}</td><td>${boardMergeStatus(row)}</td><td>${boardCIStatus(row)}</td>
-      <td>${when(row.updated)}</td><td><div class="row-actions">${action('详情','detail',row.id,'ghost')}${review}
-        ${group(row)==='merge'?`<a href="${link}" target="_blank" rel="noreferrer">去 GitHub 合并 ↗</a>`:
-          group(row)==='close'?`<a href="${link}" target="_blank" rel="noreferrer">去 GitHub 核对 ↗</a>`:''}</div></td>
+      <td>${when(row.updated)}</td><td><div class="row-actions">${action(uiCopy("ui.details"),'detail',row.id,'ghost')}${review}
+        ${group(row)==='merge'?`<a href="${link}" target="_blank" rel="noreferrer">${uiCopy("ui.merge-on-github")}</a>`:
+          group(row)==='close'?`<a href="${link}" target="_blank" rel="noreferrer">${uiCopy("ui.check-on-github")}</a>`:''}</div></td>
     </tr>`;
   }).join('');
   const refresh=`<button type="button" class="button primary" data-action="assigned-sync" ${board.running?'disabled':''}>
-    ${board.running?'正在刷新':'刷新分配给我的 PR'}</button>`;
-  return hero('分配给我','自动跟进分配给你的开放 PR，并按当前状态推荐下一步。',refresh)+
+    ${board.running?uiCopy("ui.refreshing"):uiCopy("ui.refresh-assigned-prs")}</button>`;
+  return hero(uiCopy("ui.assigned-to-me"),uiCopy("ui.track-open-prs-assigned-to-you-and-see-suggested"),refresh)+
     (board.error?`<p class="notice">${escape(board.error)}</p>`:'')+
     `<section class="panel"><div class="panel-heading"><div class="actions">${filters}</div><div class="queue-tools">${toolsMarkup()}</div></div>
       ${list?`<div class="table-wrap"><table class="assigned-table"><thead><tr>
-        ${header('pr','Pull request')}${header('recommendation','建议')}${header('size','改动行数')}${header('review','审查状态')}
-        ${header('merge','合并状态')}${header('ci','CI')}${header('updated','最近活动')}<th scope="col">下一步</th></tr></thead><tbody>${list}</tbody></table></div>`:
-        `<p class="empty">${!board.configured?'请在项目中添加要跟进的 GitHub 仓库。':board.running?'正在读取 GitHub PR…':'当前筛选下没有 PR。'}</p>`}</section>
-      <p class="sync-note">状态更新 ${when(board.lastSync)}</p>`;
+        ${header('pr',uiCopy('ui.pull-request'))}${header('recommendation',uiCopy("ui.recommendation"))}${header('size',uiCopy("ui.changed-lines"))}${header('review',uiCopy("ui.review-status"))}
+        ${header('merge',uiCopy("ui.merge-status"))}${header('ci','CI')}${header('updated',uiCopy("ui.last-activity"))}<th scope="col">${uiCopy("ui.next-step")}</th></tr></thead><tbody>${list}</tbody></table></div>`:
+        `<p class="empty">${!board.configured?uiCopy("ui.add-a-github-repository-in-projects"):board.running?uiCopy("ui.loading-github-pull-requests"):uiCopy("ui.no-prs-match-these-filters")}</p>`}</section>
+      <p class="sync-note">${uiCopy("ui.status-refresh-2")} ${when(board.lastSync)}</p>`;
 }
 async function updateApprovalReviewDrawer(id,force=false) {
   await request('approval-review-refresh',{id,force});
@@ -1498,53 +1503,64 @@ function approvalDetail(id) {
   if (Object.hasOwn(item,'reviewEvidence')) void updateApprovalReviewDrawer(id).catch(error=>toast(error.message));
 }
 function connectionGuide(name) {
-  const form=(id,fields)=>`<form class="form" data-form="connection" data-id="${id}">${fields}
-    <p class="description">凭证只保存在本机。空白字段保留原值。</p><div><button class="button primary">保存并重连</button></div></form>`;
+  const form=(id,fields)=>state.mode==='admin'?'':`<form class="form" data-form="connection" data-id="${id}">${fields}
+    <p class="description">${uiCopy("ui.credentials-stay-on-this-mac-blank-fields-keep-saved")}</p><div><button class="button primary">${uiCopy("ui.save-and-reconnect")}</button></div></form>`;
   const guide={
-    GitHub:['在终端运行 gh auth login，按提示登录，然后回工作台点立即同步。','https://cli.github.com/manual/gh_auth_login'],
-    Codex:['在终端运行 codex login，完成登录后在审查模型里选 Codex。',''],
+    GitHub:[uiCopy("ui.run-gh-auth-login-in-terminal-follow-the-prompts"),'https://cli.github.com/manual/gh_auth_login'],
+    Codex:[uiCopy("ui.run-codex-login-in-terminal-then-choose-codex-as"),'https://developers.openai.com/codex/cli'],
+    'Claude Code':[uiCopy('connections.claudeGuide'),'https://code.claude.com/docs/en/setup'],
+    Doubao:[uiCopy('connections.doubaoGuide'),'https://www.npmjs.com/package/@bytedance/doubao-cli'],
     Slack:state.connections.slackBridgeConfigured
-      ? ['同步频道 @ 提及和一对一私聊里的 PR 链接。Slack 的 VIP 身份通过 GitHub 账号映射识别。','']
-      : ['创建 Slack App，打开 Socket Mode 并创建带 connections:write 的 App Token。安装到工作区，订阅对应频道的消息事件，再填写下方信息。','https://docs.slack.dev/apis/events-api/using-socket-mode/',
-      form('slack',`<label>Slack App Token<input name="app" type="password" placeholder="xapp-…" autocomplete="off"></label>
-        <label>我的 Slack ID <small>多个 ID 可用逗号分隔。</small><input name="members" value="${escape(state.connections.slackMembers)}"></label>
-        <label>Slack Bot Token <small>可选，用来匹配 GitHub 身份。</small><input name="bot" type="password" placeholder="xoxb-…" autocomplete="off"></label>`)],
-    豆包:['在火山方舟开通模型并创建 API Key。填写后保存，再在设置里切换审查模型。','https://console.volcengine.com/ark/region%3Acn-beijing/docs/compatible-with-openai-sdk',
-      form('doubao','<label>API Key<input name="key" type="password" autocomplete="off"></label><label>模型或接入点 ID<input name="model"></label>')],
-    Buildkite:['创建允许读取目标组织 builds 的 API Token。保存后，Reviewer 会读取失败 job 的日志。','https://buildkite.com/docs/apis/managing-api-tokens',
+      ? [uiCopy("ui.sync-pr-links-from-channel-mentions-and-one-to"),'']
+      : [uiCopy("ui.create-a-slack-app-enable-socket-mode-and-create"),'https://docs.slack.dev/apis/events-api/using-socket-mode/',
+      form('slack',`<label>${uiCopy("ui.slack-app-token")}<input name="app" type="password" placeholder="xapp-…" autocomplete="off"></label>
+        <label>${uiCopy("ui.my-slack-ids")} <small>${uiCopy("ui.use-commas-between-ids")}</small><input name="members" value="${escape(state.connections.slackMembers)}"></label>
+        <label>${uiCopy("ui.slack-bot-token")} <small>${uiCopy("ui.optional-for-matching-github-identities")}</small><input name="bot" type="password" placeholder="xoxb-…" autocomplete="off"></label>`)],
+    'Volcano Ark':[uiCopy("ui.enable-a-model-and-create-an-api-key-in"),'https://console.volcengine.com/ark/region%3Acn-beijing/docs/compatible-with-openai-sdk',
+      form('doubao',`<label>${uiCopy("ui.api-key")}<input name="key" type="password" autocomplete="off"></label><label>${uiCopy("ui.model-or-endpoint-id")}<input name="model"></label>`)],
+    Buildkite:[uiCopy("ui.create-an-api-token-with-read-access-to-builds"),'https://buildkite.com/docs/apis/managing-api-tokens',
       form('buildkite','<label>Buildkite API Token<input name="token" type="password" autocomplete="off"></label>')],
-    Jira:['通过 Codex 的 Atlassian 连接创建','',action('配置 Jira 目标','ci-jira-config')],
-    WorkBuddy:['打开 WorkBuddy 的自定义连接器，找到 local-reviewer，首次使用点信任。','https://www.codebuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/MCP-Guide'],
+    Jira:[uiCopy("ui.uses-the-atlassian-connection-in-codex"),'',action(uiCopy("ui.configure-jira-destination"),'ci-jira-config')],
+    WorkBuddy:[uiCopy('connections.workbuddyGuide'),'https://www.codebuddy.cn/docs/cli/installation'],
   }[name];
   if (!guide) return;
+  const toolId=connectionToolIds[name];
+  const installedPath=state.connections.installedTools?.[toolId];
+  const loginArguments={codex:' login',claude:' auth login',doubao:' login',workbuddy:''};
+  const loginCommand=installedPath ? "'"+installedPath.replaceAll("'","'\\''")+"'"+loginArguments[toolId] : '';
   openDrawer(name,'',`<p class="description">${escape(guide[0])}</p>
-    ${guide[1]?`<a href="${guide[1]}" target="_blank" rel="noreferrer">打开官方配置说明 ↗</a>`:''}${guide[2]||''}`);
+    <p class="description">${uiCopy('connections.aiHelp')}</p>
+    ${state.mode==='admin'?`<p class="description">${uiCopy('connections.admin')}</p>`:''}
+    <div class="actions">${connectionInstallButton(name)}</div>
+    ${loginCommand?`<p><code>${escape(loginCommand)}</code></p>`:''}
+    ${guide[1]?`<a href="${guide[1]}" target="_blank" rel="noreferrer">${uiCopy("ui.open-official-setup-guide")}</a>`:''}${guide[2]||''}`);
 }
 function projectPage() {
   const rows=projectOptions().map(repo=>{
     const item=state.config.projects[repo.toLowerCase()] || {repo,review:true,author:true,days:null};
-    return `<div class="rule"><span class="tag">${item.days || state.config.days} 天</span>
-      <div><p><strong>${escape(repo)}</strong></p><small>${item.review?'Reviewer 开启':'Reviewer 停用'} · ${item.author?'作者跟进开启':'作者跟进停用'}</small></div>
-      <div class="actions">${action('编辑','project-edit',repo)}${action('移除','project-remove',repo,'ghost danger')}</div></div>`;
+    return `<div class="rule"><span class="tag">${item.days || state.config.days} ${uiCopy("ui.label-3")}</span>
+      <div><p><strong>${escape(repo)}</strong></p><small>${item.review?uiCopy("ui.review-enabled"):uiCopy("ui.review-disabled")} · ${item.author?uiCopy("ui.author-tracking-enabled"):uiCopy("ui.author-tracking-disabled")}</small></div>
+      <div class="actions">${action(uiCopy("ui.edit"),'project-edit',repo)}${action(uiCopy("ui.remove"),'project-remove',repo,'ghost danger')}</div></div>`;
   }).join('');
-  return hero('项目','每个 GitHub 仓库可以单独设置跟进范围。',action('＋ 添加项目','project-edit','','primary'))+
-    `<section class="panel"><div class="panel-heading"><h2>GitHub 项目</h2></div>${rows||'<p class="empty">尚未添加项目。</p>'}</section>`;
+  return hero(uiCopy("ui.projects"),uiCopy("ui.set-tracking-options-for-each-github-repository"),action(uiCopy("ui.add-project"),'project-edit','','primary'))+
+    `<section class="panel"><div class="panel-heading"><h2>${uiCopy("ui.github-projects")}</h2></div>${rows||`<p class="empty">${uiCopy("ui.no-projects-configured")}</p>`}</section>`;
 }
 function editProject(repo) {
   const item=state.config.projects[repo.toLowerCase()] || {repo,review:true,author:true};
-  openDrawer(repo?'编辑项目':'添加项目','',`<form class="form" data-form="project">
-    <label>GitHub 仓库<input name="repo" required placeholder="owner/repo" ${repo?'readonly':''} value="${escape(repo)}"></label>
-    <label>项目关注天数 <small>留空使用全局范围</small><input type="number" name="days" min="1" max="365" value="${escape(item.days)}"></label>
-    ${check('review','跟进别人的 PR',item.review)}${check('author','跟进我自己的 PR',item.author)}
-    <div><button class="button primary">保存项目</button></div></form>`);
+  openDrawer(repo?uiCopy("ui.edit-project"):uiCopy("ui.add-project-2"),'',`<form class="form" data-form="project">
+    <label>${uiCopy("ui.github-repository")}<input name="repo" required placeholder="owner/repo" ${repo?'readonly':''} value="${escape(repo)}"></label>
+    <label>${uiCopy("ui.project-activity-window-in-days")} <small>${uiCopy("ui.leave-blank-to-use-the-global-default")}</small><input type="number" name="days" min="1" max="365" value="${escape(item.days)}"></label>
+    ${check('review',uiCopy("ui.track-other-people-s-prs"),item.review)}${check('author',uiCopy("ui.track-my-own-prs"),item.author)}
+    <div><button class="button primary">${uiCopy("ui.save-project")}</button></div></form>`);
 }
 function updateMode() {
   const mode=document.querySelector('#mode');
   mode.classList.toggle('auto',state.config.mode==='auto');
-  mode.textContent=state.config.mode==='auto'?'自动发布':'草稿模式';
+  mode.textContent=state.config.mode==='auto'?uiCopy("ui.auto-publish"):uiCopy("ui.draft-mode");
   displayLanguage(mode);
 }
 function render() {
+  setLanguage(language);
   closeFilterMenu();
   document.querySelector('#reviewed-count').textContent=state.reviewHistory.filter(item=>!item.removed).length || '';
   document.querySelector('#approval-count').textContent=state.approvals.length || '';
@@ -1554,7 +1570,7 @@ function render() {
   if (incidentCount) incidentCount.textContent=(state.ciIncidents || []).filter(group=>group.rows.some(row=>row.active)).length || '';
 
   document.querySelector('#breadcrumb').textContent = navNames[active];
-  document.querySelector('#sidebar-account').textContent = state.status.login ? '@'+state.status.login : '正在连接 GitHub';
+  document.querySelector('#sidebar-account').textContent = state.status.login ? '@'+state.status.login : uiCopy("ui.connecting-to-github");
   document.querySelector('#nav-count').textContent = state.pullRequests.filter(x=>bucket(x)==='review').length || '';
   document.querySelector('#deployment-count').textContent = state.deployments?.available ? state.deployments.onlineInstanceCount : '';
   document.querySelector('#learn-count').textContent = state.proposals.length || '';
@@ -1579,7 +1595,7 @@ function render() {
 function openDrawer(title, subline, body, titleMarkup) {
   delete drawer.dataset.own;
   delete drawer.dataset.prContext;
-  drawer.innerHTML = `<header class="drawer-title"><div>${titleMarkup || ''}<h2 id="detail-title" ${titleMarkup?'data-no-translate':''}>${escape(title)}</h2>${subline || ''}</div>${action('关闭','close','','ghost')}</header><section class="drawer-body">${body}</section>`;
+  drawer.innerHTML = `<header class="drawer-title"><div>${titleMarkup || ''}<h2 id="detail-title" ${titleMarkup?'data-no-translate':''}>${escape(title)}</h2>${subline || ''}</div>${action(uiCopy("ui.close"),'close','','ghost')}</header><section class="drawer-body">${body}</section>`;
   displayLanguage(drawer);
   if (!drawer.open) drawer.showModal();
 }
@@ -1594,7 +1610,7 @@ function detail(key) {
   }
   if (!pr) {
     const item=[...(state.reviewDay?.rows || []),...(state.assigned?.rows || []),...state.reviewHistory].find(item=>item.id===key);
-    if (!item) throw Error('PR 不存在');
+    if (!item) throw Error(uiCopy("ui.pr-not-found-2"));
     openDrawer(item.title || key,external(item.url || 'https://github.com/'+key.replace('#','/pull/'),key),'<p class="description">'+escape(item.reason || '')+'</p>');
     attachPRContext(key);
     return;
@@ -1607,33 +1623,33 @@ function detail(key) {
   const resolveOnly=draft?.resolutions?.length && !draft.approve && !draft.comments.length && !draft.summary;
   const threadRows=items=>items.map(item=>`<li>${github(item.url)?`<a href="${github(item.url)}" target="_blank" rel="noreferrer">${escape(item.path)} ↗</a>`:escape(item.path)} <span data-no-translate>${escape(item.reason)}</span></li>`).join('');
   const form = draft ? `<form class="form" data-form="draft" data-id="${escape(key)}" data-version="${escape(draft.version)}">
-    <div><span class="description">最近审查</span> · ${when(draft.at)}${reviewRunDetails(draft)}</div>
-    ${draft.limited?'<p class="notice">部分文件或 diff 过大，评论只覆盖可读范围。</p>':''}
-    ${stale?'<p class="notice">此草稿对应旧的提交或触发。</p>':''}
-    ${uncertain?'<p class="notice">上次发布结果待核对。继续时会检查 GitHub 上是否已经发过。</p>':''}
-    ${draft.reason?`<div><span class="description">审查依据</span><p>${escape(draft.reason)}</p></div>`:''}
+    <div><span class="description">${uiCopy("ui.last-reviewed")}</span> · ${when(draft.at)}${reviewRunDetails(draft)}</div>
+    ${draft.limited?`<p class="notice">${uiCopy("ui.some-files-or-diffs-were-truncated-comments-cover-the")}</p>`:''}
+    ${stale?`<p class="notice">${uiCopy("ui.this-draft-is-for-an-older-commit-or-request")}</p>`:''}
+    ${uncertain?`<p class="notice">${uiCopy("ui.the-last-publish-could-not-be-confirmed-continuing-checks")}</p>`:''}
+    ${draft.reason?`<div><span class="description">${uiCopy("ui.review-rationale")}</span><p>${escape(draft.reason)}</p></div>`:''}
     ${ciPlanMarkup(draft.ciValidation)}
-    ${draft.resolvedThreads?.length?`<div><span class="description">已解决审查讨论</span><ul>${threadRows(draft.resolvedThreads)}</ul></div>`:''}
-    ${(writable || uncertain) && draft.resolutions?.length?`<div><span class="description">建议标记为已解决</span><ul>${threadRows(draft.resolutions.filter(item=>!draft.resolvedThreads?.some(done=>done.id===item.id)))}</ul></div>`:''}
-    ${draft.approve?`<p class="description">${draft.state==='approved'?(draft.approvalOrigin==='account-unmarked'?'已核对账号已有的批准':'已在 GitHub 批准'):'建议批准'}</p>`:
-      draft.state==='quiet'?'<p class="description">已审查，暂无可反馈的问题。</p>':resolveOnly?'':`<label>${draft.replyTo ? '行内回复' : '总评'}<textarea name="summary" ${writable?'':'readonly'}>${escape(draftText.summary)}</textarea></label>`}
+    ${draft.resolvedThreads?.length?`<div><span class="description">${uiCopy("ui.review-threads-resolved")}</span><ul>${threadRows(draft.resolvedThreads)}</ul></div>`:''}
+    ${(writable || uncertain) && draft.resolutions?.length?`<div><span class="description">${uiCopy("ui.suggested-thread-resolutions")}</span><ul>${threadRows(draft.resolutions.filter(item=>!draft.resolvedThreads?.some(done=>done.id===item.id)))}</ul></div>`:''}
+    ${draft.approve?`<p class="description">${draft.state==='approved'?(draft.approvalOrigin==='account-unmarked'?uiCopy("ui.verified-existing-account-approval"):uiCopy("ui.approved-on-github")):uiCopy("ui.approval-recommended")}</p>`:
+      draft.state==='quiet'?`<p class="description">${uiCopy("ui.reviewed-no-feedback-to-post")}</p>`:resolveOnly?'':`<label>${draft.replyTo ? uiCopy("ui.inline-reply") : uiCopy("ui.summary")}<textarea name="summary" ${writable?'':'readonly'}>${escape(draftText.summary)}</textarea></label>`}
     ${draft.comments.map((comment,i)=>`<label>${escape(comment.path)} · ${comment.line}<textarea name="comment${i}" ${writable?'':'readonly'}>${escape(draft.saved ? draft.saved.comments.find(x=>x.path===comment.path&&x.line===comment.line)?.body || '' : comment.body)}</textarea></label>`).join('')}
-    <label>给替身的反馈 <small>例如，这里先问原因，别断定作者需要修改。</small><textarea name="note" placeholder="这一条哪里像我，哪里需要改？"></textarea></label>
-    <div class="actions">${writable ? (draft.approve ? '<button name="submit" value="publish" class="button primary">在 GitHub 批准</button>' :
-      resolveOnly ? '<button name="submit" value="publish" class="button primary">在 GitHub 标记为已解决</button>' :
-      '<button name="submit" value="save" class="button">保存草稿</button><button name="submit" value="publish" class="button primary">发布到 GitHub</button>') : ''}
-    ${uncertain && pr.phase==='ready' ? '<button name="submit" value="continue" class="button primary">核对并继续</button>' : ''}
-    <button name="submit" value="good" class="button">语气合适</button><button name="submit" value="edit" class="button">记住改法</button>
-    ${writable?'<button name="submit" value="discard" class="button danger">略过草稿</button>':''}</div></form>` :
-    '<p class="description">这里会显示针对当前提交的审查草稿。</p>';
+    <label>${uiCopy("ui.feedback-for-the-reviewer")} <small>${uiCopy("ui.for-example-ask-why-before-suggesting-a-change")}</small><textarea name="note" placeholder="${uiCopy("ui.what-sounds-like-you-what-would-you-change")}"></textarea></label>
+    <div class="actions">${writable ? (draft.approve ? `<button name="submit" value="publish" class="button primary">${uiCopy("ui.approve-on-github")}</button>` :
+      resolveOnly ? `<button name="submit" value="publish" class="button primary">${uiCopy("ui.resolve-on-github")}</button>` :
+      `<button name="submit" value="save" class="button">${uiCopy("ui.save-draft")}</button><button name="submit" value="publish" class="button primary">${uiCopy("ui.publish-to-github")}</button>`) : ''}
+    ${uncertain && pr.phase==='ready' ? `<button name="submit" value="continue" class="button primary">${uiCopy("ui.check-and-continue")}</button>` : ''}
+    <button name="submit" value="good" class="button">${uiCopy("ui.tone-fits")}</button><button name="submit" value="edit" class="button">${uiCopy("ui.save-correction")}</button>
+    ${writable?`<button name="submit" value="discard" class="button danger">${uiCopy("ui.skip-draft")}</button>`:''}</div></form>` :
+    `<p class="description">${uiCopy("ui.draft-comments-for-the-current-commit-will-appear-here")}</p>`;
   openDrawer(pr.title || label(pr), github(pr.url) ? `<a href="${github(pr.url)}" target="_blank" rel="noreferrer">${escape(label(pr))} ↗</a>` : escape(label(pr)),
-    `<div class="actions">${action('查看 Reviewer 评论','reviewer-comments',key)}${pr.head && !pr.paused ? action('重新审查','generate',key)+action('立即审查 · 免额度','generate-urgent',key,'primary') : ''}
-    ${pr.githubState==='open' && !pr.paused && pr.phase!=='draftPR'?action('检查必需 CI','ci-incident-scan',key,'ghost'):''}
-    ${action(pr.paused?'恢复跟进':'暂停跟进','pause',key)}</div>
+    `<div class="actions">${action(uiCopy("ui.view-reviewer-comments"),'reviewer-comments',key)}${pr.head && !pr.paused ? action(uiCopy("ui.review-again"),'generate',key)+action(uiCopy("ui.review-now-no-quota-charge"),'generate-urgent',key,'primary') : ''}
+    ${pr.githubState==='open' && !pr.paused && pr.phase!=='draftPR'?action(uiCopy("ui.check-required-ci"),'ci-incident-scan',key,'ghost'):''}
+    ${action(pr.paused?uiCopy("ui.resume-tracking"):uiCopy("ui.pause-tracking"),'pause',key)}</div>
     <p class="description">${escape(pr.triggers.slice(-4).map(x=>x.label).join(' · '))}${pr.head?' · '+escape(pr.head.slice(0,8)):''}</p>
     ${slackRequestSource(pr.triggers.findLast(signal=>signal.kind==='slack') || pr.intake)}
-    ${Number.isSafeInteger(pr.changedLines)?`<p class="description">改动行数 ${pr.changedLines}${pr.reviewScope && pr.reviewScope.lines!==pr.changedLines?` · 计入自动审查范围 ${pr.reviewScope.lines}`:''} · 自动审查上限 ${state.config.autoReviewMaxLines}</p>`:''}
-    ${reviewed?publishedCommentsSection('Reviewer 已发布的评论'):''}
+    ${Number.isSafeInteger(pr.changedLines)?`<p class="description">${uiCopy("ui.changed-lines")} ${pr.changedLines}${pr.reviewScope && pr.reviewScope.lines!==pr.changedLines?` ${uiCopy("ui.lines-counted-toward-automatic-review")} ${pr.reviewScope.lines}`:''} ${uiCopy("ui.automatic-review-limit")} ${state.config.autoReviewMaxLines}</p>`:''}
+    ${reviewed?publishedCommentsSection(uiCopy("ui.comments-posted-by-reviewer")):''}
     ${form}${summaryMarkup(state.approvals.find(x=>x.id===key))}`,chip(pr.phase)+prStatusMarkup(pr));
   attachPRContext(key);
   if (reviewed) loadPublishedComments(key);
@@ -1644,7 +1660,7 @@ function attachPRContext(id,preserved) {
   drawer.querySelector('[data-pr-context]')?.remove();
   const section=document.createElement('section');
   section.dataset.prContext=id;
-  section.innerHTML='<h3>PR Activity & CI</h3><p class="description">正在读取活动与 CI…</p>';
+  section.innerHTML=`<h3>${uiCopy("ui.pr-activity-ci")}</h3><p class="description">${uiCopy("ui.loading-activity-and-ci")}</p>`;
   drawer.querySelector('.drawer-body').append(section);
   void loadPRContext(id,{refreshCI:true}).catch(error=>{if (section.isConnected) section.textContent=error.message;});
 }
@@ -1659,24 +1675,24 @@ async function loadPRContext(id,{offset=0,refreshCI=false}={}) {
   if (offset) data.activity=[...(previous?.activity || []),...data.activity];
   contextState.set(id,data);
   const ci=data.ci,watch=new Set(data.watch),failures=(ci?.checks || []).filter(failureResult);
-  section.innerHTML=`<h3>当前失败 CI</h3>
-    <p class="description">${ci?escape(ci.head.slice(0,8))+' · '+when(ci.at):'尚未读取当前提交的 CI'} · Required CI 始终自动跟进。</p>
-    <div class="actions">${action('刷新 CI','pr-ci-refresh',id,'ghost')}</div>
+  section.innerHTML=`<h3>${uiCopy("ui.current-failing-ci")}</h3>
+    <p class="description">${ci?escape(ci.head.slice(0,8))+' · '+when(ci.at):uiCopy("ui.current-head-ci-has-not-been-loaded")} ${uiCopy("ui.required-ci-is-always-followed-automatically")}</p>
+    <div class="actions">${action(uiCopy("ui.refresh-ci"),'pr-ci-refresh',id,'ghost')}</div>
     ${ci?`<form class="form" data-pr-ci-form data-head="${escape(ci.head)}">
       ${failures.length?failures.map(check=>`<div class="pr-ci-check">
         <label><input type="checkbox" name="repair" value="${escape(check.id)}"> <span data-no-translate>${escape(check.name)}</span> · ${escape(check.result)} ${check.required?'(required)':''}</label>
-        ${external(check.url,'CI 日志 ↗')}
-        ${check.required?'<small>默认自动跟进</small>':`<label><input type="checkbox" name="watch" value="${escape(check.id)}" ${watch.has(check.id)?'checked':''}> 自动跟进此 CI</label>`}
-      </div>`).join(''):'<p class="description">当前提交没有已知失败 CI。</p>'}
-      ${(ci.checks || []).filter(check=>!failureResult(check) && !check.required && watch.has(check.id)).map(check=>`<label><input type="checkbox" name="watch" value="${escape(check.id)}" checked> 自动跟进 <span data-no-translate>${escape(check.name)}</span> · ${escape(check.result)}</label>`).join('')}
-      ${data.watch.filter(key=>!ci.checks.some(check=>check.id===key)).map(key=>`<label><input type="checkbox" name="watch" value="${escape(key)}" checked> 自动跟进 <span data-no-translate>${escape(data.watchNames[key] || key)}</span> · 当前提交尚未出现</label>`).join('')}
-      <div class="actions">${failures.length?action('让 AI 修复所选 CI','pr-ci-repair',id,'primary'):''}${action('保存自动跟进范围','pr-ci-watch',id)}</div>
-      <p class="description">AI 会先读取日志并归因。有证据的 flaky CI 会重跑；自己的分支沿用验证后发布流程，其他人的 PR 只会尝试独立修复，不会向作者连续留言。</p>
+        ${external(check.url,uiCopy("ui.ci-logs"))}
+        ${check.required?`<small>${uiCopy("ui.automatically-followed")}</small>`:`<label><input type="checkbox" name="watch" value="${escape(check.id)}" ${watch.has(check.id)?'checked':''}> ${uiCopy("ui.automatically-follow-this-ci")}</label>`}
+      </div>`).join(''):`<p class="description">${uiCopy("ui.no-known-failing-ci-on-this-commit")}</p>`}
+      ${(ci.checks || []).filter(check=>!failureResult(check) && !check.required && watch.has(check.id)).map(check=>`<label><input type="checkbox" name="watch" value="${escape(check.id)}" checked> ${uiCopy("ui.automatic-follow-up")} <span data-no-translate>${escape(check.name)}</span> · ${escape(check.result)}</label>`).join('')}
+      ${data.watch.filter(key=>!ci.checks.some(check=>check.id===key)).map(key=>`<label><input type="checkbox" name="watch" value="${escape(key)}" checked> ${uiCopy("ui.automatic-follow-up")} <span data-no-translate>${escape(data.watchNames[key] || key)}</span> ${uiCopy("ui.not-found-on-the-current-commit-yet")}</label>`).join('')}
+      <div class="actions">${failures.length?action(uiCopy("ui.ask-ai-to-fix-selected-ci"),'pr-ci-repair',id,'primary'):''}${action(uiCopy("ui.save-automatic-follow-up"),'pr-ci-watch',id)}</div>
+      <p class="description">${uiCopy("ui.ai-reads-the-logs-and-classifies-the-failure-first")}</p>
     </form>`:''}
-    ${data.review?`<h3>自己的 PR 审查 · ${when(data.review.at)}</h3><p class="description">结果仅保存在系统内。</p><p data-no-translate>${escape(data.review.reason)}</p><p data-no-translate>${escape(data.review.summary)}</p>${(data.review.comments || []).map(item=>`<p data-no-translate><code>${escape(item.path)}:${escape(item.line)}</code> · ${escape(item.body)}</p>`).join('')}`:''}
-    <h3>Activity 历史</h3><ol class="activity" data-pr-activity>${data.activity.map(item=>`<li><time>${when(item.at)}</time><span data-no-translate>${escape(item.text)}${item.count>1?' · ×'+escape(item.count)+' · '+when(item.lastAt):''}</span></li>`).join('')}</ol>
-    ${data.activity.length?'':'<p class="description">暂无保留的活动记录。</p>'}
-    ${data.next!==null?action('加载更早的活动','pr-activity-more',id,'ghost'):''}`;
+    ${data.review?`<h3>${uiCopy("ui.review-of-your-pr")} ${when(data.review.at)}</h3><p class="description">${uiCopy("ui.results-are-kept-privately-in-reviewer")}</p><p data-no-translate>${escape(data.review.reason)}</p><p data-no-translate>${escape(data.review.summary)}</p>${(data.review.comments || []).map(item=>`<p data-no-translate><code>${escape(item.path)}:${escape(item.line)}</code> · ${escape(item.body)}</p>`).join('')}`:''}
+    <h3>${uiCopy("ui.activity-history")}</h3><ol class="activity" data-pr-activity>${data.activity.map(item=>`<li><time>${when(item.at)}</time><span>${escape(item.text)}${item.count>1?' · ×'+escape(item.count)+' · '+when(item.lastAt):''}</span></li>`).join('')}</ol>
+    ${data.activity.length?'':`<p class="description">${uiCopy("ui.no-retained-activity-yet")}</p>`}
+    ${data.next!==null?action(uiCopy("ui.load-earlier-activity"),'pr-activity-more',id,'ghost'):''}`;
   displayLanguage(section);
   if (refreshCI) {
     // Opening a drawer reads shared state immediately; only the worker queries GitHub.
@@ -1689,7 +1705,7 @@ async function loadPRContext(id,{offset=0,refreshCI=false}={}) {
   }
 }
 function publishedCommentsSection(title) {
-  return `<section><h3>${title}</h3><div data-pr-reviewer-comments><p class="description">正在读取 GitHub 评论…</p></div></section>`;
+  return `<section><h3>${title}</h3><div data-pr-reviewer-comments><p class="description">${uiCopy("ui.loading-github-comments")}</p></div></section>`;
 }
 function loadPublishedComments(key,scope) {
   const published=drawer.querySelector('[data-pr-reviewer-comments]');
@@ -1708,25 +1724,25 @@ function loadPublishedComments(key,scope) {
   });
 }
 function reviewerCommentsDrawer(query='',result) {
-  openDrawer('查找 Reviewer 评论','',`<form class="form" data-form="reviewer-comments">
-    <label>PR 编号或 GitHub 评论链接<input name="query" type="text" value="${escape(query)}" placeholder="owner/repo#123" maxlength="500" required></label>
-    <div><button class="button primary">查找</button></div>
+  openDrawer(uiCopy("ui.find-reviewer-comments"),'',`<form class="form" data-form="reviewer-comments">
+    <label>${uiCopy("ui.pr-number-or-github-comment-link")}<input name="query" type="text" value="${escape(query)}" placeholder="owner/repo#123" maxlength="500" required></label>
+    <div><button class="button primary">${uiCopy("ui.find")}</button></div>
     </form>
     ${result?`<h3 data-no-translate>${escape(result.title || result.id)}</h3>${reviewerCommentCards(result.comments)}`:''}`);
   if (/^[\w.-]+\/[\w.-]+#\d+$/.test(result?.id || query)) attachPRContext(result?.id || query);
 }
 function reviewerCommentCards(comments,scope) {
-  if (!comments.length) return `<p class="empty">${scope==='author'?'Reviewer 还没有代你回复。':'没有找到可确认由 Reviewer 发布的评论。'}</p>`;
+  if (!comments.length) return `<p class="empty">${scope==='author'?uiCopy("ui.reviewer-has-not-posted-any-replies-for-you-yet"):uiCopy("ui.no-verified-reviewer-comments-found")}</p>`;
   return comments.map(comment=>`<article class="reviewer-comment">
     <div class="description">${comment.path?`<code>${escape(comment.path)}${comment.line?':'+escape(comment.line):''}</code> · `:''}
-      ${when(comment.at)} · <a href="${github(comment.url)}" target="_blank" rel="noreferrer">在 GitHub 查看 ↗</a></div>
+      ${when(comment.at)} · <a href="${github(comment.url)}" target="_blank" rel="noreferrer">${uiCopy("ui.view-on-github")}</a></div>
     <blockquote data-no-translate>${escape(comment.body)}</blockquote>
-    <details><summary>纠正这条评论</summary>
+    <details><summary>${uiCopy("ui.correct-this-comment")}</summary>
       <form class="form" data-form="reviewer-comment-feedback" data-url="${escape(comment.url)}" data-hash="${escape(comment.hash)}" ${scope?'data-scope="author"':''}>
-        <label>修改后的评论<textarea name="replacement" maxlength="6000" required>${escape(comment.body)}</textarea></label>
-        <label>哪里有问题，以后怎么改<textarea name="note" maxlength="1500"></textarea></label>
-        <div class="actions"><button class="button primary" value="github">更新 GitHub 评论</button>
-          <button class="button" value="feedback" formnovalidate>仅保存改进说明</button></div>
+        <label>${uiCopy("ui.revised-comment")}<textarea name="replacement" maxlength="6000" required>${escape(comment.body)}</textarea></label>
+        <label>${uiCopy("ui.what-should-change-next-time")}<textarea name="note" maxlength="1500"></textarea></label>
+        <div class="actions"><button class="button primary" value="github">${uiCopy("ui.update-github-comment")}</button>
+          <button class="button" value="feedback" formnovalidate>${uiCopy("ui.save-guidance-only")}</button></div>
         <p class="description" role="status" data-comment-result hidden></p>
       </form>
     </details>
@@ -1734,10 +1750,10 @@ function reviewerCommentCards(comments,scope) {
 }
 function editRule(id) {
   const rule = state.profile.find(item=>item.id===id);
-  openDrawer(rule?'编辑规则':'添加规则','',`<form class="form" data-form="rule" data-id="${escape(id)}">
-    <label>分类<input name="category" value="${escape(rule?.category)}" required maxlength="30" placeholder="例如 关注点"></label>
-    <label>规则<textarea name="text" required maxlength="500">${escape(rule?.text)}</textarea></label>
-    <div><button class="button primary">保存规则</button></div></form>`);
+  openDrawer(rule?uiCopy("ui.edit-rule"):uiCopy("ui.add-rule-2"),'',`<form class="form" data-form="rule" data-id="${escape(id)}">
+    <label>${uiCopy("ui.category")}<input name="category" value="${escape(rule?.category)}" required maxlength="30" placeholder="${uiCopy("ui.e-g-review-focus")}"></label>
+    <label>${uiCopy("ui.rule")}<textarea name="text" required maxlength="500">${escape(rule?.text)}</textarea></label>
+    <div><button class="button primary">${uiCopy("ui.save-rule")}</button></div></form>`);
 }
 
 document.addEventListener('click', async event => {
@@ -1763,7 +1779,7 @@ document.addEventListener('click', async event => {
     if (!ids.length) return;
     const result=await request('instance-cleanup',{ids});
     selectedInstances.clear();await refresh();
-    toast(translate('已清理离线记录')+' · '+result.deleted);return;
+    toast(translate(uiCopy("ui.offline-records-removed"))+' · '+result.deleted);return;
   }
   if (name==='theme') { theme=theme==='dark'?'light':'dark';persistPreference({theme});display();return; }
   if (name==='language') { language=language==='en'?'zh':'en';persistPreference({language});display();return; }
@@ -1783,10 +1799,10 @@ document.addEventListener('click', async event => {
     try {
       if(name==='storage-sweep') await request('storage-sweep-records',{});
       if(name==='storage-delete-selected') {
-        if(!selectedStorage.size) {toast('请先选择记录');return;}
-        if(!confirmUI('删除所选数据库记录？此操作不可恢复。PR 会先暂停；删除配置会暂停全部自动跟进并恢复对应默认值；清除去重记录可能重新处理旧通知。')) return;
+        if(!selectedStorage.size) {toast(uiCopy("ui.select-records-first"));return;}
+        if(!confirmUI(uiCopy("ui.delete-selected-database-records-this-is-permanent-prs-are"))) return;
         const result=await request(storageSource==='records'?'storage-delete-records':'storage-delete',{collection:storageSource,bucket:storageBucket,ids:[...selectedStorage]});
-        selectedStorage.clear();toast('已删除 '+result.deleted+' 条'+(result.blocked?'，运行中或已不存在的记录未删除':''));
+        selectedStorage.clear();toast(uiCopy("ui.deleted")+result.deleted+uiCopy("ui.label-4")+(result.blocked?uiCopy("ui.running-or-missing-records-were-skipped"):''));
       }
       await loadStorage();
     } catch(error) {toast(error.message);}
@@ -1860,6 +1876,19 @@ document.addEventListener('click', async event => {
     return;
   }
   if (name==='connection') { connectionGuide(id);return; }
+  if (name==='connection-install') {
+    const button=event.target.closest('[data-action=connection-install]');
+    button.disabled=true;
+    toast(text('connections.installing'));
+    try {
+      await request('connection-install',{id});
+      await refresh(true);
+      if(drawer.open && drawer.contains(button)) connectionGuide(Object.keys(connectionToolIds).find(name=>connectionToolIds[name]===id));
+      toast(text('connections.installed'));
+    } catch(error) {toast(text(error.message));}
+    finally {button.disabled=false;}
+    return;
+  }
   if (name==='approval-detail') { approvalDetail(id);return; }
   if (name==='reviewer-comments') {
     reviewerCommentsDrawer(id);
@@ -1872,7 +1901,7 @@ document.addEventListener('click', async event => {
   button.disabled = true;
   try {
     if (name==='own-review') {
-      toast('正在审查自己的 PR，结果仅保存在系统内');
+      toast(uiCopy("ui.reviewing-your-pr-results-are-stored-in-the-workspace"));
       await request(name,{id});
       if (drawer.dataset.prContext===id) await loadPRContext(id);
       else authorDetail(id);
@@ -1890,12 +1919,12 @@ document.addEventListener('click', async event => {
       }
       if (name==='pr-ci-repair') {
         input.checks=[...section.querySelectorAll('input[name="repair"]:checked')].map(item=>item.value);
-        if (!input.checks.length) {toast('请先勾选失败 CI');return;}
-        toast('已请求 AI 分析所选 CI');
+        if (!input.checks.length) {toast(uiCopy("ui.select-failed-ci-checks-first"));return;}
+        toast(uiCopy("ui.asked-ai-to-analyze-selected-ci-checks"));
       }
       await request(name,input);
       if (drawer.dataset.prContext===id) await loadPRContext(id);
-      toast(name==='pr-ci-watch'?'自动跟进范围已保存':name==='pr-ci-repair'?'CI 分析已完成，修复结果见活动历史':'CI 已刷新');
+      toast(name==='pr-ci-watch'?uiCopy("ui.automatic-follow-up-settings-saved"):name==='pr-ci-repair'?uiCopy("ui.ci-analysis-finished-see-the-activity-log-for-the"):uiCopy("ui.ci-refreshed"));
       return;
     }
     if (name==='config-export' || name==='config-backup-open') {
@@ -1914,13 +1943,13 @@ document.addEventListener('click', async event => {
     if (name==='review-day-report') {
       await request(name,{});
       await refresh(true);
-      toast('报告已排队');
+      toast(uiCopy("ui.report-queued"));
       return;
     }
     if (['ci-incident-issue','ci-incident-fix','ci-incident-jira','ci-incident-good-second'].includes(name)) {
       await request('ci-incident-action',{id,kind:name.slice('ci-incident-'.length)});
       await refresh(true);
-      toast(name==='ci-incident-jira'?'Jira 任务已排队':'已创建 CI 修复任务');
+      toast(name==='ci-incident-jira'?uiCopy("ui.jira-issue-queued"):uiCopy("ui.created-ci-follow-up"));
       return;
     }
     if (name==='ci-incident-scan') {
@@ -1935,7 +1964,7 @@ document.addEventListener('click', async event => {
     if (name==='assigned-sync' || name==='assigned-queue') {
       await request(name,{id});
       await refresh(true);
-      if (name==='assigned-queue') toast('已转入审查队列 · 免额度');
+      if (name==='assigned-queue') toast(uiCopy("ui.queued-for-review-no-quota-charge"));
       return;
     }
     if (['review-day-sync','review-day-conflict','review-day-ci','review-day-ci-plan','review-day-queue','review-day-remove'].includes(name)) {
@@ -1947,10 +1976,10 @@ document.addEventListener('click', async event => {
         ids.forEach(key=>reviewDaySelection.delete(key));
       } else await request(name==='review-day-ci'?'review-day-conflict':name,{id,kind:name==='review-day-ci'?'ci':'conflict'});
       await refresh(true);
-      if (name==='review-day-conflict') toast('已请作者解决合并冲突');
-      if (name==='review-day-ci') toast('已提醒作者查看 CI');
-      if (name==='review-day-queue') toast('已转入审查队列 · 免额度');
-      if (name==='review-day-remove') toast(reviewDayGroup==='removed'?'已恢复显示':'已从列表移除，可在「已移除」恢复');
+      if (name==='review-day-conflict') toast(uiCopy("ui.asked-the-author-to-resolve-merge-conflicts"));
+      if (name==='review-day-ci') toast(uiCopy("ui.asked-the-author-to-check-ci"));
+      if (name==='review-day-queue') toast(uiCopy("ui.queued-for-review-no-quota-charge"));
+      if (name==='review-day-remove') toast(reviewDayGroup==='removed'?uiCopy("ui.restored"):uiCopy("ui.removed-from-the-list-restore-it-under-removed"));
       return;
     }
     if (['history-up','history-down','history-remove','history-restore'].includes(name)) {
@@ -1963,62 +1992,62 @@ document.addEventListener('click', async event => {
         if (!neighbor) return;
       }
       await request('review-history',{id,op,neighbor});
-      if (op==='remove') toast('已从列表移除，可在「已移除」恢复');
-      if (op==='restore') toast('已恢复显示');
+      if (op==='remove') toast(uiCopy("ui.removed-from-the-list-restore-it-under-removed"));
+      if (op==='restore') toast(uiCopy("ui.restored"));
     }
     if (['review-resume','review-pause'].includes(name)) {
       const mode=name==='review-resume'?'running':'paused';
       await request('review-control',{mode});
       if (mode!=='paused') filter='automatic';
-      toast(mode==='paused'?'已暂停审查':'已恢复审查');
+      toast(mode==='paused'?uiCopy("ui.review-paused"):uiCopy("ui.review-resumed"));
     }
     if (name==='tracking-toggle') {
       const paused=!state.trackingPaused;
       await request('tracking-control',{paused});
-      toast(paused?'已暂停所有自动跟进':'已恢复所有自动跟进');
+      toast(paused?uiCopy("ui.all-automatic-tracking-paused"):uiCopy("ui.all-automatic-tracking-resumed"));
     }
-    if (name==='project-remove' && confirmUI('移除这个项目配置？现有记录仍保留。')) {
+    if (name==='project-remove' && confirmUI(uiCopy("ui.remove-this-project-configuration-existing-records-will-be-kept"))) {
       await request('project-delete',{repo:id,review:true,author:true});
       if (selectedProject===id) {selectedProject='';persistPreference({project:selectedProject});}
-      toast('已移除项目配置');
+      toast(uiCopy("ui.project-configuration-removed"));
     }
-    if (name==='own-sync') { await request('own-sync',{}); toast('已请求同步我的 PR'); }
+    if (name==='own-sync') { await request('own-sync',{}); toast(uiCopy("ui.author-sync-requested")); }
     if (name==='own-pause') {
       const item=state.own.find(item=>item.id===id);
       await request('own-pause',{id,paused:!item.paused});
-      toast(item.paused?'恢复维护':'暂停维护');
+      toast(item.paused?uiCopy("ui.resume-maintenance"):uiCopy("ui.pause-maintenance"));
     }
     if (name==='own-labels') {
-      if (!confirmUI('应用本页显示的 GitHub 标签建议？')) return;
-      await request('own-labels',{id}); toast('标签已更新');
+      if (!confirmUI(uiCopy("ui.apply-the-suggested-github-labels"))) return;
+      await request('own-labels',{id}); toast(uiCopy("ui.labels-updated"));
     }
     if (['repair','rebase','publish'].some(kind=>name==='own-'+kind)) {
       const kind=name.slice(4);
-      if (kind==='publish' && !confirmUI('将候选提交推送到此 PR 的 fork 分支，并发送已准备的回复？')) return;
+      if (kind==='publish' && !confirmUI(uiCopy("ui.push-the-candidate-to-the-pr-s-fork-branch"))) return;
       await request('own-run',{id,kind});
-      toast(kind==='publish'?'候选已发布':'已启动本机准备');
+      toast(kind==='publish'?uiCopy("ui.candidate-published"):uiCopy("ui.preparing-locally"));
     }
-    if (name==='identity-delete' && confirmUI('删除这组身份映射？')) await request('identity-delete',{id});
-    if (name==='sync') { await request('sync',{}); toast('已请求同步'); }
+    if (name==='identity-delete' && confirmUI(uiCopy("ui.delete-this-identity-mapping"))) await request('identity-delete',{id});
+    if (name==='sync') { await request('sync',{}); toast(uiCopy("ui.sync-requested")); }
     if (name==='pause') {
       const item = state.pullRequests.find(item=>item.id===id);
       await request('pause',{id,paused:!item.paused});
-      toast(item.paused?'已恢复跟进':'已暂停跟进');
+      toast(item.paused?uiCopy("ui.tracking-resumed"):uiCopy("ui.tracking-paused"));
     }
     if (name==='generate' || name==='generate-urgent') {
       const urgent=name==='generate-urgent';
-      await request('generate',{id,urgent}); toast(urgent?(state.trackingPaused?'已开始审查此 PR，结果仅保存到工作台':'已优先入队 · 免额度'):'已加入审查队列');
+      await request('generate',{id,urgent}); toast(urgent?(state.trackingPaused?uiCopy("ui.started-reviewing-this-pr-results-stay-in-the-workspace"):uiCopy("ui.added-to-the-priority-queue-without-a-quota-charge")):uiCopy("ui.added-to-review-queue"));
     }
-    if (name==='delete-rule' && confirmUI('删除这条画像规则？')) await request('rule-delete',{id});
+    if (name==='delete-rule' && confirmUI(uiCopy("ui.delete-this-profile-rule"))) await request('rule-delete',{id});
     if (name==='accept' || name==='reject') await request('proposal',{id,accept:name==='accept'});
     if (name==='human-comment-remove') {
       await request(name,{id});
-      toast('已取消评论确认');
+      toast(uiCopy("ui.comment-confirmation-removed"));
     }
     if (name.startsWith('learn-')) {
-      toast('正在整理学习建议');
+      toast(uiCopy("ui.preparing-suggestions"));
       await request('learn',{history:name==='learn-history'});
-      toast('学习完成');
+      toast(uiCopy("ui.learning-complete"));
     }
     await refresh(true);
     if (drawer.open && ['pause','generate','generate-urgent'].includes(name)) detail(id);
@@ -2069,26 +2098,26 @@ function saveSettings(form,names) {
   }
   if (payload.mode==='auto') payload.confirmAuto=true;
   if (payload.authorMode && payload.authorMode!=='observe' && payload.authorMode!==state.config.authorMode) {
-    if (!confirmUI(payload.authorMode==='auto' ? '允许替身给自己的 PR 打标签、推送通过验证的修改，并简短回复 reviewer？':
-      '允许替身自动给自己的 PR 更新标签？')) {
+    if (!confirmUI(payload.authorMode==='auto' ? uiCopy("ui.allow-the-service-to-label-your-prs-push-verified"):
+      uiCopy("ui.allow-automatic-label-updates-on-your-prs"))) {
       form.elements.authorMode.value=state.config.authorMode;
       return Promise.resolve(false);
     }
     payload.confirmAuthor=true;
   }
   if (payload.maintenance==='repair' && payload.maintenance!==state.config.maintenance) {
-    if (!confirmUI('允许替身对工作台本身应用通过验证的候选修复并重启？')) {
+    if (!confirmUI(uiCopy("ui.allow-the-workspace-to-deploy-verified-repairs-and-restart"))) {
       form.elements.maintenance.value=state.config.maintenance;
       return Promise.resolve(false);
     }
     payload.confirmMaintenance=true;
   }
   const revision=form.dataset.revision;
-  settingsStatus(form,'正在保存');
+  settingsStatus(form,uiCopy("ui.saving"));
   const write=settingsWrites.catch(()=>{}).then(async()=>{
     await request('settings',payload);
     if (form.dataset.revision===revision) delete form.dataset.dirty;
-    settingsStatus(form,'已即时生效');
+    settingsStatus(form,uiCopy("ui.applied-immediately"));
     state=await request('state');
     updateMode();
     return true;
@@ -2258,7 +2287,7 @@ document.addEventListener('submit',async event => {
   const button = event.submitter || form.querySelector('button[type=submit]') || form.querySelector('button');
   if(form.dataset.form==='retention') {
     button.disabled=true;
-    try {await request('retention-save',{bucket:storageBucket,maxEntries:Number(form.elements.maxEntries.value),ttlDays:Number(form.elements.ttlDays.value)});await loadStorage();toast('保留规则已保存');}
+    try {await request('retention-save',{bucket:storageBucket,maxEntries:Number(form.elements.maxEntries.value),ttlDays:Number(form.elements.ttlDays.value)});await loadStorage();toast(uiCopy("ui.retention-policy-saved"));}
     catch(error) {toast(error.message);}finally {button.disabled=false;}
     return;
   }
@@ -2271,7 +2300,7 @@ document.addEventListener('submit',async event => {
       await request('ai-task-send',{id:chatRequestId,text,context,provider:chatProvider,mode:'task',directory:form.elements.directory.value,timeoutMinutes:Number(form.elements.timeoutMinutes.value),model:form.elements.model.value});
       if (chatDraft===text) {chatDraft='';form.elements.message.value='';}
       chatRequestId=undefined;
-      toast('任务已保存，等待 Worker 执行');
+      toast(uiCopy("ui.task-saved-waiting-for-the-worker-to-execute"));
       await loadCodexChat();
     } catch(error) {
       const notice=form.querySelector('[data-chat-notice]');if (notice) notice.textContent=error.message;
@@ -2285,7 +2314,7 @@ document.addEventListener('submit',async event => {
       await request('review-day-slack-settings',{enabled:fields.has('enabled'),workspace:fields.get('workspace'),channel:fields.get('channel'),
         startTime:fields.get('startTime'),endTime:fields.get('endTime')});
       await refresh(true);
-      toast('已保存 Slack 来源');
+      toast(uiCopy("ui.saved-slack-source"));
     } catch(error) { toast(error.message); }
     finally { if (button) button.disabled=false; }
     return;
@@ -2298,7 +2327,7 @@ document.addEventListener('submit',async event => {
       const saved=await request(kind,{repo:data.get('repo')});
       form.elements.repo.value=saved.repo;
       await refresh(true);
-      toast('已保存备份地址');
+      toast(uiCopy("ui.backup-repository-saved"));
       return;
     }
     if (kind==='config-backup-save') {
@@ -2306,14 +2335,14 @@ document.addEventListener('submit',async event => {
       const result=await request(kind,{file,destination:form.dataset.destination});
       if (drawer.contains(form)) drawer.close();
       await refresh(true);
-      toast(translate(result.changed?'已备份到 GitHub':'GitHub 备份已是最新')+' · '+result.repo);
+      toast(translate(result.changed?uiCopy("ui.backed-up-to-github"):uiCopy("ui.github-backup-is-up-to-date"))+' · '+result.repo);
       return;
     }
     if (kind==='config-preview') {
       const file=data.get('preset');
-      if (file.size>256000) throw Error('配置文件过大');
+      if (file.size>256000) throw Error(uiCopy("ui.the-configuration-file-is-too-large"));
       let payload;
-      try { payload=JSON.parse(await file.text()); } catch { throw Error('配置文件的内容或格式无效'); }
+      try { payload=JSON.parse(await file.text()); } catch { throw Error(uiCopy("ui.the-configuration-file-contains-invalid-data")); }
       const preview=await request(kind,payload);
       if (drawer.open && drawer.contains(form)) configurationChoices({format:payload.format,version:payload.version,...preview},true,file.name);
       return;
@@ -2330,7 +2359,7 @@ document.addEventListener('submit',async event => {
       configFile=undefined;
       drawer.close();
       await refresh(true);
-      toast(result.modelAvailable===false && selected.version===1?'已导入共享配置，保留本机模型设置':'已导入共享配置');
+      toast(result.modelAvailable===false && selected.version===1?uiCopy("ui.configuration-imported-your-model-settings-were-kept"):uiCopy("ui.shared-configuration-imported"));
       return;
     }
     if (kind==='reviewer-comments') {
@@ -2356,7 +2385,7 @@ document.addEventListener('submit',async event => {
         form.elements.note.value='';
         const result=form.querySelector('[data-comment-result]');
         result.hidden=false;
-        result.textContent=translate(updated?'已更新 GitHub 评论并记录反馈':'已记录反馈');
+        result.textContent=translate(updated?uiCopy("ui.updated-github-comment-and-saved-feedback"):uiCopy("ui.feedback-recorded"));
       } finally {
         delete form.dataset.saving;
         for (const control of buttons) control.disabled=false;
@@ -2368,32 +2397,32 @@ document.addEventListener('submit',async event => {
       await request(kind,{timezone:data.get('timezone'),startLocal:localTime('start'),endLocal:localTime('end'),
         wiki:data.get('wiki'),destination:data.get('destination'),repo:data.get('repo'),
         displayName:data.get('displayName'),autoReport:data.has('autoReport')});
-      toast('已保存时间窗口');
+      toast(uiCopy("ui.saved-review-window"));
     }
     if(kind==='ci-good-second-settings') {await request(kind,Object.fromEntries(data));drawer.close();}
     if (kind==='ci-jira-settings') {
       await request(kind,Object.fromEntries(data));
       drawer.close();
-      toast('已保存 Jira 目标');
+      toast(uiCopy("ui.saved-jira-destination"));
     }
     if (kind==='track') {
       const urgent=button.value==='urgent';
       await request('track',{pr:data.get('pr'),urgent,repo:selectedProject});
       leaveLinkedSearch();
-      trackOpen=false; filter='all'; persistPreference({filter}); toast(urgent?(state.trackingPaused?'已开始审查此 PR，结果仅保存到工作台':'已优先入队 · 免额度'):'已加入队列');
+      trackOpen=false; filter='all'; persistPreference({filter}); toast(urgent?(state.trackingPaused?uiCopy("ui.started-reviewing-this-pr-results-stay-in-the-workspace"):uiCopy("ui.added-to-the-priority-queue-without-a-quota-charge")):uiCopy("ui.added-to-queue"));
     }
     if (kind==='connection') {
       await request('connection-save',{app:id,...Object.fromEntries(data)});
-      drawer.close();toast('已保存，本机服务正在重连');
+      drawer.close();toast(uiCopy("ui.saved-reconnecting-the-local-service"));
     }
     if (kind==='project') {
       await request('project-save',{repo:data.get('repo'),days:data.get('days'),review:data.has('review'),author:data.has('author')});
-      drawer.close(); toast('已保存项目配置');
+      drawer.close(); toast(uiCopy("ui.project-saved"));
     }
     if (kind==='identity') {
       const words=name=>String(data.get(name)||'').split(/[\s,]+/).filter(Boolean);
       await request('identity-save',{id,github:words('github'),slack:words('slack'),aliases:nameLines(data.get('aliases'))});
-      drawer.close(); toast('已保存身份映射');
+      drawer.close(); toast(uiCopy("ui.identity-mapping-saved"));
     }
     if (kind==='settings') {
       await saveSettings(form,[...settingsNames]);
@@ -2401,11 +2430,11 @@ document.addEventListener('submit',async event => {
     }
     if (kind==='human-comment-confirm') {
       await request(kind,{url:data.get('url')});
-      toast('已确认是你的评论');
+      toast(uiCopy("ui.confirmed-as-your-comment"));
     }
     if (kind==='rule') {
       await request('rule-save',{id,category:data.get('category'),text:data.get('text')});
-      drawer.close(); toast('已保存画像规则');
+      drawer.close(); toast(uiCopy("ui.profile-rule-saved"));
     }
     if (kind==='draft') {
       const draft = state.drafts[id];
@@ -2414,13 +2443,13 @@ document.addEventListener('submit',async event => {
       const changed = JSON.stringify(edited)!==JSON.stringify({summary:draft.summary,comments:draft.comments});
       if (verdict==='save') {
         await request('draft-save',{id,version,edited});
-        toast('草稿已保存');
+        toast(uiCopy("ui.draft-saved"));
       } else if (verdict==='publish' || verdict==='continue') {
         await request('publish',{id,version,edited:verdict==='publish'?edited:null});
-        toast(draft.approve?'已在 GitHub 批准':draft.resolutions?.length && !edited.summary && !edited.comments.length?'已核对 GitHub 审查讨论':'已发布到 GitHub');
+        toast(draft.approve?uiCopy("ui.approved-on-github"):draft.resolutions?.length && !edited.summary && !edited.comments.length?uiCopy("ui.checked-github-review-threads"):uiCopy("ui.published-to-github"));
       } else {
         await request('feedback',{id,version,verdict,note:data.get('note'),after:changed?edited:null});
-        toast('已记录反馈');
+        toast(uiCopy("ui.feedback-recorded"));
       }
     }
     await refresh(true);

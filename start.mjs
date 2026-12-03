@@ -1,3 +1,4 @@
+import {addToolPaths} from './connection-tools.mjs';
 import { access } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
@@ -15,6 +16,7 @@ try {
 } catch (error) {
   if (error.code!=='ENOENT') throw error;
 }
+if(process.env.REVIEWER_MODE!=='admin') addToolPaths(state);
 process.env.REVIEWER_STATE=state;
 process.env.REVIEWER_CONFIG=config;
 if(process.env.REVIEWER_STORAGE==='mongodb') {

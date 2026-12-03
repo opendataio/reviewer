@@ -1,3 +1,5 @@
+import {messages as shellCopy} from './public/locale-zh.js';
+import {connectionInstallers,installConnectionTool,installedToolPaths,addToolPaths} from './connection-tools.mjs';
 import {reviewProviderCapabilities,reviewProviderIds} from './model.mjs';
 import {goodSecondParent,saveGoodSecondParent} from './ci-good-second.mjs';
 import {taskAgentCapabilities} from './task-agents.mjs';
@@ -8,7 +10,7 @@ import { watchStorage } from './storage-recovery.mjs';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { randomBytes, createHash } from 'node:crypto';
-import { get, list, put, record, del, log, settings, time, storage, storageFailure, storageTarget,
+import { get, list, put, record, del, log, settings, time, storage, storageFailure, storageTarget, stateDir,
   adminMode, trackingPaused, refreshAdminStorage, sharedRuntime,mongoControl,storageRecords,saveRetention,deleteStorageRecords,sweepRetention } from './store.mjs';
 import { status, poll, nextReview, startPausedManualReview, nextReviewMaintenance, activeReviews, enqueueManual, regenerate, publish, saveDraft, saveFeedback, confirmHumanComment, learningProposalVisible, learn, onSlack } from './review.mjs';
 import { actorIgnored, cleanVipNames, saveIdentity, removeIdentity, recentSlackProfiles, refreshSlackProfiles } from './identity.mjs';
@@ -57,7 +59,9 @@ const background = (task, ...args) => void runBackground(task.name, () => {
     .replace(/\b(?:gh[pousr]_|github_pat_|xox[abprs]-|sk-)[\w-]+/g,'[redacted]');
   console.error('Reviewer background job failed:',name,message);
 });
+if (!adminMode) addToolPaths(stateDir);
 const assets = { '/': ['index.html','text/html'], '/style.css': ['style.css','text/css'], '/app.js': ['app.js','text/javascript'], '/i18n.js': ['i18n.js','text/javascript'] };
+for (const locale of ['zh','en']) assets['/locale-'+locale+'.js']=['locale-'+locale+'.js','text/javascript'];
 assets['/review-day-charts.js']=['review-day-charts.js','text/javascript'];
 assets['/pr-filter.js']=['pr-filter.js','text/javascript'];
 const send = (res, code, value) => {
@@ -87,7 +91,7 @@ async function body(req, limit=32000) {
 }
 if (!adminMode && !trackingPaused()) backfillReviewHistory();
 function connectionState() {
-  return {slackConfigured,slackStatus,slackBridgeConfigured,
+  return {installable:connectionInstallers(),installedTools:installedToolPaths(stateDir),slackConfigured,slackStatus,slackBridgeConfigured,
     buildkiteConfigured:Boolean(process.env.BUILDKITE_API_TOKEN),slackMembers:process.env.SLACK_USER_IDS || '',
     doubao:Boolean(runtime.doubaoEndpoint && process.env.ARK_API_KEY && process.env.ARK_MODEL)};
 }
@@ -150,7 +154,7 @@ function snapshot(deployments) {
     profile: list('profile'), proposals: list('proposal').filter(learningProposalVisible),
     humanComments: list('humanComment').map(({id,url,at})=>({id,url,at})),
     activity: list('activity').slice(0,35), feedback: list('feedback').slice(0,30),
-    connections: {...(worker?.connections ?? connectionState()),slackBridgeRuns:list('slackBridgeRun')} };
+    connections: {...(adminMode?(worker?.connections ?? {slackStatus:{connected:false},installable:[]}):connectionState()),slackBridgeRuns:list('slackBridgeRun')} };
 }
 async function requestReviewDayReport(manual=false) {
   const window=reviewDayWindow();
@@ -340,6 +344,7 @@ async function route(action, input, fromAdmin=false) {
     return;
   }
   if (action==='review-history') {changeReviewHistory(input);return;}
+  if (action === 'connection-install') return installConnectionTool(stateDir,input.id);
   if (action === 'connection-save') {
     await saveConnection(input.app,input);
     log('已保存应用连接设置');
@@ -541,7 +546,8 @@ async function handleRequest(req, res, remote) {
     try {
       const buffer = await readFile(new URL('public/' + asset[0], import.meta.url));
       res.writeHead(200, { 'Content-Type': asset[1] + '; charset=utf-8' });
-      return res.end(buffer);
+      const page = url.pathname==='/' ? buffer.toString('utf8').replace(/\{\{([\w.-]+)\}\}/g,(_,key)=>shellCopy[key]) : buffer;
+      return res.end(page);
     } catch { return send(res, 404, { error: '页面尚未安装' }); }
   }
   if (req.method !== 'POST' || !url.pathname.startsWith('/api/') ||

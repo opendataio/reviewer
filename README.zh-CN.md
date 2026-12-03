@@ -227,6 +227,12 @@ REVIEWER_TEST_CHROME=/path/to/chrome npm run test:cloud:browser
 
 “我的 PR”提供 **Review now**，结果仅保存在 Reviewer，不自我批准、不向 GitHub 发布审查评论。管理员端从 MongoDB 读取历史，并通过 MongoDB 把操作交给执行器，无需安装 GitHub 或模型 CLI。旧版本已删除的活动无法恢复，新活动会独立于全局最近事件保存。
 
+### 应用连接
+
+在 **连接与设置 → 应用连接** 查看执行器的工具。在 Worker 安装按钮使用执行器上的 npm，将 Codex、Claude Code、豆包 CLI 或 WorkBuddy Code 的官方软件包安装到执行器自己的状态目录。安装后可在连接指南查看登录命令。管理员端通过 MongoDB 读取执行器状态并下发安装请求。
+
+界面文案维护在 `public/locale-zh.js` 和 `public/locale-en.js`。新增文案请使用共享消息键，并维护两种语言。历史状态消息仍使用兼容翻译表。
+
 ### 选择 PR 审查工具
 
 在 **连接与设置** 的 **模型提供方** 选择 Codex、Claude Code、豆包火山方舟或 WorkBuddy Code，为 PR 审查和修复建议提供模型。Claude Code 和 WorkBuddy Code 使用各自配置的模型，审查时禁用内置工具与 MCP。请先在 worker 安装对应 CLI 并登录。豆包的 PR 审查沿用火山方舟连接，AI 任务使用豆包 CLI。

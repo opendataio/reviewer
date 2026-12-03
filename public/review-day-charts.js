@@ -1,6 +1,7 @@
+import {uiCopy} from './i18n.js';
 const hour = 3600000;
-export const seriesNames={merged:'全部合并',myMerges:'我本人合并',reviewed:'已审查',approved:'全部批准',myApprovals:'我本人批准',
-  slackShared:'Slack 收录',slackReviewed:'Slack 已审查',slackMerged:'Slack 已合并'};
+export const seriesNames={merged:uiCopy("ui.all-merges"),myMerges:uiCopy("ui.my-merges"),reviewed:uiCopy("ui.reviewed"),approved:uiCopy("ui.all-approvals"),myApprovals:uiCopy("ui.my-approvals"),
+  slackShared:uiCopy("ui.shared-on-slack"),slackReviewed:uiCopy("ui.reviewed-2"),slackMerged:uiCopy("ui.merged-2")};
 
 export function hourlyReviewDay(rows,window,login,now=Date.now()) {
   const start=Date.parse(window.windowStart),end=Date.parse(window.windowEnd);

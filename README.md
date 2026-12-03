@@ -225,6 +225,12 @@ Every PR list provides details with paginated, PR-specific activity and current-
 
 My PRs also provides **Review now**. Its findings stay private in Reviewer, without approving your own PR or posting review comments. Administrator pages read the shared history from MongoDB and send operational requests through MongoDB to the worker. They require no GitHub or model CLI installation. Activity already removed by older versions cannot be recovered; new PR activity is retained independently from the recent global feed.
 
+### App connections
+
+Open **Connections & settings → App connections** to check the worker’s tools. **Install on worker** installs the official Codex, Claude Code, Doubao or WorkBuddy Code npm package in the worker’s own state directory. It requires npm on the worker. Reopen the connection guide for the login command. The administrator reads the worker’s status and queues installation through MongoDB.
+
+UI copy is maintained in `public/locale-en.js` and `public/locale-zh.js`. Use a shared message key when adding an interface label, and add its value in both languages. Historical status messages still use the compatibility translation table.
+
 ### Choosing a review agent
 
 In **Connections & settings**, choose Codex, Claude Code, Doubao via Volcano Ark, or WorkBuddy Code as the provider for PR reviews and repair suggestions. Claude Code and WorkBuddy use their configured model and run without built-in tools or configured MCP servers for review. Install and authenticate the respective CLI on the worker. Doubao uses the existing Ark connection for structured review and Doubao CLI for interactive tasks.

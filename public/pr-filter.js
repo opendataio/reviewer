@@ -1,5 +1,6 @@
-const qualifiers={repo:'仓库',author:'作者',reviewer:'审查者',assignee:'负责人',base:'目标分支',label:'标签',
-  is:'PR 状态',status:'Reviewer 状态',ci:'CI',merge:'合并状态',source:'来源',recommendation:'建议',result:'审查结果'};
+import {uiCopy} from './i18n.js';
+const qualifiers={repo:uiCopy("ui.repository"),author:uiCopy("ui.author"),reviewer:uiCopy("ui.reviewer"),assignee:uiCopy("ui.assignee"),base:uiCopy("ui.base-branch"),label:uiCopy("ui.label-5"),
+  is:uiCopy("ui.pr-state"),status:uiCopy("ui.reviewer-status"),ci:'CI',merge:uiCopy("ui.merge-status"),source:uiCopy("ui.source"),recommendation:uiCopy("ui.recommendation"),result:uiCopy("ui.review-outcome")};
 const commonlyUsed={is:['open','closed','merged','draft','approved','conflict','mergeable','running','quota-free','auto-merge-suggested','auto-merge-enabled'],
   ci:['passed','failed','pending','none','unknown'],merge:['clear','conflicting','unknown'],
   source:['github','slack','manual','assigned']};

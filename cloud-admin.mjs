@@ -8,6 +8,7 @@ import {databaseController, validateMongoURI} from './cloud-runtime.mjs';
 const assets=new Map([
   ['/admin/',['cloud-admin.html','text/html; charset=utf-8']],
   ['/admin/app.js',['cloud-admin.js','text/javascript; charset=utf-8']],
+  ...['zh','en'].map(locale=>['/admin/locale-'+locale+'.js',['locale-'+locale+'.js','text/javascript; charset=utf-8']]),
   ['/admin/style.css',['cloud-admin.css','text/css; charset=utf-8']],
   ['/admin/manifest.webmanifest',['cloud-admin.webmanifest','application/manifest+json']],
   ['/admin/icon-192.png',['cloud-admin-192.png','image/png']],

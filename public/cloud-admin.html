@@ -6,42 +6,42 @@
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#142725">
   <link rel="manifest" href="/admin/manifest.webmanifest">
-  <title>Reviewer · Cloud administrator</title>
+  <title></title>
   <link rel="stylesheet" href="/admin/style.css">
   <script type="module" src="/admin/app.js"></script>
 </head>
 <body>
-  <header class="masthead"><a class="brand" href="/admin/">✓ <span>Reviewer</span></a><button type="button" id="language" aria-label="切换中文">中文</button></header>
+  <header class="masthead"><a class="brand" href="/admin/">✓ <span>Reviewer</span></a><button type="button" id="language" ></button></header>
   <main>
-    <p class="eyebrow" data-copy="eyebrow">Cloud administrator</p>
-    <h1 id="title">Sign in to your workspace</h1>
-    <p class="intro" id="intro">Manage Reviewer from your computer or phone.</p>
+    <p class="eyebrow" data-copy="eyebrow"></p>
+    <h1 id="title"></h1>
+    <p class="intro" id="intro"></p>
     <section class="card" aria-live="polite">
-      <p id="loading" data-copy="loading">Loading…</p>
+      <p id="loading" data-copy="loading"></p>
       <form id="login" hidden>
-        <label for="username" data-copy="username">Username</label>
+        <label for="username" data-copy="username"></label>
         <input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="100">
-        <label for="password" data-copy="password">Password</label>
+        <label for="password" data-copy="password"></label>
         <input id="password" name="password" type="password" autocomplete="current-password" required maxlength="1024">
-        <button type="submit" class="primary" data-copy="signIn">Sign in</button>
+        <button type="submit" class="primary" data-copy="signIn"></button>
       </form>
       <div id="database" hidden>
-        <div class="account"><span id="account"></span><button type="button" id="logout" data-copy="signOut">Sign out</button></div>
+        <div class="account"><span id="account"></span><button type="button" id="logout" data-copy="signOut"></button></div>
         <div class="connection"><span id="indicator" class="indicator"></span><strong id="connection"></strong></div>
-        <p class="muted" data-copy="databaseHelp">Connect to the same MongoDB database as your execution service. It continues to run reviews and GitHub actions.</p>
+        <p class="muted" data-copy="databaseHelp"></p>
         <form id="database-form">
-          <label for="uri" data-copy="connectionString">MongoDB connection string</label>
+          <label for="uri" data-copy="connectionString"></label>
           <input id="uri" name="uri" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="4096" placeholder="mongodb+srv://…">
-          <label class="checkbox"><input type="checkbox" id="show-uri"><span data-copy="showConnection">Show connection string</span></label>
-          <p class="muted" id="saved-help" hidden data-copy="savedHelp">A connection is saved. Leave this field empty to reconnect, or enter a new connection to replace it.</p>
-          <p class="muted" data-copy="secretHelp">The server encrypts this connection with its deployment key. The saved credentials are never sent back to this browser.</p>
-          <button type="submit" class="primary" id="connect" data-copy="connect">Test and save connection</button>
+          <label class="checkbox"><input type="checkbox" id="show-uri"><span data-copy="showConnection"></span></label>
+          <p class="muted" id="saved-help" hidden data-copy="savedHelp"></p>
+          <p class="muted" data-copy="secretHelp"></p>
+          <button type="submit" class="primary" id="connect" data-copy="connect"></button>
         </form>
-        <a class="workspace" href="/" id="workspace" hidden data-copy="openWorkspace">Open workspace →</a>
+        <a class="workspace" href="/" id="workspace" hidden data-copy="openWorkspace"></a>
       </div>
       <p id="message" role="status" hidden></p>
     </section>
-    <p class="footer" data-copy="footer">This console sends requests through MongoDB. Your execution service handles the work.</p>
+    <p class="footer" data-copy="footer"></p>
   </main>
 </body>
 </html>
