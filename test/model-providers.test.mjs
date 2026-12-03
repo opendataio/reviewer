@@ -87,3 +87,50 @@ process.stdin.on('end',()=>{
     await rm(state,{recursive:true,force:true});
   }
 });
+
+test('Doubao review uses the CLI account catalog and rejects ACP tool access',async()=>{
+  const directory=await mkdtemp(join(tmpdir(),'reviewer-doubao-test-'));
+  try {
+    const bin=join(directory,'doubao');
+    await writeFile(bin,`#!${process.execPath}
+const assert=require('node:assert/strict');
+const args=process.argv.slice(2);
+function emit(value) {console.log(JSON.stringify(value));}
+if (args[0]==='model') {
+  assert.deepEqual(args,['model','list','--json']);
+  emit({is_error:false,result:{models:[{id:'test-model',name:'Test',efforts:['none','high'],default_effort:'high'}]}});
+  return;
+}
+assert.deepEqual(args.slice(0,4),['acp','serve','--permission-mode','plan']);
+assert.equal(args[args.indexOf('--model')+1],'test-model');
+assert.equal(args[args.indexOf('--effort')+1],'high');
+require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+  const {id,method,params}=JSON.parse(line);
+  if(method==='initialize') emit({id,result:{protocolVersion:1}});
+  if(method==='session/new') {
+    assert.deepEqual(params.mcpServers,[]);
+    emit({id,result:{sessionId:'fixture',modes:{currentModeId:'plan'}}});
+  }
+  if(method==='session/prompt') {
+    if (params.prompt[0].text==='tool attempt') {
+      emit({id:91,method:'session/request_permission',params:{}});
+      return;
+    }
+    emit({method:'session/update',params:{sessionId:'fixture',update:{
+      sessionUpdate:'agent_message_chunk',content:{type:'text',text:'{"summary":"OK"}'},
+    }}});
+    emit({id,result:{stopReason:'end_turn'}});
+  }
+});
+`,{mode:0o700});
+    const {doubaoCatalog,doubaoReview}=await import('../doubao-review.mjs');
+    assert.deepEqual(await doubaoCatalog(bin),[
+      {id:'test-model',name:'Test',efforts:['none','high'],defaultEffort:'high'},
+    ]);
+    const choice={model:'test-model',effort:'high'};
+    assert.equal(await doubaoReview(directory,'normal review',choice,bin),'{"summary":"OK"}');
+    await assert.rejects(doubaoReview(directory,'tool attempt',choice,bin),/doubaoReviewToolRequest/);
+  } finally {
+    await rm(directory,{recursive:true,force:true});
+  }
+});

@@ -315,7 +315,7 @@ async function route(action, input, fromAdmin=false) {
       } else if (explicitEffort && !choice.efforts.length) throw Error('reviewEffortUnavailable');
     }
     if (updatingProviderModel) {
-      if (!['workbuddy','claude'].includes(change.provider)) throw Error('reviewModelUnavailable');
+      if (!['workbuddy','claude','doubao-cli'].includes(change.provider)) throw Error('reviewModelUnavailable');
       const capability=reviewProviderCapabilities().find(item=>item.id===change.provider);
       const previous=change.reviewModelPreferences[change.provider] || {};
       const selected=Object.hasOwn(input,'reviewModel')?input.reviewModel:previous.model || '';
@@ -378,7 +378,11 @@ async function route(action, input, fromAdmin=false) {
     void refreshReviewCatalogs();
     return {...result,status:await refreshToolAuth(input.id,true)};
   }
-  if (action === 'connection-check') return {status:await refreshToolAuth(input.id,true)};
+  if (action === 'connection-check') {
+    const status=await refreshToolAuth(input.id,true);
+    if (input.id==='doubao' && status==='ready') await refreshReviewCatalogs();
+    return {status};
+  }
   if (action === 'connection-login') return openConnectionLogin(stateDir,input.id);
   if (action === 'connection-save') {
     await saveConnection(input.app,input);

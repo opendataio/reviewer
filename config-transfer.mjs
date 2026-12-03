@@ -1,3 +1,4 @@
+import {doubaoEfforts} from './doubao-review.mjs';
 import {modelIdPattern,cliEfforts} from './provider-models.mjs';
 import {reviewProviderIds} from './model.mjs';
 import {validPolicy,policyFor} from './retention-policy.mjs';
@@ -87,9 +88,10 @@ function checkedConfiguration(file) {
     if(input.reviewModelPreferences!==undefined) {
       if (!object(input.reviewModelPreferences)) invalid();
       for (const [id,entry] of Object.entries(input.reviewModelPreferences)) {
-        if (!Object.hasOwn(cliEfforts,id) || !object(entry) || Object.keys(entry).length!==2 ||
+        const efforts=id==='doubao-cli'?doubaoEfforts:Object.hasOwn(cliEfforts,id)?cliEfforts[id]:null;
+        if (!efforts || !object(entry) || Object.keys(entry).length!==2 ||
             typeof entry.model!=='string' || (entry.model!=='' && !modelIdPattern.test(entry.model)) ||
-            typeof entry.effort!=='string' || (entry.effort!=='' && (!entry.model || !cliEfforts[id].includes(entry.effort)))) invalid();
+            typeof entry.effort!=='string' || (entry.effort!=='' && (!entry.model || !efforts.includes(entry.effort)))) invalid();
       }
       changes.reviewModelPreferences=input.reviewModelPreferences;
     }

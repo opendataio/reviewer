@@ -759,7 +759,7 @@ function activity() {
       ${item.commentUrl && item.after?`<blockquote data-no-translate>${escape(item.after.summary || item.after.comments?.[0]?.body)}</blockquote>`:''}</div></li>`).join('') || `<li>${uiCopy("ui.no-feedback")}</li>`}</ol></section>`;
 }
 const check = (name,nameText,value) => `<label class="check"><input type="checkbox" name="${name}" ${value?'checked':''}> ${nameText}</label>`;
-const effortNames={minimal:uiCopy("settings.model.minimal"),low:uiCopy("ui.low"),medium:uiCopy("ui.medium-2"),high:uiCopy("ui.high"),xhigh:uiCopy("ui.extra-high"),max:uiCopy("ui.max"),ultra:uiCopy("ui.ultra")};
+const effortNames={none:uiCopy("settings.model.none"),minimal:uiCopy("settings.model.minimal"),low:uiCopy("ui.low"),medium:uiCopy("ui.medium-2"),high:uiCopy("ui.high"),xhigh:uiCopy("ui.extra-high"),max:uiCopy("ui.max"),ultra:uiCopy("ui.ultra")};
 const effortOptions=(model,selected)=>model.efforts.map(effort=>
   `<option value="${escape(effort)}" ${effort===selected?'selected':''}>${effortNames[effort] || escape(effort)}</option>`).join('');
 const connectionToolIds={GitHub:'github',Codex:'codex','Claude Code':'claude',Doubao:'doubao',WorkBuddy:'workbuddy','Jira CLI':'jira','Buildkite CLI':'buildkite'};
@@ -785,6 +785,7 @@ function reviewProviders() {
   return state.reviewProviders ?? [
     {id:'codex',label:'Codex',available:true},
     {id:'claude',label:'Claude Code',available:false},
+    {id:'doubao-cli',label:uiCopy('settings.model.doubaoCli'),available:false},
     {id:'doubao',label:'Doubao · Volcano Ark',available:state.connections.doubao},
     {id:'workbuddy',label:'WorkBuddy Code',available:false},
   ];
@@ -871,7 +872,7 @@ function settingsPage() {
       return `<li><code>${escape(value)}</code> · ${status}</li>`;
     }).join('')}</ul>`:''}
     <label>${uiCopy("ui.publishing-mode")}<select name="mode"><option value="draft" ${config.mode==='draft'?'selected':''}>${uiCopy("ui.draft-for-me-to-publish")}</option><option value="auto" ${config.mode==='auto'?'selected':''}>${uiCopy("ui.automatically-comment-or-approve")}</option></select></label>
-    <label>${uiCopy("ui.model-provider")}<select name="provider">${providers.map(agent=>`<option value="${escape(agent.id)}" ${config.provider===agent.id?'selected':''} ${!agent.available && config.provider!==agent.id?'disabled':''}>${agent.id==='doubao'?uiCopy('ui.doubao-volcano-ark'):escape(agent.label)}${agent.available?'':' · '+uiCopy(agent.id==='doubao'?'settings.model.arkUnavailable':'settings.model.cliUnavailable')}</option>`).join('')}</select></label>
+    <label>${uiCopy("ui.model-provider")}<select name="provider">${providers.map(agent=>`<option value="${escape(agent.id)}" ${config.provider===agent.id?'selected':''} ${!agent.available && config.provider!==agent.id?'disabled':''}>${agent.id==='doubao'?uiCopy('ui.doubao-volcano-ark'):agent.id==='doubao-cli'?uiCopy('settings.model.doubaoCli'):escape(agent.label)}${agent.available?'':' · '+uiCopy(agent.id==='doubao'?'settings.model.arkUnavailable':'settings.model.cliUnavailable')}</option>`).join('')}</select></label>
     <div class="form" data-provider-model-fields>${providerModelFields()}</div>
     <label>${uiCopy("ui.my-prs")}
     <select name="authorMode">${[['observe',uiCopy("ui.observe-and-let-me-choose-actions")],['labels',uiCopy("ui.apply-labels-automatically")],['auto',uiCopy("ui.rebase-fix-label-and-reply-automatically")]].map(([key,label])=>`<option value="${key}" ${config.authorMode===key?'selected':''}>${label}</option>`).join('')}</select></label>
