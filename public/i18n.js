@@ -317,6 +317,7 @@ const phrases = {
   '自动接收明确 @ 你的请求，也可以手动指定 PR。':'Automatically accept explicit mentions or add a PR yourself.',
   '指定 PR':'Add a PR','PR 链接或编号':'PR URL or reference','立即审查':'Review now','立即复审':'Review again now',
   '立即审查 · 免额度':'Review now · No quota charge','手动优先 · 免额度':'Manual priority · No quota charge',
+  '已开始审查此 PR，结果仅保存到工作台':'Started reviewing this PR. Results stay in the workspace.',
   '手动立即审查':'Manual priority review','已优先入队 · 免额度':'Added to the priority queue without a quota charge',
   '多人被 @ 且近期已有审查，等待再次 @':'Group mention with a recent review. Waiting for another mention.',
   '手动优先审查已入队 · 免额度':'Manual priority review queued without a quota charge','手动审查已入队':'Manual review queued',

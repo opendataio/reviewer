@@ -530,7 +530,7 @@ function queue() {
       <div class="pr-meta">${escape(label(pr))}${pr.author ? ' · @'+escape(pr.author):''}</div></td>
       <td>${retryAt || deferred.has(pr.id) || positions.has(pr.id)?`<span class="chip queued">${retryAt?filters.retrying:deferred.has(pr.id)?filters.deferred:'等待自动审查'}</span>`:chip(job?job.stage==='publish'?'publishing':'reviewing':pr.phase)}${prStatusMarkup(pr)}
       ${job?`<div class="pr-meta">开始于 ${when(job.startedAt)}</div>`:retryAt?`<div class="description">最早重试时间 · ${when(retryAt)}</div>`:pr.phase==='oversize'?`<div class="pr-meta">${pr.reviewScope?.lines ?? pr.changedLines} / ${state.config.autoReviewMaxLines} 行</div>`:''}</td><td>${escape(signal?.label || '—')}${slackSignal && slackSignal!==signal?`<div class="description">${escape(slackSignal.label)}</div>`:''}${slackRequestSource(slackSignal)}${quotaFree.has(pr.id)?`<div class="description">${priority}</div>`:''}</td><td>${when(pr.updated)}</td>
-      <td><div class="row-actions">${action(hasDraft ? '查看草稿':'详情','detail',pr.id,'ghost')}${!job && ['queued','oversize','manualReview'].includes(pr.phase) && !state.manualPriority.includes(pr.id)?action('立即审查','generate-urgent',pr.id,'ghost'):''}${!['closed','merged','ignored','own','filtered','old'].includes(pr.phase) ? action(pr.paused?'恢复':'暂停','pause',pr.id) : ''}</div></td></tr>`;
+      <td><div class="row-actions">${action(hasDraft ? '查看草稿':'详情','detail',pr.id,'ghost')}${!job && ['queued','oversize','manualReview'].includes(pr.phase) && (state.trackingPaused || !state.manualPriority.includes(pr.id))?action('立即审查','generate-urgent',pr.id,'ghost'):''}${!['closed','merged','ignored','own','filtered','old'].includes(pr.phase) ? action(pr.paused?'恢复':'暂停','pause',pr.id) : ''}</div></td></tr>`;
   }).join('');
   const {status, config} = state;
   const reviewMode=state.trackingPaused?'已暂停所有自动跟进':!config.scan?'后台跟进已暂停':config.reviewMode==='paused'?'审查已暂停，继续接收入队':'自动审查已开启';
@@ -1998,7 +1998,7 @@ document.addEventListener('click', async event => {
     }
     if (name==='generate' || name==='generate-urgent') {
       const urgent=name==='generate-urgent';
-      await request('generate',{id,urgent}); toast(urgent?'已优先入队 · 免额度':'已加入审查队列');
+      await request('generate',{id,urgent}); toast(urgent?(state.trackingPaused?'已开始审查此 PR，结果仅保存到工作台':'已优先入队 · 免额度'):'已加入审查队列');
     }
     if (name==='delete-rule' && confirmUI('删除这条画像规则？')) await request('rule-delete',{id});
     if (name==='accept' || name==='reject') await request('proposal',{id,accept:name==='accept'});
@@ -2371,7 +2371,7 @@ document.addEventListener('submit',async event => {
       const urgent=button.value==='urgent';
       await request('track',{pr:data.get('pr'),urgent,repo:selectedProject});
       leaveLinkedSearch();
-      trackOpen=false; filter='all'; persistPreference({filter}); toast(urgent?'已优先入队 · 免额度':'已加入队列');
+      trackOpen=false; filter='all'; persistPreference({filter}); toast(urgent?(state.trackingPaused?'已开始审查此 PR，结果仅保存到工作台':'已优先入队 · 免额度'):'已加入队列');
     }
     if (kind==='connection') {
       await request('connection-save',{app:id,...Object.fromEntries(data)});

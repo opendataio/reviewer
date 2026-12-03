@@ -682,7 +682,7 @@ function blockerSummary(conflict, findings) {
   const text=sentences.join(' ');
   return acceptedText(text) ? text : sentences.slice(0,3).join(' ');
 }
-async function generate(pr,epoch) {
+async function generate(pr,epoch,manualWhilePaused=false) {
   const signal = newestTrigger(pr);
   const request = reviewRequest(pr);
   const adminReview=signal?.adminReview===true;
@@ -692,7 +692,7 @@ async function generate(pr,epoch) {
   if (head.head.sha!==pr.head || head.state!=='open' || head.draft || !processable(statusFor(pr))) return;
   const {size,files:scopedFiles}=await measureReviewScope(pr,head);
   const current=statusFor(pr);
-  if (trackingPaused() || current?.head!==pr.head || newestTrigger(current)?.id!==signal.id || !processable(current)) return;
+  if ((!manualWhilePaused && trackingPaused()) || current?.head!==pr.head || newestTrigger(current)?.id!==signal.id || !processable(current)) return;
   const sized={...current,...size,changedLines:size.changedLines ?? current.changedLines};
   if (!bypassReviewSize(sized) && !Number.isSafeInteger(sized.changedLines)) throw Error('GitHub 未返回改动行数');
   put('pr',pr.id,sized);
@@ -744,13 +744,13 @@ async function generate(pr,epoch) {
     const config=settings();
     return processable(current) && current.head===pr.head && newestTrigger(current)?.id===signal.id &&
       !outsideReviewScope(current,config.autoReviewMaxLines) && config.reviewEpoch===epoch &&
-      !trackingPaused() && (adminReview || (config.scan && config.reviewMode==='running')) ? current : null;
+      (manualWhilePaused || (!trackingPaused() && (adminReview || (config.scan && config.reviewMode==='running')))) ? current : null;
   };
   const allowedLines=lines(patches);
   if (!currentJob()) return;
   const mergeConflict=hasMergeConflict(head);
   const required=failures?.length ? await reviewRequiredFailures({...pr,baseRef:head.base.ref,baseSha:pr.baseTip || head.base.sha,
-    files:files.map(file=>file.filename)},failures,files,()=>Boolean(currentJob()) && settings().mode==='auto' && settings().scan && settings().reviewMode==='running') : [];
+    files:files.map(file=>file.filename)},failures,files,()=>!manualWhilePaused && !trackingPaused() && Boolean(currentJob()) && settings().mode==='auto' && settings().scan && settings().reviewMode==='running') : [];
   const blocker=blockerSummary(mergeConflict,required);
   context.pull.mergeConflict=mergeConflict;
   context.requiredFailures=required;
@@ -789,7 +789,7 @@ async function generate(pr,epoch) {
   put('pr', pr.id, { ...ready, phase: draft.state === 'draft' ? 'ready' : 'quiet',
     urgentReview:ready.urgentReview===true && draft.state==='draft' && opts.mode==='auto' });
   log(ciWait?'等待必需 CI，暂不发布评论':draft.state === 'draft' ? '草稿已生成' : '已审查，暂无可反馈的问题', pr.id);
-  if (draft.state==='draft' && opts.mode==='auto' && opts.reviewMode==='running' && opts.scan &&
+  if (!manualWhilePaused && !trackingPaused() && draft.state==='draft' && opts.mode==='auto' && opts.reviewMode==='running' && opts.scan &&
       settings().mode==='auto' && settings().reviewMode==='running' && settings().autoSince===opts.autoSince &&
       JSON.stringify(activeProfile)===JSON.stringify(profile())) {
     const pending={...draft,autoSince:opts.autoSince,autoAfter:0,autoAttempts:0};
@@ -863,7 +863,7 @@ async function runReviewJob(task,config) {
       await autoPublish(current);
     } else {
       if (!quotaExempt(task.pr)) pendingQuotaClaims.add(task.id);
-      await generate(task.pr,config.reviewEpoch);
+      await generate(task.pr,config.reviewEpoch,task.manualWhilePaused);
       del('retry',task.id);
       status.modelError='';
     }
@@ -883,6 +883,21 @@ async function runReviewJob(task,config) {
     status.busy=activeReviews()[0]?.id || '';
     setImmediate(()=>void nextReview());
   }
+}
+
+// Only the explicit request's PR may bypass the global pause. The scheduler
+// never picks up other queued work or publishes drafts through this path.
+export function startPausedManualReview(id) {
+  const config = settings();
+  if (runningReviews.has(id)) return;
+  const pr = get('pr', id);
+  const signal = newestTrigger(pr);
+  if (!processable(pr) || pr.phase !== 'queued' || signal?.kind !== 'manual' ||
+      !signal.urgent || signal.head !== pr.head || publishing.has(id))
+    throw Error('当前 PR 无法立即审查，请刷新状态');
+  if (!restReady()) throw Error('GitHub 请求暂受限制，请稍后再次点击立即审查');
+  if (runningReviews.size >= config.reviewConcurrency) throw Error('审查并发已满，请稍后重试');
+  void runReviewJob({id,stage:'review',pr,manualWhilePaused:true},config);
 }
 
 export async function nextReview() {

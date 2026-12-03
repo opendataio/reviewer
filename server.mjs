@@ -9,7 +9,7 @@ import { readFile } from 'node:fs/promises';
 import { randomBytes, createHash } from 'node:crypto';
 import { get, list, put, record, del, log, settings, time, storage, storageFailure, storageTarget,
   adminMode, trackingPaused, refreshAdminStorage, sharedRuntime,mongoControl,storageRecords,saveRetention,deleteStorageRecords,sweepRetention } from './store.mjs';
-import { status, poll, nextReview, nextReviewMaintenance, activeReviews, enqueueManual, regenerate, publish, saveDraft, saveFeedback, confirmHumanComment, learningProposalVisible, learn, onSlack } from './review.mjs';
+import { status, poll, nextReview, startPausedManualReview, nextReviewMaintenance, activeReviews, enqueueManual, regenerate, publish, saveDraft, saveFeedback, confirmHumanComment, learningProposalVisible, learn, onSlack } from './review.mjs';
 import { actorIgnored, cleanVipNames, saveIdentity, removeIdentity, recentSlackProfiles, refreshSlackProfiles } from './identity.mjs';
 import { checkedProject, projectAllowed } from './projects.mjs';
 import { authorStatus, authorAttention, authorFetchRetry, authorPatchStatus, authorPublishRetry, authorValidationStatus, pollAuthor, nextAuthor, pauseOwn, applyLabels, runAuthor } from './author.mjs';
@@ -267,8 +267,9 @@ async function route(action, input, fromAdmin=false) {
   }
   if (action === 'sync') { if (!settings().scan) throw Error('请先恢复后台跟进'); background(poll,true); return; }
   if (action === 'track') {
-    await enqueueManual(input.pr,input.urgent===true,input.repo,undefined,{adminReview:fromAdmin && input.urgent===true});
-    background(nextReview);
+    const id = await enqueueManual(input.pr,input.urgent===true,input.repo,undefined,{adminReview:fromAdmin && input.urgent===true});
+    if (id && input.urgent===true && trackingPaused()) startPausedManualReview(id);
+    else background(nextReview);
     return;
   }
   if (action === 'settings') {
@@ -472,7 +473,12 @@ async function route(action, input, fromAdmin=false) {
     if (!input.paused) background(poll,true);
     return;
   }
-  if (action === 'generate') { await regenerate(pr.id,input.urgent===true,fromAdmin); background(nextReview); return; }
+  if (action === 'generate') {
+    const id = await regenerate(pr.id,input.urgent===true,fromAdmin);
+    if (id && input.urgent===true && trackingPaused()) startPausedManualReview(id);
+    else background(nextReview);
+    return;
+  }
   if (action === 'draft-save') {await saveDraft(pr.id,input); return;}
   if (action === 'feedback') {
     if (get('draft', pr.id)?.version !== input.version) throw Error('草稿已更新，请重新打开');

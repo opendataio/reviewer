@@ -30,10 +30,11 @@ test('CI recovery bypasses unchanged conversation and exhausted quota, persists 
     await writeFile(join(state,'checks.json'),JSON.stringify([{name:'required',bucket:'pending',state:'PENDING'}]));
     await writeFile(join(state,'gh'),`#!${process.execPath}
 const fs=require('node:fs'),args=process.argv.slice(2);
-if(args[0]==='pr' && args[1]==='checks') console.log(fs.readFileSync(${JSON.stringify(join(state,'checks.json'))},'utf8'));
+if(args[0]==='pr' && args[1]==='view') console.log(JSON.stringify({headRefOid:'head',statusCheckRollup:[]}));
+else if(args[0]==='pr' && args[1]==='checks') console.log(fs.readFileSync(${JSON.stringify(join(state,'checks.json'))},'utf8'));
 else if(args.includes('user')) console.log(JSON.stringify({login:'reviewer'}));
 else if(args.includes('repos/example/project/pulls/42')) console.log(JSON.stringify({state:'open',draft:false,head:{sha:'head'},
-  user:{login:'author'},base:{ref:'main'},additions:1,deletions:0,labels:[]}));
+  user:{login:'author'},base:{ref:'main'},changed_files:1,additions:1,deletions:0,labels:[]}));
 else if(args.includes('repos/example/project/pulls/42/files?per_page=100')) console.log(JSON.stringify([[{filename:'change.js',patch:'@@ -0,0 +1 @@\\n+newCode();'}]]));
 else if(args.includes('--paginate')) console.log('[[]]');
 else if(args.includes('repos/example/project/pulls/42/reviews')) {
@@ -41,11 +42,15 @@ else if(args.includes('repos/example/project/pulls/42/reviews')) {
  console.log(JSON.stringify({state:'APPROVED',commit_id:'head',html_url:'https://github.com/example/project/pull/42#pullrequestreview-1'}));
 } else console.log('{}');
 `,{mode:0o700});
+    await writeFile(join(state,'codex'),`#!${process.execPath}
+process.stdin.resume();
+process.stdin.on('end',()=>console.log(JSON.stringify({decision:'hold',reason:'Check this path.',summary:'Could you cover the empty input case?',comments:[]})));
+`,{mode:0o700});
     await run(process.execPath,['--input-type=module','-e',`
       import assert from 'node:assert/strict';
       import {writeFileSync,existsSync,readFileSync} from 'node:fs';
-      import {put,get,settings} from './store.mjs';
-      import {resumeCIReview,publish,status} from './review.mjs';
+      import {put,get,settings,trackingPaused} from './store.mjs';
+      import {resumeCIReview,publish,status,activeReviews,nextReview,startPausedManualReview} from './review.mjs';
       import {quota,quotaExempt} from './review-policy.mjs';
       status.login='reviewer';
       const id='example/project#42';
@@ -81,6 +86,23 @@ else if(args.includes('repos/example/project/pulls/42/reviews')) {
       put('draft',id,{...draft,state:'draft',approve:true,summary:'',version:'approval-ready'});
       await publish(id,'approval-ready',null);
       assert.equal(get('draft',id).state,'approved');
+      assert.equal(readFileSync(process.env.REVIEWER_STATE+'/writes','utf8').trim(),'review');
+      const selected={...pr,phase:'queued',urgentReview:true,remoteUpdated:new Date().toISOString(),
+        triggers:[{id:'manual-now',kind:'manual',urgent:true,head:'head'}]};
+      const other='example/project#43';
+      put('pr',id,selected);put('pr',other,{...selected,id:other,number:43});
+      put('config','trackingPaused',{paused:true});
+      await nextReview();
+      assert.deepEqual(activeReviews(),[]);
+      startPausedManualReview(id);
+      assert.deepEqual(activeReviews().map(job=>job.id),[id]);
+      for(let n=0;activeReviews().length && n<100;n++) await new Promise(resolve=>setTimeout(resolve,25));
+      assert.deepEqual(activeReviews(),[]);
+      assert.equal(get('draft',id).state,'draft',status.modelError);
+      assert.equal(get('draft',id).trigger,'manual-now');
+      assert.equal(get('pr',other).phase,'queued');
+      assert.equal(get('draft',other),null);
+      assert.equal(trackingPaused(),true);
       assert.equal(readFileSync(process.env.REVIEWER_STATE+'/writes','utf8').trim(),'review');
       process.exit(0);
     `],{cwd:root,env:{...process.env,REVIEWER_STATE:state,REVIEWER_CONFIG:join(state,'config.json'),
