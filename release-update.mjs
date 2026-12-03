@@ -1,4 +1,6 @@
 import {execFile,spawn} from 'node:child_process';
+import {get as httpsGet} from 'node:https';
+import {getCACertificates} from 'node:tls';
 import {randomUUID} from 'node:crypto';
 import {existsSync} from 'node:fs';
 import {readFile,writeFile,rename,rm} from 'node:fs/promises';
@@ -20,13 +22,28 @@ export function releaseCommandEnv() {
     ...(ssl?{SSL_CERT_FILE:ssl}:{}),...(extra?{NODE_EXTRA_CA_CERTS:extra}:{})};
 }
 
+let githubCA;
+async function githubReleaseJSON(path,errorKey) {
+  githubCA ??= [...new Set([...getCACertificates('default'),...getCACertificates('system')])];
+  const response=await new Promise((resolve,reject)=>{
+    httpsGet('https://api.github.com/repos/'+repository+path,{
+      headers:{Accept:'application/vnd.github+json','User-Agent':'Reviewer'},ca:githubCA,signal:AbortSignal.timeout(15000),
+    },resolve).on('error',reject);
+  }).catch(()=>{throw Error(errorKey);});
+  if (response.statusCode!==200) {response.resume();throw Error(errorKey);}
+  let bytes=0;
+  const chunks=[];
+  for await (const chunk of response) {
+    bytes+=chunk.length;
+    if (bytes>1024*1024) throw Error(errorKey);
+    chunks.push(chunk);
+  }
+  return JSON.parse(Buffer.concat(chunks));
+}
+
 export async function mainHead(readOnly=false) {
   if (readOnly) {
-    const response=await fetch('https://api.github.com/repos/'+repository+'/git/ref/heads/main',{
-      headers:{Accept:'application/vnd.github+json','User-Agent':'Reviewer'},signal:AbortSignal.timeout(15000),
-    });
-    if (!response.ok) throw Error('updateCheckFailed');
-    const sha=(await response.json()).object?.sha;
+    const sha=(await githubReleaseJSON('/git/ref/heads/main','updateCheckFailed')).object?.sha;
     if (!commitPattern.test(sha)) throw Error('updateCheckFailed');
     return sha;
   }
@@ -39,11 +56,7 @@ export async function mainHead(readOnly=false) {
 }
 
 export async function mainHistory() {
-  const response=await fetch('https://api.github.com/repos/'+repository+'/commits?sha=main&per_page=20',{
-    headers:{Accept:'application/vnd.github+json','User-Agent':'Reviewer'},signal:AbortSignal.timeout(15000),
-  });
-  if (!response.ok) throw Error('updateHistoryUnavailable');
-  const rows=await response.json();
+  const rows=await githubReleaseJSON('/commits?sha=main&per_page=20','updateHistoryUnavailable');
   if (!Array.isArray(rows)) throw Error('updateHistoryUnavailable');
   return rows.slice(0,20).flatMap(row=>commitPattern.test(row?.sha) && Number.isFinite(Date.parse(row.commit?.committer?.date))
     ? [{commit:row.sha,committedAt:row.commit.committer.date,subject:String(row.commit.message || '').split('\n')[0].slice(0,240),

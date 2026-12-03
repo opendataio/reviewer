@@ -22,3 +22,5 @@ The administrator handles web access, settings and database commands. The worker
 ## Design and publication
 
 Read the [design index](../design/README.md) before changing a contract. Use focused commits. When the user asks to publish changes to this repository, use the default `main` branch and verify the remote SHA, unless they specify a PR or branch. To deploy, follow the [cloud guide](../cloud-admin.md) or use the managed updater on the selected worker. Treat updating a running service as a separate action from publishing a commit.
+
+For GitHub release checks, use the host trust store as well as the Node defaults. Managed staging and history refresh must work with the same verified certificates as the service. If a Docker-hosted MongoDB fixture refuses to start, check the [MongoDB kernel compatibility notes](https://www.mongodb.com/docs/manual/release-notes/8.0/) or use a native disposable MongoDB executable.
