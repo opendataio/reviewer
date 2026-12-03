@@ -1,0 +1,24 @@
+# Developer guide
+
+## Run and verify a change
+
+Use Node.js 24 or later. Install dependencies with `npm ci` and run `npm test`. Run `npm run test:browser` for workspace UI changes and `npm run test:cloud:browser` for the cloud sign-in or setup UI. Set `REVIEWER_TEST_CHROME` to an installed Chrome or Chromium executable. Use a disposable database for `npm run test:mongodb` and optional cloud MongoDB tests. Follow the prerequisites in the [README](../../README.md#configuration-updates-and-verification).
+
+Develop with a temporary state directory, a separate port, and SQLite by default. Exercise MongoDB when changing its queue, persistence, or worker/admin coordination. Keep secrets in the host connection environment. When changing the service, verify `/health`, the running commit, storage engine and role after restart.
+
+## Find the normal entry points
+
+| Area | Entry points |
+| --- | --- |
+| HTTP API and jobs | [server.mjs](../../server.mjs), [background.mjs](../../background.mjs) |
+| Administrator sign-in and MongoDB command queue | [cloud-admin.mjs](../../cloud-admin.mjs), [admin-control.mjs](../../admin-control.mjs) |
+| Worker review, author maintenance and CI | [review.mjs](../../review.mjs), [author.mjs](../../author.mjs), [ci-incidents.mjs](../../ci-incidents.mjs) |
+| Model providers and task execution | [model.mjs](../../model.mjs), [task-agents.mjs](../../task-agents.mjs) |
+| State, retention and config transfer | [store.mjs](../../store.mjs), [retention-policy.mjs](../../retention-policy.mjs), [config-transfer.mjs](../../config-transfer.mjs) |
+| Workspace and translations | [public/app.js](../../public/app.js), [public/i18n.js](../../public/i18n.js) |
+
+The administrator handles web access, settings and database commands. The worker calls GitHub, runs coding tools and validates changes. When diagnosing a PR, inspect the current head, discussion turns, actual CI attempts, the last worker decision, and whether new evidence should requeue it.
+
+## Design and publication
+
+Read the [design index](../design/README.md) before changing a contract. Use focused commits. When the user asks to publish changes to this repository, use the default `main` branch and verify the remote SHA, unless they specify a PR or branch. To deploy, follow the [cloud guide](../cloud-admin.md) or use the managed updater on the selected worker. Treat updating a running service as a separate action from publishing a commit.

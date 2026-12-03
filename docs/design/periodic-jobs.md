@@ -1,0 +1,5 @@
+# Periodic job visibility
+
+Register service-owned periodic work with a stable ID and make its owning service, most recent start and finish, next planned check, status and concise result visible. Show the check interval even when individual records use their own due dates. Avoid overlapping a job with itself. A paused or unavailable scheduler should expose that state instead of reporting a successful run.
+
+Publish a bounded snapshot to the administrator, with one row per configured job. Keep user tasks and PR contents out of summaries. Prefer stable outcomes and sanitize details exposed when an operation fails. Display stale or unavailable snapshots explicitly. Internal process watchdogs that cannot share the service scheduler have their own health or presence data and should be listed when instrumented.

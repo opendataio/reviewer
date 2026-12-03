@@ -1,5 +1,16 @@
 # Reviewer development guidance
 
+## Ownership
+
+This file is owned by the developers. Edit, create, delete, rename, replace, or append to an `AGENTS.md` file only when a developer explicitly requests that specific file change. A feature request, review comment, or request to record a finding does not authorize changing this policy. Record implementation decisions in the developer guide or the relevant design document.
+
+## Start here
+
+- Read the relevant [design documents](docs/design/README.md) before changing behavior. Update the design when changing its contract.
+- Use the [developer guide](docs/developer-guide/README.md) for code paths, test commands, and release conventions.
+- Load the relevant repository skill for change verification, PR diagnosis, or deployment.
+- Keep policy configuration-driven, visible text localized, storage bounded, and periodic jobs observable.
+
 ## Local author validation
 
 - For LMCache checkouts with the gRPC transport protos, run `python3 lmcache/v1/transport/grpc/_proto_gen/_generate.py` with `grpcio-tools` installed before test collection. Fresh candidate and base checkouts both lack generated runtime modules such as `p2p_service_pb2.py`. The generator can also update tracked type stubs, so run it in a disposable checkout.
