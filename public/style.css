@@ -339,3 +339,8 @@ th[aria-sort] .column-sort span { opacity:1; }
 .evolution-plan:last-child { border-block-end:0; }
 #content [id^="evolution-"] { scroll-margin-top:5rem; }
 #content [id^="evolution-"]:target { outline:2px solid currentColor; outline-offset:4px; }
+
+.update-log .running-release {
+  border-inline-start: 3px solid #45ad95;
+  padding-inline-start: 0.75rem;
+}

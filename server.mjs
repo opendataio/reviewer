@@ -644,6 +644,7 @@ async function handleRequest(req, res, remote) {
     const action=({'ai-task-send':'codex-chat-send','ai-task-history':'codex-chat-history','ai-task-cancel':'codex-chat-cancel'})[requestedAction] || requestedAction;
     const input=await body(req,['config-preview','config-import','config-backup-save'].includes(action)?configTransferLimit:action==='codex-chat-send'?80000:undefined);
     if (action==='update-settings') return send(res,200,await updater.configure(input));
+    if (action==='update-history-refresh') {await updater.refreshHistory();return send(res,200,await updater.snapshot());}
     if (action==='update-install') return send(res,202,await updater.installNow(input.commit));
     if (action==='update-cancel') return send(res,200,await updater.cancel(input.commit));
     if(action==='storage-summary') {await refreshAdminStorage();return send(res,200,{records:storageRecords(),...(storage==='mongodb'?await mongoControl('storage-summary',{force:input.force===true}):{usage:{available:false,error:'本机 SQLite 使用条数及单条大小限制'},collections:[]})});}
@@ -704,6 +705,8 @@ createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', (
     const tick=()=>void updater.tick().catch(error=>console.error('Reviewer update:',error.message));
     tick();
     setInterval(tick,2000).unref();
+    void updater.refreshHistory();
+    setInterval(updater.refreshHistory,300000).unref();
   }
   if (adminMode) return;
   void refreshReviewCatalogs();

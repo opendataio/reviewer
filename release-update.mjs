@@ -1,4 +1,5 @@
 import {execFile,spawn} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
 import {existsSync} from 'node:fs';
 import {readFile,writeFile,rename,rm} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -37,6 +38,18 @@ export async function mainHead(readOnly=false) {
   return commit;
 }
 
+export async function mainHistory() {
+  const response=await fetch('https://api.github.com/repos/'+repository+'/commits?sha=main&per_page=20',{
+    headers:{Accept:'application/vnd.github+json','User-Agent':'Reviewer'},signal:AbortSignal.timeout(15000),
+  });
+  if (!response.ok) throw Error('updateHistoryUnavailable');
+  const rows=await response.json();
+  if (!Array.isArray(rows)) throw Error('updateHistoryUnavailable');
+  return rows.slice(0,20).flatMap(row=>commitPattern.test(row?.sha) && Number.isFinite(Date.parse(row.commit?.committer?.date))
+    ? [{commit:row.sha,committedAt:row.commit.committer.date,subject:String(row.commit.message || '').split('\n')[0].slice(0,240),
+      committer:String(row.commit.committer.name || '').slice(0,100)}]:[]);
+}
+
 export async function readUpdateFile(directory,key,fallback={}) {
   try { return JSON.parse(await readFile(join(directory,key+'.json'),'utf8')); }
   catch { return fallback; }
@@ -50,7 +63,7 @@ export async function writeUpdateFile(directory,key,value) {
   } finally { await rm(temporary,{force:true}).catch(()=>{}); }
 }
 
-export function releaseUpdater({directory,version,launch,endpoint,busy,readOnly=false,clock=Date.now,head=mainHead,
+export function releaseUpdater({directory,version,launch,endpoint,busy,readOnly=false,clock=Date.now,head=mainHead,history=mainHistory,historyInterval=300000,
   start=(...args)=>{
     const child=spawn(process.execPath,[helper,...args],{detached:true,stdio:'ignore'});
     child.on('error',()=>{});
@@ -60,11 +73,12 @@ export function releaseUpdater({directory,version,launch,endpoint,busy,readOnly=
   const supported=Boolean(configurable && launch && !readOnly && process.platform==='darwin');
   const preferences=()=>readUpdateFile(directory,'release-preferences',{enabled:true,delayMinutes:2});
   const saved=()=>readUpdateFile(directory,'release-notice');
+  let historyPending,upstream={branch:'main',rows:[],status:'waiting',lastAt:null,nextAt:null};
   let checking=false,draining=false,lastCheck=0,writes=Promise.resolve();
   const serial=task=>{const pending=writes.then(task);writes=pending.catch(()=>{});return pending;};
   async function snapshot() {
     const [config,notice]=await Promise.all([preferences(),saved()]);
-    return {supported,configurable,config,notice:notice.commit!==version?notice:{}};
+    return {supported,configurable,config,upstream,notice:notice.commit!==version?notice:{}};
   }
   const configure=input=>serial(async()=>{
     if (typeof input.enabled!=='boolean' || !Number.isInteger(input.delayMinutes) || input.delayMinutes<1 || input.delayMinutes>1440)
@@ -85,14 +99,18 @@ export function releaseUpdater({directory,version,launch,endpoint,busy,readOnly=
     return snapshot();
   });
   async function stage(notice) {
-    await writeUpdateFile(directory,'release-notice',{...notice,status:'staging'});
-    start(directory,version,notice.commit,launch,endpoint);
+    const attempt=randomUUID();
+    await writeUpdateFile(directory,'release-notice',{...notice,attempt,status:'staging'});
+    start(directory,version,notice.commit,launch,endpoint,attempt);
   }
   const installNow=commit=>serial(async()=>{
     const notice=await saved();
-    if (!supported || !commitPattern.test(commit) || notice.commit!==commit || commit===version)
-      throw Error('updateCannotInstall');
-    if (['staging','ready','installing'].includes(notice.status)) return snapshot();
+    if (!supported || !commitPattern.test(commit) || commit===version ||
+        (notice.commit!==commit && !upstream.rows.some(row=>row.commit===commit))) throw Error('updateCannotInstall');
+    if (['staging','ready','installing'].includes(notice.status)) {
+      if (notice.commit!==commit) throw Error('updateAlreadyRunning');
+      return snapshot();
+    }
     await stage({commit,manual:true,dueAt:clock()});
     return snapshot();
   });
@@ -103,10 +121,10 @@ export function releaseUpdater({directory,version,launch,endpoint,busy,readOnly=
       const now=clock();
       if (!lastCheck || now-lastCheck>=(readOnly?300000:60000)) {
         lastCheck=now;
-        const remote=await head(readOnly);
+        const remote=await head(readOnly).catch(()=>null);
         await serial(async()=>{
           const [config,notice]=await Promise.all([preferences(),saved()]);
-          if (remote!==version && remote!==notice.commit && !['staging','ready','installing'].includes(notice.status))
+          if (remote && remote!==version && remote!==notice.commit && !['staging','ready','installing'].includes(notice.status))
             await writeUpdateFile(directory,'release-notice',{commit:remote,status:'scheduled',dueAt:now+config.delayMinutes*60000});
           if (remote===version && notice.commit && notice.commit!==version)
             await writeUpdateFile(directory,'release-notice',{});
@@ -129,5 +147,19 @@ export function releaseUpdater({directory,version,launch,endpoint,busy,readOnly=
       });
     } finally { checking=false; }
   }
-  return {snapshot,configure,cancel,installNow,tick,draining:()=>draining};
+  function refreshHistory() {
+    if (historyPending) return historyPending;
+    const now=clock();
+    upstream={...upstream,status:'running',lastAt:now,nextAt:now+historyInterval};
+    historyPending=(async()=>{
+      try {
+        const rows=await history();
+        upstream={...upstream,rows,status:'done'};
+      } catch {
+        upstream={...upstream,status:'failed'};
+      } finally {historyPending=undefined;}
+    })();
+    return historyPending;
+  }
+  return {snapshot,configure,cancel,installNow,tick,refreshHistory,draining:()=>draining};
 }

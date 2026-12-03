@@ -50,3 +50,35 @@ test('default countdown, cancellation, rescheduling and idle handoff',async()=>{
     }
   } finally {await rm(directory,{recursive:true,force:true});}
 });
+
+test('history retains a bounded snapshot and admits an immediate selected main commit',async()=>{
+  const directory=await mkdtemp(join(tmpdir(),'reviewer-selected-release-'));
+  try {
+    let now=500000,unavailable=false;
+    const version='a'.repeat(40),selected='b'.repeat(40),latest='c'.repeat(40),starts=[];
+    const updater=releaseUpdater({directory,version,launch:'gui/501/test',endpoint:'http://127.0.0.1:1234',
+      clock:()=>now,head:async()=>latest,history:async()=>{
+        if (unavailable) throw Error('offline');
+        return [{commit:latest},{commit:selected}];
+      },busy:()=>false,start:(...args)=>starts.push(args)});
+    await updater.configure({enabled:false,delayMinutes:10});
+    await updater.refreshHistory();
+    assert.equal((await updater.snapshot()).upstream.nextAt,now+300000);
+    unavailable=true;
+    await updater.refreshHistory();
+    assert.equal((await updater.snapshot()).upstream.status,'failed');
+    assert.equal((await updater.snapshot()).upstream.rows.length,2);
+    await assert.rejects(updater.installNow('d'.repeat(40)),/updateCannotInstall/);
+    if (!(await updater.snapshot()).supported) return;
+    await updater.installNow(selected);
+    const notice=(await updater.snapshot()).notice;
+    assert.equal(notice.manual,true);
+    assert.equal(notice.status,'staging');
+    assert.equal(starts[0][2],selected);
+    await assert.rejects(updater.installNow(latest),/updateAlreadyRunning/);
+    await writeUpdateFile(directory,'release-notice',{...notice,status:'ready'});
+    await updater.tick();
+    assert.equal((await updater.snapshot()).notice.status,'installing');
+    assert.equal((await updater.snapshot()).config.enabled,false);
+  } finally { await rm(directory,{recursive:true,force:true}); }
+});

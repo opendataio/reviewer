@@ -751,10 +751,30 @@ function updatesPage() {
     <div class="description">${commitLink(entry.commit)}${entry.committer
       ? ` ${uiCopy("ui.committer")} <span data-committer data-no-translate>${escape(entry.committer)}</span>` : ''}</div></div>
   </li>`).join('');
-  return hero(uiCopy("ui.update-log"),uiCopy("ui.see-recent-commits-included-in-this-deployment"))+updateControls()+
+  const update=state.releaseUpdate;
+  const upstream=update?.upstream;
+  const busy=['staging','ready','installing'].includes(update?.notice?.status);
+  const remote=(upstream?.rows || []).map((entry,index)=>{
+    const current=entry.commit===version?.commit;
+    return `<li ${current?'class="running-release" aria-current="true"':''}>
+      <time datetime="${escape(entry.committedAt)}" data-no-translate>${escape(commitTime(entry.committedAt))}</time>
+      <div><strong data-no-translate>${escape(entry.subject)}</strong>
+        ${current?` <span class="chip approved">${uiCopy('ui.running-version')}</span>`:''}
+        ${index===0?` <span class="chip checking">${uiCopy('update.latestMain')}</span>`:''}
+        <div class="description">${commitLink(entry.commit)} · <span data-no-translate>${escape(entry.committer)}</span></div>
+        ${update.supported && !current && !busy?action(uiCopy('update.deployVersion'),'update-deploy',entry.commit):''}
+      </div></li>`;
+  }).join('');
+  return hero(uiCopy("ui.update-log"),uiCopy('update.logDescription'))+updateControls()+
     `<section class="panel"><div class="panel-heading"><h2>${uiCopy("ui.running-version")}</h2>
     ${version?'<div>'+commitLink(version.commit)+' · <time data-no-translate>'+escape(commitTime(version.committedAt))+'</time></div>':''}</div>
     ${version?'':`<p class="empty">${uiCopy("ui.deployment-version-unverified")}</p>`}</section>
+    <section class="panel"><div class="panel-heading"><h2>${uiCopy('update.mainCommits')}</h2>
+      ${action(uiCopy('update.refreshHistory'),'update-history-refresh','','ghost')}</div>
+      <p class="description">${upstream?.lastAt?uiCopy('update.lastCheck')+' '+escape(when(upstream.lastAt))+' · ':''}
+      ${upstream?.nextAt?uiCopy('update.nextCheck')+' '+escape(when(upstream.nextAt)):''}</p>
+      ${upstream?.status==='failed'?`<p class="notice">${uiCopy('updateHistoryUnavailable')}</p>`:''}
+      ${ remote?`<ol class="timeline update-log">${remote}</ol>`:`<p class="empty">${uiCopy('update.noUpstream')}</p>`}</section>
     <section class="panel"><div class="panel-heading"><h2>${uiCopy("ui.recent-commits")}</h2></div>
     ${rows?`<ol class="timeline update-log">${rows}</ol>`:`<p class="empty">${uiCopy("ui.no-commit-history-for-this-deployment")}</p>`}</section>`;
 }
@@ -2173,6 +2193,17 @@ document.addEventListener('click', async event => {
       await request(name,{id});
       if (drawer.dataset.prContext===id) await loadPRContext(id);
       else authorDetail(id);
+      return;
+    }
+    if (name==='update-history-refresh') {
+      await request(name,{});
+      await refresh(true);
+      return;
+    }
+    if (name==='update-deploy') {
+      if (!confirmUI(uiCopy('update.confirmDeploy').replace('{commit}',id.slice(0,12)))) return;
+      await request('update-install',{commit:id});
+      await refresh(true);
       return;
     }
     if (name==='update-install' || name==='update-cancel') {
