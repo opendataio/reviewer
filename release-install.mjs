@@ -3,7 +3,7 @@ import {mkdir,mkdtemp,rename,rm,readdir} from 'node:fs/promises';
 import {setTimeout as wait} from 'node:timers/promises';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
-import {commitPattern,readUpdateFile,writeUpdateFile,repository} from './release-update.mjs';
+import {commitPattern,readUpdateFile,writeUpdateFile,repository,releaseCommandEnv} from './release-update.mjs';
 
 const [directory,previous,commit,launch,endpoint]=process.argv.slice(2);
 if (!commitPattern.test(previous) || !commitPattern.test(commit) ||
@@ -17,9 +17,7 @@ const state=async(status,error)=>{
   if (current.commit===commit)
     await writeUpdateFile(directory,'release-notice',{...current,status,error});
 };
-const gitEnv={PATH:process.env.PATH,HOME:process.env.HOME,GIT_TERMINAL_PROMPT:'0',NODE_USE_SYSTEM_CA:'1',
-  ...(process.env.SSL_CERT_FILE?{SSL_CERT_FILE:process.env.SSL_CERT_FILE}:{}),
-  ...(process.env.NODE_EXTRA_CA_CERTS?{NODE_EXTRA_CA_CERTS:process.env.NODE_EXTRA_CA_CERTS}:{})};
+const gitEnv=releaseCommandEnv();
 const restart=()=>run('/bin/launchctl',['kickstart','-k',launch],{timeout:20000});
 async function healthy(expected) {
   for (let i=0;i<40;i++) {

@@ -6,7 +6,7 @@ import {promisify} from 'node:util';
 import {gh} from './github.mjs';
 import {model,reviewProviderCapabilities} from './model.mjs';
 import {get,list,put,settings,stateDir,time} from './store.mjs';
-import {repository,commitPattern} from './release-update.mjs';
+import {repository,commitPattern,releaseCommandEnv} from './release-update.mjs';
 
 const run=promisify(execFile);
 const upstream='https://github.com/'+repository+'.git';
@@ -44,9 +44,7 @@ async function checkout(callback) {
   } finally {await rm(directory,{recursive:true,force:true});}
 }
 async function validate(directory) {
-  const env={PATH:process.env.PATH,HOME:process.env.HOME,NODE_USE_SYSTEM_CA:'1',
-    ...(process.env.SSL_CERT_FILE?{SSL_CERT_FILE:process.env.SSL_CERT_FILE}:{}),
-    ...(process.env.NODE_EXTRA_CA_CERTS?{NODE_EXTRA_CA_CERTS:process.env.NODE_EXTRA_CA_CERTS}:{})};
+  const env=releaseCommandEnv();
   await run('npm',['ci','--ignore-scripts','--prefer-offline','--no-audit','--no-fund','--fetch-retries=1'],{cwd:directory,env,timeout:120000,maxBuffer:512*1024});
   await run('npm',['test'],{cwd:directory,env,timeout:180000,maxBuffer:2*1024*1024});
   await git(directory,['diff','--check']);

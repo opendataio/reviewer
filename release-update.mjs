@@ -1,4 +1,5 @@
 import {execFile,spawn} from 'node:child_process';
+import {existsSync} from 'node:fs';
 import {readFile,writeFile,rename,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
@@ -9,6 +10,14 @@ export const repository='opendataio/reviewer';
 const source='https://github.com/'+repository+'.git';
 export const commitPattern=/^[a-f0-9]{40}$/;
 const helper=fileURLToPath(new URL('./release-install.mjs',import.meta.url));
+
+export function releaseCommandEnv() {
+  const systemBundle='/etc/ssl/cert.pem';
+  const ssl=process.env.SSL_CERT_FILE;
+  const extra=process.env.NODE_EXTRA_CA_CERTS || ssl || (existsSync(systemBundle)?systemBundle:null);
+  return {PATH:process.env.PATH,HOME:process.env.HOME,GIT_TERMINAL_PROMPT:'0',NODE_USE_SYSTEM_CA:'1',
+    ...(ssl?{SSL_CERT_FILE:ssl}:{}),...(extra?{NODE_EXTRA_CA_CERTS:extra}:{})};
+}
 
 export async function mainHead(readOnly=false) {
   if (readOnly) {
