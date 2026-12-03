@@ -673,6 +673,18 @@ else process.exit(1);
   await until(()=>evaluate("Boolean(document.querySelector('[data-action=codex-task-cancel]'))"));
   await evaluate("document.querySelector('[data-action=codex-task-cancel]').click()");
   await until(()=>evaluate("document.querySelector('[data-chat-id] header .chip:last-child').textContent==='Cancelled'"));
+  await evaluate(`(() => {
+    const previous=window.fetch;
+    window.fetch=async (url,options)=>{
+      const response=await previous(url,options);
+      if(url!=='/api/state' || !response.ok) return response;
+      return Response.json({...await response.json(),aiTasksSupported:false,taskAgents:[]});
+    };
+    window.fixtureRefresh();
+  })()`);
+  await until(()=>evaluate("document.querySelector('[data-form=codex-chat] [type=submit]').disabled"));
+  assert.match(await evaluate("document.querySelector('[data-form=codex-chat]').textContent"),/worker version does not support AI tasks/i);
+
 
 
   await evaluate(`(() => {

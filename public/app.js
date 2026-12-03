@@ -650,7 +650,7 @@ const chatStatus={pending:'等待 Worker',running:'AI 正在执行',done:'执行
 function codexChatPage() {
   return hero('AI 任务','通过 MongoDB 把任务交给 Worker 的 AI 工具执行，保存最近 20 条任务及结果。')+
     `<section class="panel"><form class="form codex-chat-form" data-form="codex-chat">
-      <label>AI 工具<select name="provider">${(state.taskAgents?.length?state.taskAgents:[{id:'codex',label:'Codex',available:true},{id:'claude',label:'Claude Code',available:false},{id:'doubao',label:'Doubao',available:false}]).map(agent=>`<option value="${escape(agent.id)}" ${chatProvider===agent.id?'selected':''} ${!agent.available?'disabled':''}>${escape(agent.label)}${agent.available?'':' · Worker 未安装或未配置'}</option>`).join('')}</select></label>
+      <label>AI 工具<select name="provider">${(state.taskAgents?.length?state.taskAgents:[{id:'codex',label:'Codex',available:false},{id:'claude',label:'Claude Code',available:false},{id:'doubao',label:'Doubao',available:false}]).map(agent=>`<option value="${escape(agent.id)}" ${chatProvider===agent.id?'selected':''} ${!agent.available?'disabled':''}>${escape(agent.label)}${agent.available?'':' · Worker 未安装或未配置'}</option>`).join('')}</select></label>
       <p class="description">可用表示 Worker 已找到命令行工具；使用前需在 Worker 登录对应账号。</p>
       <label>任务指令<textarea name="message" maxlength="16000" rows="5" required placeholder="描述要在 Worker 上执行的任务…">${escape(chatDraft)}</textarea></label>
       <label>Worker 工作目录（可选）<input name="directory" value="${escape(chatDirectory)}" maxlength="2000" placeholder="留空使用此任务的独立工作目录"></label>
@@ -658,8 +658,8 @@ function codexChatPage() {
       <label>超时（分钟）<input name="timeoutMinutes" type="number" min="1" max="1440" value="${chatTimeout}" required></label>
       <label class="checkbox-label"><input type="checkbox" name="context" ${chatContext?'checked':''}> 携带最近对话</label>
       <p class="description">所选 AI 工具使用 Worker 当前用户的权限执行命令、读写文件和联网。管理员端只读写 MongoDB。</p>
-      ${!state.workerOnline?'<p class="notice">Worker 当前离线，发送后将排队等待。</p>':''}
-      <div class="actions"><button type="submit" class="button primary" ${chatSending?'disabled':''}>发送到 Worker</button>${action('刷新对话','codex-chat-refresh','','ghost')}</div>
+      ${state.aiTasksSupported===false?'<p class="notice">当前 Worker 版本不支持 AI 任务，请先更新执行器；管理员端无需切换角色</p>':!state.workerOnline?'<p class="notice">Worker 当前离线，发送后将排队等待。</p>':''}
+      <div class="actions"><button type="submit" class="button primary" ${chatSending || state.aiTasksSupported===false?'disabled':''}>发送到 Worker</button>${action('刷新对话','codex-chat-refresh','','ghost')}</div>
       <p role="status" data-chat-notice></p>
     </form></section><section class="panel"><div class="panel-heading"><h2>最近 20 条任务</h2></div><div data-chat-history aria-live="polite">${chatHistoryMarkup()}</div></section>`;
 }
@@ -673,7 +673,7 @@ function chatHistoryMarkup() {
     ${row.outputTail || row.progress?.outputTail?`<details><summary>执行输出</summary><pre data-no-translate>${escape(row.outputTail || row.progress.outputTail)}</pre></details>`:''}
     ${row.exitCode!==undefined && row.exitCode!==null?`<p class="description">Exit code: ${escape(row.exitCode)}</p>`:''}
     ${['pending','running'].includes(row.status)?action(row.cancelRequested?'已请求取消':'取消任务','codex-task-cancel',row.id,'ghost danger'):''}
-    ${row.error?`<p class="notice" data-no-translate>${escape(row.error)}</p>`:''}
+    ${row.error?`<p class="notice" data-no-translate>${escape(row.error==='管理员模式不支持此操作'?'旧版 Worker 不认识 AI 任务指令，任务未执行。请更新执行器后重新发送。':row.error)}</p>`:''}
     </article>`).join(''):'<p class="empty">暂无任务，发送第一条指令。</p>';
 }
 async function loadCodexChat() {

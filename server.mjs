@@ -125,6 +125,7 @@ function snapshot(deployments) {
   return { nonce, config, configBackup:backupSettings(), codexModels:worker?.codexModels ?? codexModels,
     workspaceTitle:worker?.workspaceTitle ?? runtime.workspaceTitle, quotaTimeZone:worker?.quotaTimeZone ?? runtime.quotaTimeZone,
     version, storageTarget, mode:serviceMode, trackingPaused:trackingPaused(), deployments,
+    aiTasksSupported:!adminMode || Boolean(worker?.taskAgents?.length),
     taskAgents:adminMode?worker?.taskAgents || []:taskAgentCapabilities(),
     databaseUsage:adminMode?worker?.databaseUsage || null:databaseUsage,
     workerOnline:adminMode?adminWorkerOnline():true,codexChatRunning:adminMode?worker?.codexChatRunning || null:activeCodexChat(),
@@ -547,6 +548,7 @@ async function handleRequest(req, res, remote) {
     if (action==='codex-chat-cancel') return send(res,200,await cancelChat(input.id));
     if (action==='codex-chat-history') return send(res,200,{messages:await chatHistory()});
     if (action==='codex-chat-send') {
+      if(adminMode && !sharedRuntime()?.taskAgents?.length) throw Error('当前 Worker 版本不支持 AI 任务，请先更新执行器；管理员端无需切换角色');
       if(input.provider && input.provider!=='codex' && !(adminMode?sharedRuntime()?.taskAgents:taskAgentCapabilities())?.some(agent=>agent.id===input.provider && agent.available)) throw Error('Worker 未安装所选工具或尚未更新，请先更新 Worker 并完成工具登录');
       const result=await submitChat(input);
       if (!adminMode) void nextLocalChat().catch(error=>console.error('AI task:',error.message));

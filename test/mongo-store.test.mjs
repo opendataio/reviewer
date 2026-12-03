@@ -188,7 +188,12 @@ test('SQLite default and MongoDB persistence, ordering, rollback, and failed wri
     await adminRequest('diagnostic',{path:'public/app.js',error:'fixture error'});
     const chatId='12345678-1234-1234-1234-123456789012';
     const chatPayload={id:chatId,text:'Queued while the worker is offline. 中文',context:true,mode:'task'};
-    const chatSubmitted=await adminRequest('codex-chat-send',chatPayload);
+    const unsupportedChat=await adminRequest('ai-task-send',chatPayload);
+    assert.equal(unsupportedChat.status,400);assert.match((await unsupportedChat.json()).error,/Worker 版本不支持/);
+    assert.equal(await commands.countDocuments({action:'codex-chat-run'}),0);
+    await client.db('reviewer').collection('runtime').updateOne({_id:'worker'},{$set:{taskAgents:[{id:'codex',label:'Codex',available:true}],seenAt:new Date(0)}},{upsert:true});
+    await stateAt(adminBase);
+    const chatSubmitted=await adminRequest('ai-task-send',chatPayload);
     assert.equal(chatSubmitted.status,202);assert.equal((await chatSubmitted.json()).chatId,chatId);
     assert.equal((await adminRequest('codex-chat-send',chatPayload)).status,202);
     assert.equal(await commands.countDocuments({action:'codex-chat-run'}),1);
