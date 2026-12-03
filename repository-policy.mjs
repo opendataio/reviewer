@@ -1,5 +1,6 @@
 import { localConfig } from './local-config.mjs';
 import { get } from './store.mjs';
+import defaults from './pr-policies.json' with {type:'json'};
 
 function compilePolicy(policy) {
   const regex=(source,flags)=>source ? new RegExp(source,flags) : null;
@@ -23,7 +24,13 @@ function compilePolicy(policy) {
 
 const localPolicies=new Map(Object.entries(localConfig.repositoryPolicies || {}).map(([repo,policy])=>[repo.toLowerCase(),policy]));
 const cache=new Map();
-export const rawRepositoryPolicy=repo=>({...localPolicies.get(repo.toLowerCase()),...get('repositoryPolicy',repo.toLowerCase())});
+export const rawRepositoryPolicy=repo=>{
+  const key=repo.toLowerCase();
+  const local=localPolicies.get(key);
+  const stored=get('repositoryPolicy',key);
+  return {...local,...stored,...(local?.authorFollowup || stored?.authorFollowup
+    ? {authorFollowup:{...local?.authorFollowup,...stored?.authorFollowup}} : {})};
+};
 export function repositoryPolicy(repo) {
   const key=repo.toLowerCase();
   const raw=rawRepositoryPolicy(key);
@@ -31,4 +38,20 @@ export function repositoryPolicy(repo) {
   const fingerprint=JSON.stringify(raw);
   if (cache.get(key)?.fingerprint!==fingerprint) cache.set(key,{fingerprint,policy:compilePolicy(raw)});
   return cache.get(key).policy;
+}
+
+export function authorFollowupPolicy(repo) {
+  return {...defaults.authorFollowup,...localPolicies.get(repo.toLowerCase())?.authorFollowup,
+    ...get('repositoryPolicy',repo.toLowerCase())?.authorFollowup};
+}
+export function checkedAuthorFollowup(input) {
+  if (!input || typeof input!=='object' || Array.isArray(input) ||
+      Object.keys(input).some(key=>!['draft','reviewRequest','protectedTitlePattern'].includes(key)) ||
+      (input.draft!==undefined && !['readyAfterFix','keepDraft'].includes(input.draft)) ||
+      (input.reviewRequest!==undefined && !['addressedReviewers','off'].includes(input.reviewRequest)) ||
+      (input.protectedTitlePattern!==undefined && (typeof input.protectedTitlePattern!=='string' ||
+        input.protectedTitlePattern.length>500))) throw Error('authorFollowup.invalidPolicy');
+  try { if (input.protectedTitlePattern) new RegExp(input.protectedTitlePattern,'i'); }
+  catch { throw Error('authorFollowup.invalidPolicy'); }
+  return input;
 }

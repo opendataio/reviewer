@@ -1343,6 +1343,16 @@ const authorValidationText={
   retry:uiCopy("ui.queued-for-revalidation"),unavailable:uiCopy("ui.local-test-environment-unavailable-2"),
   baseline:uiCopy("ui.same-unit-test-failure-on-the-base-branch"),failed:uiCopy("ui.candidate-failed-local-unit-tests"),
 };
+function authorHandoffText(pr) {
+  if (state.config.authorMode!=='auto' || pr.paused || pr.reviewHandoff?.head!==pr.head ||
+      !pr.reviewHandoff || pr.feedback?.length || pr.checks?.length || pr.behind || pr.conflict ||
+      ['closed','disabled','old','private','paused','protected'].includes(pr.phase)) return '';
+  const policy=state.authorFollowupPolicies?.[pr.repo.toLowerCase()] || state.authorFollowupDefaults;
+  if (pr.draft) return pr.reviewHandoff.ready && policy.draft==='readyAfterFix' ?
+    uiCopy('authorFollowup.waitingReady') : '';
+  return pr.reviewHandoff.reviewers.length && policy.reviewRequest==='addressedReviewers' ?
+    uiCopy(pr.checksPending?'authorFollowup.waitingCI':'authorFollowup.waitingRequest') : '';
+}
 function authorStatusText(pr) {
   if (pr.retryingFetch) return uiCopy("ui.waiting-to-retry-git-fetch");
   if (pr.publishRetry) return uiCopy("ui.waiting-to-retry-git-push");
@@ -1352,7 +1362,7 @@ function authorStatusText(pr) {
   if (pr.validationStatus) return authorValidationText[pr.validationStatus.status];
   if (pr.patchStatus) return pr.patchStatus.retry?uiCopy("ui.queued-for-maintenance"):uiCopy("ui.automatic-patch-rejected");
   if (pr.phase==='needs' && state.config.authorMode==='auto') return uiCopy("ui.queued-for-maintenance");
-  return phases[pr.phase];
+  return authorHandoffText(pr) || (pr.draft && pr.phase==='draftPR'?uiCopy('authorFollowup.draft'):phases[pr.phase]);
 }
 function authorFailureReason(pr) {
   if(pr.localValidation?.summary && pr.localValidation.source===pr.head && pr.localValidation.base===pr.baseSha) return pr.localValidation.summary;
@@ -1378,6 +1388,10 @@ function authorPhase(pr,showReason=true) {
   if (pr.patchStatus && !pr.patchStatus.retry) return `<span class="chip checking">${uiCopy("ui.automatic-patch-rejected")}</span>
     ${showReason?`<div class="description">${escape(pr.patchStatus.detail)}</div>`:''}`;
   if (pr.patchStatus?.retry || (pr.phase==='needs' && state.config.authorMode==='auto')) return `<span class="chip reviewing">${uiCopy("ui.queued-for-maintenance")}</span>`;
+  const handoff=authorHandoffText(pr);
+  if (handoff) return `<span class="chip checking">${handoff}</span>
+    ${showReason && pr.reviewHandoff.lastError?`<div class="description">${escape(pr.reviewHandoff.lastError)}</div>`:''}`;
+  if (pr.draft && pr.phase==='draftPR') return `<span class="chip draftPR">${uiCopy('authorFollowup.draft')}</span>`;
   return chip(pr.phase);
 }
 const authorConflict=pr=>pr.conflict ?? pr.merge==='DIRTY';
@@ -2014,10 +2028,16 @@ function projectPage() {
 }
 function editProject(repo) {
   const item=state.config.projects[repo.toLowerCase()] || {repo,review:true,author:true};
+  const followup=state.authorFollowupPolicies?.[repo.toLowerCase()] || state.authorFollowupDefaults;
+  const selectFollowup=(name,label,values)=>`<label>${uiCopy('authorFollowup.'+label)}<select name="${name}">
+    ${values.map(value=>`<option value="${value}" ${followup?.[name]===value?'selected':''}>${uiCopy('authorFollowup.'+value)}</option>`).join('')}
+  </select></label>`;
   openDrawer(repo?uiCopy("ui.edit-project"):uiCopy("ui.add-project-2"),'',`<form class="form" data-form="project">
     <label>${uiCopy("ui.github-repository")}<input name="repo" required placeholder="owner/repo" ${repo?'readonly':''} value="${escape(repo)}"></label>
     <label>${uiCopy("ui.project-activity-window-in-days")} <small>${uiCopy("ui.leave-blank-to-use-the-global-default")}</small><input type="number" name="days" min="1" max="365" value="${escape(item.days)}"></label>
     ${check('review',uiCopy("ui.track-other-people-s-prs"),item.review)}${check('author',uiCopy("ui.track-my-own-prs"),item.author)}
+    ${selectFollowup('draft','draftPolicy',['readyAfterFix','keepDraft'])}
+    ${selectFollowup('reviewRequest','requestPolicy',['addressedReviewers','off'])}
     <div><button class="button primary">${uiCopy("ui.save-project")}</button></div></form>`);
 }
 function updateMode() {
@@ -2976,7 +2996,8 @@ document.addEventListener('submit',async event => {
       drawer.close();toast(uiCopy("ui.saved-reconnecting-the-local-service"));
     }
     if (kind==='project') {
-      await request('project-save',{repo:data.get('repo'),days:data.get('days'),review:data.has('review'),author:data.has('author')});
+      await request('project-save',{repo:data.get('repo'),days:data.get('days'),review:data.has('review'),author:data.has('author'),
+        authorFollowup:{draft:data.get('draft'),reviewRequest:data.get('reviewRequest')}});
       drawer.close(); toast(uiCopy("ui.project-saved"));
     }
     if (kind==='identity') {

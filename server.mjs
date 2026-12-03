@@ -14,7 +14,8 @@ import { get, list, put, record, del, log, settings, time, storage, storageFailu
   adminMode, trackingPaused, refreshAdminStorage, sharedRuntime,mongoControl,storageRecords,saveRetention,deleteStorageRecords,sweepRetention } from './store.mjs';
 import { status, poll, nextReview, startPausedManualReview, nextReviewMaintenance, activeReviews, enqueueManual, regenerate, publish, saveDraft, saveFeedback, confirmHumanComment, learningProposalVisible, learn, onSlack } from './review.mjs';
 import { actorIgnored, cleanVipNames, saveIdentity, removeIdentity, recentSlackProfiles, refreshSlackProfiles } from './identity.mjs';
-import { checkedProject, projectAllowed } from './projects.mjs';
+import { checkedProject, projectAllowed, validRepo } from './projects.mjs';
+import { authorFollowupPolicy, checkedAuthorFollowup } from './repository-policy.mjs';
 import { authorStatus, authorAttention, authorFetchRetry, authorPatchStatus, authorPublishRetry, authorValidationStatus, pollAuthor, nextAuthor, pauseOwn, applyLabels, runAuthor } from './author.mjs';
 import { activityFloor, newestTrigger, trackingTrigger, quota, inRange, reviewQueue, setReviewMode } from './review.mjs';
 import { backfillReviewHistory, reviewedRows, changeReviewHistory } from './review-history.mjs';
@@ -180,6 +181,8 @@ function snapshot(deployments,releaseUpdate) {
       Boolean(login && item.prStatus?.author?.toLowerCase()===login),
       myReviewRequested:Boolean(login && item.prStatus?.requestedReviewers?.includes(login)),
       reviewEvidence:approvalReviewNotes(item)})),ciIncidents:ciIncidentSnapshot(),
+    authorFollowupPolicies:Object.fromEntries(config.repos.filter(repo=>validRepo.test(repo)).map(repo=>[repo.toLowerCase(),authorFollowupPolicy(repo)])),
+    authorFollowupDefaults:authorFollowupPolicy('*'),
     ciGoodSecondParents:Object.fromEntries(config.repos.filter(repo=>repo!=='*').map(repo=>[repo,goodSecondParent(repo)])),
     ciJiraTargets:Object.fromEntries(config.repos.filter(repo=>repo!=='*').map(repo=>[repo,jiraConfigFor(repo)])),
     profile: list('profile'), proposals: list('proposal').filter(learningProposalVisible),
@@ -470,7 +473,15 @@ async function route(action, input, fromAdmin=false) {
     const projects={...config.projects};
     const repos=config.repos.filter(repo=>repo.toLowerCase()!==key);
     if (action==='project-delete') delete projects[key];
-    else { projects[key]=item; repos.push(item.repo); }
+    else {
+      projects[key]=item;
+      repos.push(item.repo);
+      if (input.authorFollowup!==undefined) {
+        const followup=checkedAuthorFollowup(input.authorFollowup);
+        const current=get('repositoryPolicy',key);
+        put('repositoryPolicy',key,{...current,authorFollowup:{...current?.authorFollowup,...followup}});
+      }
+    }
     put('config','settings',{...config,repos,projects});
     log(action==='project-delete'?'已移除项目配置':'已保存项目配置',null);
     background(poll,true); background(pollAuthor,true);

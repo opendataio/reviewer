@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { cleanVipNames, githubId, normalizeSlack } from './identity.mjs';
 import { codexModels } from './model-options.mjs';
 import { checkedProject, validRepo } from './projects.mjs';
-import { rawRepositoryPolicy } from './repository-policy.mjs';
+import { rawRepositoryPolicy, checkedAuthorFollowup } from './repository-policy.mjs';
 import { get, list, put, record, settings, transaction,storageRecords } from './store.mjs';
 
 const format='reviewer-settings';
@@ -31,7 +31,7 @@ const validPattern=(value,flags='')=>{
 
 function portablePolicy(raw) {
   return {
-    ...keys(raw,[...paths,'labels','ciTriage','validation']),
+    ...keys(raw,[...paths,'labels','ciTriage','validation','authorFollowup']),
     ...(object(raw.full)?{full:keys(raw.full,fullKeys)}:{}),
     ...(object(raw.skip)?{skip:keys(raw.skip,skipKeys)}:{}),
   };
@@ -40,6 +40,7 @@ function portablePolicy(raw) {
 function checkedPolicy(raw) {
   if (!object(raw)) invalid();
   const policy=portablePolicy(raw);
+  if (Object.hasOwn(policy,'authorFollowup')) checkedAuthorFollowup(policy.authorFollowup);
   for (const key of paths) if (Object.hasOwn(policy,key) && !validPattern(policy[key])) invalid();
   if (Object.hasOwn(policy,'labels') && (!Array.isArray(policy.labels) || policy.labels.length>50 ||
       policy.labels.some(entry=>!Array.isArray(entry) || ![3,4].includes(entry.length) ||
@@ -181,7 +182,11 @@ export function importConfiguration(file, apply=false) {
     for (const {policy,...project} of preset.projects) {
       const key=project.repo.toLowerCase();
       projects[key]=project;
-      if (Object.keys(policy).length) put('repositoryPolicy',key,{...get('repositoryPolicy',key),...policy});
+      if (Object.keys(policy).length) {
+        const current=get('repositoryPolicy',key);
+        put('repositoryPolicy',key,{...current,...policy,...(policy.authorFollowup
+          ? {authorFollowup:{...current?.authorFollowup,...policy.authorFollowup}} : {})});
+      }
     }
     if(changes.mode!==undefined) changes.autoSince=changes.mode==='auto'?(current.mode==='auto' && current.autoSince || new Date().toISOString()):null;
     put('config','settings',{...current,...changes,repos:[...repos.values()],projects});

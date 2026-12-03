@@ -909,6 +909,19 @@ lines.on('line',line=>{
   await evaluate("document.querySelector('[data-evolution-panel=feedback] a[data-evolution-view=reports]').click()");
   await until(()=>evaluate("document.querySelector('[data-evolution-panel=reports]:not([hidden])')?.innerText.includes('检查结果')"));
   assert.equal(await evaluate("document.querySelector(':target')?.id"),'evolution-run-aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa');
+  await evaluate("document.querySelector('[data-tab=projects]').click()");
+  await evaluate(`document.querySelector('[data-action=project-edit][data-id="${repo}"]').click()`);
+  const followupForm="document.querySelector('[data-form=project]')";
+  assert.equal(await evaluate(`${followupForm}.elements.draft.value`),'readyAfterFix');
+  assert.equal(await evaluate(`${followupForm}.elements.reviewRequest.value`),'addressedReviewers');
+  await evaluate(`(() => {
+    const form=${followupForm};
+    form.elements.draft.value='keepDraft';
+    form.elements.reviewRequest.value='off';
+    form.requestSubmit(form.querySelector('button'));
+  })()`);
+  await until(()=>fetch(base+'/api/state').then(r=>r.json()).then(s=>s.authorFollowupPolicies[repo]?.draft==='keepDraft' &&
+    s.authorFollowupPolicies[repo]?.reviewRequest==='off'));
   console.log('PASS: browser filters, PR evidence, review samples, retry queue, Slack request sources, configuration transfer, update log, and self-improvement panels');
 } finally {
   socket?.close();

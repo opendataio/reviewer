@@ -57,3 +57,38 @@ export function fullConclusion(run, jobs, fullJobs) {
     group.some(job => !['success','skipped','neutral'].includes(job.conclusion)))) return 'incomplete';
   return 'passed';
 }
+
+export function protectedAuthorTitle(title,policy) {
+  return Boolean(policy.protectedTitlePattern && new RegExp(policy.protectedTitlePattern,'i').test(title));
+}
+
+export function authorReviewHandoff(pr,candidate,policy,at) {
+  if (candidate.patchError || !candidate.validation?.checks ||
+      !['passed','none'].includes(candidate.validation.testStatus)) return null;
+  const reviewers=[...new Set((candidate.replies || []).map(reply=>reply.author)
+    .filter(login=>/^[a-z\d](?:[a-z\d-]{0,38})$/i.test(login || '')).map(login=>login.toLowerCase()))];
+  const ready=pr.draft && policy.draft==='readyAfterFix' &&
+    (reviewers.length>0 || candidate.repairedCI===true);
+  const request=policy.reviewRequest==='addressedReviewers' ? reviewers : [];
+  return ready || request.length ? {head:candidate.head,ready,reviewers:request,at} : null;
+}
+
+export function authorHandoffStep(pr,remote,policy) {
+  const handoff=pr.reviewHandoff;
+  if (!handoff || pr.pendingPublish || handoff.head!==remote.head?.sha ||
+      pr.head!==handoff.head || pr.feedback?.length || pr.checks?.length || pr.behind || pr.conflict ||
+      remote.mergeable==='CONFLICTING' || ['DIRTY','BEHIND'].includes(remote.merge) ||
+      protectedAuthorTitle(remote.title,policy) || remote.requiredCI?.ci==='failed') return '';
+  if (remote.draft) return handoff.ready && policy.draft==='readyAfterFix'?'ready':'';
+  if (!handoff.reviewers.length || policy.reviewRequest!=='addressedReviewers') return 'done';
+  return ['passed','none'].includes(remote.requiredCI?.ci)?'request':'';
+}
+
+export function pendingHandoffReviewers(handoff,remote,reviews,login) {
+  const requested=new Set((remote.requested_reviewers || []).map(person=>person.login.toLowerCase()));
+  const since=Date.parse(handoff.at);
+  const responded=new Set(reviews.filter(review=>review.user?.login &&
+    (Date.parse(review.submitted_at)>=since || (review.state==='APPROVED' && review.commit_id===handoff.head)))
+    .map(review=>review.user.login.toLowerCase()));
+  return handoff.reviewers.filter(person=>person!==login?.toLowerCase() && !requested.has(person) && !responded.has(person));
+}

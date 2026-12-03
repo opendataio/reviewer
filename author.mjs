@@ -14,12 +14,12 @@ import { getCACertificates } from 'node:tls';
 import { promisify } from 'node:util';
 import { mkdtemp, mkdir, readFile, writeFile, stat, realpath, rmdir } from 'node:fs/promises';
 import { join, isAbsolute } from 'node:path';
-import { gh, restReady, viewer, pull, search, pullBatch, conversation } from './github.mjs';
+import { gh, restReady, viewer, pull, search, pullBatch, pullReviews, conversation } from './github.mjs';
 import { model } from './model.mjs';
-import { labelPlan, fullConclusion } from './author-policy.mjs';
-import { requiredFailures } from './approval.mjs';
+import { labelPlan, fullConclusion, protectedAuthorTitle, authorReviewHandoff, authorHandoffStep, pendingHandoffReviewers } from './author-policy.mjs';
+import { requiredFailures, requiredCheckState } from './approval.mjs';
 import { addedBinding, compareBuildkiteFailurePriority, concludeCI, ciSignals, missingBinding } from './author-ci-policy.mjs';
-import { repositoryPolicy } from './repository-policy.mjs';
+import { repositoryPolicy, authorFollowupPolicy } from './repository-policy.mjs';
 import { publicReviewText } from './review-origin.mjs';
 import { runtime } from './local-config.mjs';
 import { get, list, put, del,record, log, settings, time, stateDir, trackingPaused } from './store.mjs';
@@ -148,14 +148,14 @@ async function inspect(target, data, force = false) {
   const fields = { id, repo, number:target.number, url:data.html_url, title:data.title, private:data.base.repo.private,
     head:data.head.sha, headRef:data.head.ref, headRepo:data.head.repo?.nameWithOwner, baseRef:data.baseRef,baseSha:data.baseTip,
     draft:data.draft, decision:data.decision, merge:data.merge, mergeable:data.mergeable, conflict:hasConflict(data), remoteUpdated:data.updated_at,
-    protectedIntent:/\b(?:do not merge|ci only)\b/i.test(data.title),ciRollup:data.ciRollup,updated:time() };
+    protectedIntent:protectedAuthorTitle(data.title,authorFollowupPolicy(repo)),ciRollup:data.ciRollup,updated:time() };
   if (fields.remoteUpdated < activityFloor(repo) || (fields.private && !settings().private)) {
     if (previous) set(id,{...fields,phase:fields.private && !settings().private?'private':'old'});
     return;
   }
   const changed = !previous || previous.head !== fields.head || previous.baseSha !== fields.baseSha ||
     previous.remoteUpdated !== fields.remoteUpdated || previous.decision !== fields.decision || previous.merge !== fields.merge ||
-    previous.conflict !== fields.conflict;
+    previous.conflict !== fields.conflict || previous.draft !== fields.draft || previous.protectedIntent !== fields.protectedIntent;
   if (jobs.has(id)) return;
   if (!force && !changed && previous?.phase!=='working' && previous?.ciScopeKnown===true && previous?.checked &&
       Date.now()-Date.parse(previous.checked)<(previous.checksPending?3:12)*60000) return;
@@ -218,6 +218,8 @@ async function inspect(target, data, force = false) {
       checkFingerprint(previous.checks)===checkFingerprint(checksFailed) ? previous.ciDiagnosis : null,
     checksPending:checks.some(check=>['QUEUED','IN_PROGRESS','PENDING','WAITING'].includes(check.status || check.state)),
     canPush,checked:time(),lastAction:outdatedNoFix?null:last,pendingPublish:failedPush ? previous.pendingPublish : remotePush,
+    reviewHandoff:previous?.reviewHandoff?.head===fields.head?previous.reviewHandoff:
+      remotePush?.reviewHandoff || null,
     files:files.map(f=>f.filename).slice(0,400),
     autoCount:previous?.head === fields.head || previous?.autoHead===fields.head ? (previous?.autoCount || 0):0});
 }
@@ -1156,6 +1158,7 @@ async function prepare(pr, options) {
   const rebasedHead=rebase?await git(directory,['rev-parse','HEAD']):null;
   const rebaseNeedsConfirmation=manualPatch;
   let replies=[];
+  let repairedCI=false;
   let patchError;
   let note=rebase?'已准备 rebase':'';
   const activeFeedback=pr.feedback.filter(item=>!get('ownDone',pr.id+':'+item.id));
@@ -1194,6 +1197,7 @@ async function prepare(pr, options) {
         modified.some(path=>/^\.github\/(?:workflows|actions)\//i.test(path));
       await git(directory,['add','--',...modified]);
       await git(directory,['commit','-s','-m','Address PR review and CI feedback']);
+      repairedCI=logs.length>0 && !activeFeedback.length;
       if (!Array.isArray(result.replies)) throw Error('模型返回的回复格式无效');
       const unique=new Set();
       replies=result.replies.filter(reply=>safeReply(reply.body) && activeFeedback.some(item=>item.id===reply.id))
@@ -1216,6 +1220,7 @@ async function prepare(pr, options) {
       changed=rebaseFiles;
       validation=rebaseValidation;
       replies=[];
+      repairedCI=false;
       manualPatch=rebaseNeedsConfirmation;
       patchError=rejectedPatch;
       note='rebase 已通过验证，追加补丁未通过单测 · '+rejectedPatch;
@@ -1223,7 +1228,7 @@ async function prepare(pr, options) {
       await git(directory,['checkout','--quiet','--detach',commit]);
     }
   }
-  return {...action,head:commit,replies,patchError,note:note || '已准备修改',validation,changed,manualPatch,
+  return {...action,head:commit,replies,repairedCI,patchError,note:note || '已准备修改',validation,changed,manualPatch,
     protectedChange:changed.some(path=>/^\.github\/(?:workflows\/|actions\/)/.test(path) && /permissions|secret/i.test(pr.title))};
 }
 
@@ -1397,7 +1402,9 @@ async function pushCandidate(pr, candidate, automatic) {
     return true;
   };
   const shouldPush=await ensureCurrent();
-  const pending={head:candidate.head,source:candidate.source,replies:candidate.replies,at:time()};
+  const at=pr.pendingPublish?.head===candidate.head?pr.pendingPublish.at:time();
+  const handoff=automatic?authorReviewHandoff(pr,candidate,authorFollowupPolicy(pr.repo),at):null;
+  const pending={head:candidate.head,source:candidate.source,replies:candidate.replies,at,reviewHandoff:handoff};
   set(pr.id,{pendingPublish:pending});
   const push=async url=>{
     enforcePushLimit();
@@ -1431,7 +1438,7 @@ async function pushCandidate(pr, candidate, automatic) {
   }
   const previous=get('own',pr.id);
   set(pr.id,{head:candidate.head,candidate:null,pushRetry:null,phase:'running',checked:'',error:'',lastAction:'已推送 '+candidate.head.slice(0,8)+(candidate.patchError?' · '+candidate.note:''),
-    ciDiagnosis:null,nextCIAttempt:0,checks:[],ciScopeKnown:null,intervention:null,checksPending:true,conflict:false,conflictFiles:[],behind:false,merge:'UNKNOWN',
+    ciDiagnosis:null,nextCIAttempt:0,checks:[],ciScopeKnown:null,intervention:null,reviewHandoff:handoff,checksPending:true,conflict:false,conflictFiles:[],behind:false,merge:'UNKNOWN',
     autoCount:automatic?(previous.autoCount||0)+1:0,autoHead:candidate.head});
   const lessonKey=pr.repo.toLowerCase()+':'+(candidate.recoveryActions || []).join(',');
   const lesson=verifiedRecoveryLesson(pr,candidate,candidate.head,get('recoveryLesson',lessonKey),time());
@@ -1544,6 +1551,61 @@ export async function runAuthor(id, action, automatic = false, selectedChecks) {
   }
 }
 
+async function continueAuthorReview(pr) {
+  jobs.add(pr.id);
+  authorStatus.running=pr.id;
+  try {
+    const handoff=pr.reviewHandoff;
+    const policy=authorFollowupPolicy(pr.repo);
+    set(pr.id,{reviewHandoff:{...handoff,attemptedAt:Date.now()}});
+    const authorized=()=>editablePhase(pr) && settings().authorMode==='auto' &&
+      get('own',pr.id)?.reviewHandoff?.head===handoff.head &&
+      JSON.stringify(authorFollowupPolicy(pr.repo))===JSON.stringify(policy);
+    const repoPath='repos/'+pr.repo+'/pulls/'+pr.number;
+    const [batch,current]=await Promise.all([pullBatch(pr.repo,[pr.number]),pull(pr.repo,pr.number)]);
+    const remote=batch.get(pr.number);
+    if (!remote || !authorized() || !owned(current,pr) || remote.draft!==current.draft) return;
+    if (!remote.draft && remote.requiredCI?.ci==='unknown' && handoff.reviewers.length &&
+        policy.reviewRequest==='addressedReviewers') {
+      const required=await requiredCheckState(pr);
+      if (required?.state==='ready') remote.requiredCI={ci:required.checks.length?'passed':'none'};
+    }
+    const step=authorHandoffStep(pr,remote,policy);
+    if (step==='done') {set(pr.id,{reviewHandoff:null});return;}
+    if (!step || (await threads(pr)).length || !authorized()) return;
+    if (step==='ready') {
+      const result=await gh('graphql',{query:'mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{isDraft headRefOid}}}',
+        variables:{id:current.node_id}});
+      const ready=result.data?.markPullRequestReadyForReview?.pullRequest;
+      if (ready?.isDraft!==false || ready.headRefOid!==handoff.head) return;
+      set(pr.id,{draft:false,checked:'',phase:'checking'});
+      log('已转为待审 · '+handoff.head.slice(0,8),pr.id);
+      return;
+    }
+    const reviews=await pullReviews(pr.repo,pr.number);
+    if (reviews.some(review=>['COMMENTED','CHANGES_REQUESTED'].includes(review.state) &&
+        review.body?.trim() && !same(review.user?.login,status.login) && Date.parse(review.submitted_at)>Date.parse(pr.checked))) return;
+    const latest=await pull(pr.repo,pr.number);
+    if (!authorized() || !owned(latest,pr) || latest.draft || protectedAuthorTitle(latest.title,policy)) return;
+    const reviewers=pendingHandoffReviewers(handoff,latest,reviews,status.login);
+    if (reviewers.length) {
+      await gh(repoPath+'/requested_reviewers',{reviewers});
+      log('已重新请求审查 · '+reviewers.map(login=>'@'+login).join(' '),pr.id);
+    }
+    set(pr.id,{reviewHandoff:null});
+  } catch(error) {
+    const current=get('own',pr.id)?.reviewHandoff;
+    const detail=readableNote(error.message);
+    if (current?.head===pr.reviewHandoff.head && detail!==current.lastError) {
+      set(pr.id,{reviewHandoff:{...current,lastError:detail}});
+      log('重新请求审查待重试 · '+detail,pr.id);
+    }
+  } finally {
+    jobs.delete(pr.id);
+    authorStatus.running='';
+  }
+}
+
 export async function nextAuthor() {
   const mode=settings().authorMode;
   if (trackingPaused() || mode==='observe' || !restReady() || !settings().authorEnabled || authorStatus.running || scanning) return;
@@ -1587,6 +1649,14 @@ export async function nextAuthor() {
       eligible.find(pr=>pr.checks.length || pr.feedback.length || pr.behind);
     if (candidate) {
       await runAuthor(candidate.id,hasConflict(candidate)?'rebase':'repair',true).catch(()=>{});
+      return;
+    }
+    const handoff=pullRequests.find(pr=>pr.reviewHandoff?.head===pr.head && pr.checked &&
+      !pr.pendingPublish && !pr.feedback?.length && !pr.checks?.length && !pr.conflict && !pr.behind &&
+      (pr.draft ? pr.reviewHandoff.ready && authorFollowupPolicy(pr.repo).draft==='readyAfterFix' : !pr.checksPending) &&
+      now-(pr.reviewHandoff.attemptedAt || 0)>=runtime.intervals.authorSync);
+    if (handoff) {
+      await continueAuthorReview(handoff);
       return;
     }
     const diagnostic=list('own').find(pr=>permission(pr) && pr.ciScopeKnown===true && pr.checks?.length &&

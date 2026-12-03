@@ -32,10 +32,34 @@ await writeFile(process.env.REVIEWER_CONFIG,JSON.stringify({
     skip:{label:expensiveSkip,overrideLabels:['run-ci']}
   }},
 }));
-const {labelPlan,fullConclusion}=await import('./author-policy.mjs');
+const {labelPlan,fullConclusion,authorReviewHandoff,authorHandoffStep,pendingHandoffReviewers}=await import('./author-policy.mjs');
+const {authorFollowupPolicy}=await import('./repository-policy.mjs');
+const followupPolicy=authorFollowupPolicy('example/project');
+const fixedAuthorPR={draft:true,head:'fixed',feedback:[],checks:[]};
+const fixedCandidate={head:'fixed',replies:[{author:'Maintainer'},{author:'maintainer'},{author:'second'}],
+  validation:{checks:'pre-commit',testStatus:'passed'}};
+const handoffAt='2026-12-03T01:00:00Z';
+const handoff=authorReviewHandoff(fixedAuthorPR,fixedCandidate,followupPolicy,handoffAt);
+assert.deepEqual(handoff,{head:'fixed',ready:true,reviewers:['maintainer','second'],at:handoffAt});
+assert.equal(authorReviewHandoff(fixedAuthorPR,{...fixedCandidate,replies:[]},followupPolicy,handoffAt),null);
+assert.equal(authorReviewHandoff(fixedAuthorPR,{...fixedCandidate,validation:{checks:'pre-commit',testStatus:'unavailable'}},followupPolicy,handoffAt),null);
+assert.equal(authorReviewHandoff(fixedAuthorPR,{...fixedCandidate,replies:[],repairedCI:true},followupPolicy,handoffAt).ready,true);
+const observedAuthorPR={...fixedAuthorPR,reviewHandoff:handoff};
+const observedRemote={draft:true,head:{sha:'fixed'},requiredCI:{ci:'pending'}};
+assert.equal(authorHandoffStep(observedAuthorPR,observedRemote,followupPolicy),'ready');
+assert.equal(authorHandoffStep(observedAuthorPR,observedRemote,{...followupPolicy,draft:'keepDraft'}),'');
+assert.equal(authorHandoffStep(observedAuthorPR,{...observedRemote,draft:false},followupPolicy),'');
+assert.equal(authorHandoffStep(observedAuthorPR,{...observedRemote,draft:false,requiredCI:{ci:'passed'}},followupPolicy),'request');
+assert.equal(authorHandoffStep(observedAuthorPR,{...observedRemote,title:'do not merge'},followupPolicy),'');
+assert.equal(authorHandoffStep(observedAuthorPR,{...observedRemote,head:{sha:'new'}},followupPolicy),'');
+assert.equal(authorHandoffStep({...observedAuthorPR,pendingPublish:{}},observedRemote,followupPolicy),'');
+assert.equal(authorHandoffStep({...observedAuthorPR,feedback:[{}]},observedRemote,followupPolicy),'');
+assert.deepEqual(pendingHandoffReviewers(handoff,{requested_reviewers:[{login:'Maintainer'}]},[],'author'),['second']);
+assert.deepEqual(pendingHandoffReviewers(handoff,{requested_reviewers:[{login:'Maintainer'}]},
+  [{user:{login:'second'},submitted_at:'2026-12-03T02:00:00Z'}],'author'),[]);
 const store=await import('./store.mjs');
 const ids=await import('./identity.mjs');
-const checks = [];
+const checks = ['verified author fixes can leave Draft, wait for current CI and request review once'];
 const {localWindowInstant,pendingReviewDayReport,queueReviewDayReport,reviewDayReportActive,reviewDayWindow,
   saveReviewDayWindow,updateReviewDayReport}=await import('./review-day-window.mjs');
 assert.equal(localWindowInstant('2026-11-27 16:00','Asia/Shanghai'),'2026-11-27T08:00:00.000Z');

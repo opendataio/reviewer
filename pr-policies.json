@@ -1,0 +1,7 @@
+{
+  "authorFollowup": {
+    "draft": "readyAfterFix",
+    "reviewRequest": "addressedReviewers",
+    "protectedTitlePattern": "\\b(?:do not merge|ci only)\\b"
+  }
+}
