@@ -14,7 +14,17 @@ test('evolution preserves feedback, bilingual sources and plan decisions',async(
     await run(process.execPath,['--input-type=module','-e',`
       import assert from 'node:assert/strict';
       import {record,put} from './store.mjs';
-      import {checkedEvolution,evolutionDashboard,reviewEvolutionPlans} from './evolution.mjs';
+      import {readFileSync} from 'node:fs';
+      import {checkedEvolution,directEvolutionFix,evolutionDashboard,reviewEvolutionPlans} from './evolution.mjs';
+      const filter='public/pr-filter.js';
+      const source=readFileSync(filter,'utf8');
+      const anchor='      .map(value=>({value:sign+key+';
+      const changed=source.replace(anchor,'      .sort((a,b)=>a.localeCompare(b))\\n'+anchor);
+      assert.notEqual(changed,source);
+      const direct=(plan,body)=>directEvolutionFix(plan,{[filter]:source},{[filter]:body},[{old:'old sort',replacement:'new sort'}]);
+      assert.equal(direct({category:'bugfix'},changed),true);
+      assert.equal(direct({category:'bugfix',uncertain:true},changed),false);
+      assert.equal(direct({category:'bugfix'},source.replace('row.text.includes(value)','row.text.startsWith(value)')),false);
       const feedback=record('evolutionFeedback',{note:'Break the report into paragraphs'});
       const body={zh:'改进报告',en:'Improve reports'};
       const evidence={recentProductFeedback:[feedback],comparisons:[],issues:[],incidents:[]};

@@ -78,6 +78,23 @@ async function validate(directory) {
   }
   return (protectedTests?'Isolated smoke checks':'npm test')+(browserRequired?' · Browser checks':'');
 }
+export function directEvolutionFix(plan,files,changes,edits) {
+  const paths=Object.keys(changes);
+  if (!paths.length || plan.uncertain || !['bugfix','ui','usability'].includes(plan.category) ||
+      edits.reduce((count,edit)=>count+(edit.old+'\n'+edit.replacement).split('\n').length,0)>24) return false;
+  if (paths.every(path=>presentationPaths.includes(path))) return true;
+  const filter='public/pr-filter.js';
+  if (paths.length!==1 || paths[0]!==filter) return false;
+  // Restrict direct code publication to the suggestion filtering/sorting block.
+  // Query matching, indexing, formatting, and the rest of the browser code stay outside this scope.
+  const start='available.add(value);\n';
+  const end='      .map(value=>({value:sign+key+';
+  const before=files[filter],after=changes[filter];
+  const begin=before.indexOf(start)+start.length;
+  const finish=before.indexOf(end,begin);
+  return before.includes(start) && finish>begin && after.startsWith(before.slice(0,begin)) &&
+    after.endsWith(before.slice(finish));
+}
 async function commitChanges(directory,files,message) {
   await git(directory,['add','--',...files]);
   await git(directory,['-c','core.hooksPath=/dev/null','commit','-s','-m',message]);
@@ -332,9 +349,7 @@ async function executePlan(initial) {
       const validation=await validate(directory);
       if (settings().evolutionMode!=='publish') throw Error('evolutionDisabled');
       const title=row.title.en.replace(/[\r\n]/g,' ').slice(0,100);
-      const direct=paths.every(path=>presentationPaths.includes(path)) &&
-        ['bugfix','ui','usability'].includes(row.category) && !row.uncertain &&
-        edits.reduce((count,edit)=>count+(edit.old+'\n'+edit.replacement).split('\n').length,0)<=24;
+      const direct=directEvolutionFix(row,files,changes,edits);
       const head=await commitChanges(directory,Object.keys(changes),title || 'Improve Reviewer');
       row=savePlan(row,direct?'publishing':'prepared',{head,validation});
       if (direct) {
