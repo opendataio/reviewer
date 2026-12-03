@@ -44,8 +44,10 @@ export function suggestPRFilters(query,caret,rows) {
     const fragment=normalize(unquote(word.slice(colon+1)));
     const available=new Set([...(logins.has(key)?['@me']:[]),...(commonlyUsed[key] || [])]);
     for (const row of rows) for (const value of row[key] || []) available.add(value);
-    options=[...available].filter(value=>value.includes(logins.has(key) && value!=='@me'?fragment.replace(/^@/,''):fragment))
-      .sort((a,b)=>Number(!a.startsWith(fragment))-Number(!b.startsWith(fragment)))
+    const loginFragment=logins.has(key)?fragment.replace(/^@/,''):fragment;
+    const fragmentFor=value=>value==='@me'?fragment:loginFragment;
+    options=[...available].filter(value=>value.includes(fragmentFor(value)))
+      .sort((a,b)=>Number(!a.startsWith(fragmentFor(a)))-Number(!b.startsWith(fragmentFor(b))))
       .map(value=>({value:sign+key+':'+(/[\s"\\]/.test(value)?JSON.stringify(value):value),detail:qualifiers[key]}));
   } else options=[];
   return {start,end,options:options.slice(0,14)};
