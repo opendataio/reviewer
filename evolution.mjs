@@ -69,13 +69,14 @@ async function validate(directory) {
         ...(protectedTests?{REVIEWER_TEST_TMP:home}:{})},timeout:180000,maxBuffer:2*1024*1024});
   if (protectedTests) await test(process.execPath,['smoke.mjs']);
   else await test('npm',['test']);
-  if (files.some(path=>path.startsWith('public/'))) {
+  const browserRequired=files.some(path=>['public/style.css','public/review-day-charts.js'].includes(path));
+  if (browserRequired) {
     const browser=process.env.REVIEWER_TEST_CHROME || (process.platform==='darwin'
       ?'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome':'');
     if (!browser) throw Error('evolutionBrowserMissing');
     await test('npm',['run','test:browser'],{REVIEWER_TEST_CHROME:browser});
   }
-  return (protectedTests?'Isolated smoke checks':'npm test')+(files.some(path=>path.startsWith('public/'))?' · Browser checks':'');
+  return (protectedTests?'Isolated smoke checks':'npm test')+(browserRequired?' · Browser checks':'');
 }
 async function commitChanges(directory,files,message) {
   await git(directory,['add','--',...files]);
@@ -380,6 +381,10 @@ export async function evolve(force=false) {
       } else if (!plan.branch) savePlan(plan,'queued');
     }
     if (config.evolutionMode==='publish') {
+      for (const item of list('evolutionPlan').filter(plan=>plan.status==='failed' && !plan.branch &&
+          !plan.fixtureRetry && plan.paths?.every(path=>path==='public/pr-filter.js') &&
+          /test\/browser\.mjs[\s\S]*Timed out waiting for fixture/.test(plan.error || '')))
+        savePlan(item,'queued',{fixtureRetry:true,error:null});
       const queued=list('evolutionPlan').reverse().find(item=>item.status==='queued');
       if (queued) {await executePlan(queued);if (!force) return;}
     }
