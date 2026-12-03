@@ -125,7 +125,7 @@ async function request(path, data) {
   }
   if (!response.ok) throw Error(result.error);
   if (response.status===202 && result.commandId) {
-    for (let attempt=0;attempt<(['own-review','pr-ci-repair','connection-install'].includes(path)?720:24);attempt++) {
+    for (let attempt=0;attempt<(['own-review','pr-ci-repair','connection-install','connection-check'].includes(path)?720:24);attempt++) {
       const command=await request('admin-command-status',{id:result.commandId});
       if (command.status==='done') return command.result ?? {ok:true};
       if (command.status==='failed') throw Error(command.error);
@@ -762,12 +762,23 @@ const check = (name,nameText,value) => `<label class="check"><input type="checkb
 const effortNames={low:uiCopy("ui.low"),medium:uiCopy("ui.medium-2"),high:uiCopy("ui.high"),xhigh:uiCopy("ui.extra-high"),max:uiCopy("ui.max"),ultra:uiCopy("ui.ultra")};
 const effortOptions=(model,selected)=>model.efforts.map(effort=>
   `<option value="${effort}" ${effort===selected?'selected':''}>${effortNames[effort]}</option>`).join('');
-const connectionToolIds={Codex:'codex','Claude Code':'claude',Doubao:'doubao',WorkBuddy:'workbuddy'};
-function connectionInstallButton(name) {
+const connectionToolIds={GitHub:'github',Codex:'codex','Claude Code':'claude',Doubao:'doubao',WorkBuddy:'workbuddy'};
+function connectionToolStatus(id) {
+  const auth=state.connections.toolAuth?.[id];
+  if(auth) return auth;
+  return (id==='github'?Boolean(state.status.login):state.taskAgents?.some(agent=>agent.id===id && agent.available))
+    ? 'manual':'missing';
+}
+function connectionToolActions(name) {
   const id=connectionToolIds[name];
-  if (!state.workerOnline || !state.connections.installable?.includes(id) ||
-      state.taskAgents?.some(agent=>agent.id===id && agent.available)) return '';
-  return action(uiCopy('connections.install'),'connection-install',id);
+  if (!id || !state.workerOnline) return '';
+  const status=connectionToolStatus(id);
+  if (status==='missing') return state.connections.installable?.includes(id)
+    ? action(uiCopy('connections.install'),'connection-install',id):'';
+  const check=state.connections.toolAuth && status!=='manual'?action(uiCopy('connections.check'),'connection-check',id):'';
+  const login=state.mode!=='admin' && state.connections.terminalLogin && status!=='ready'
+    ? action(uiCopy('connections.loginButton'),'connection-login',id):'';
+  return check+login;
 }
 
 function settingsPage() {
@@ -780,10 +791,8 @@ function settingsPage() {
     {id:'workbuddy',label:'WorkBuddy Code',available:false},
   ];
   const items = [
-    ['GitHub', status.login ? '@'+status.login+uiCopy("ui.explicit-mentions-only") : uiCopy("ui.waiting-for-github-cli-sign-in")],
     ...Object.entries(connectionToolIds).map(([name,id])=>[name,
-      id===config.provider && status.modelError ? status.modelError :
-      state.taskAgents?.some(agent=>agent.id===id && agent.available) ? uiCopy('connections.cliFound') : uiCopy('connections.cliMissing')]),
+      uiCopy('connections.auth.'+connectionToolStatus(id))]),
     ['Slack', connections.slackStatus.connected ? uiCopy("ui.connected") : connections.slackBridgeRuns?.length
       ? translate(uiCopy("ui.using-the-existing-chatgpt-slack-connection"))+' · '+when(connections.slackBridgeRuns[0].at)
       : connections.slackBridgeConfigured ? uiCopy("ui.chatgpt-slack-connection-configured-awaiting-sync")
@@ -811,7 +820,7 @@ function settingsPage() {
     </form></section>` +
     `<section class="panel"><div class="panel-heading"><h2>${uiCopy("ui.app-connections")}</h2></div>
     ${state.mode==='admin'?`<p class="description">${uiCopy('connections.admin')}</p>`:''}<div class="connections">
-    ${items.map(([name,desc])=>`<div class="connection"><h3>${name}</h3><p>${escape(desc)}</p><div class="actions connection-actions">${action(uiCopy("ui.connection-guide"),'connection',name)}${connectionInstallButton(name)}</div></div>`).join('')}</div></section>
+    ${items.map(([name,desc])=>`<div class="connection"><h3>${name}</h3><p>${escape(desc)}</p><div class="actions connection-actions">${action(uiCopy("ui.connection-guide"),'connection',name)}${connectionToolActions(name)}</div></div>`).join('')}</div></section>
     <section class="panel"><div class="panel-heading"><h2>${uiCopy("ui.tracking-rules")}</h2></div>
     <form class="form" data-form="settings">
     <label>${uiCopy("ui.repositories")} <small>${uiCopy("ui.use-one-owner-repo-per-line-use-for-all")}</small><textarea name="repos">${escape(config.repos.join('\n'))}</textarea></label>
@@ -1525,13 +1534,15 @@ function connectionGuide(name) {
   }[name];
   if (!guide) return;
   const toolId=connectionToolIds[name];
-  const installedPath=state.connections.installedTools?.[toolId];
-  const loginArguments={codex:' login',claude:' auth login',doubao:' login',workbuddy:''};
+  const cliNames={github:'gh',codex:'codex',claude:'claude',doubao:'doubao',workbuddy:'codebuddy'};
+  const installedPath=state.connections.installedTools?.[toolId] || cliNames[toolId];
+  const loginArguments={github:' auth login --hostname github.com --web',codex:' login',claude:' auth login',doubao:' login',workbuddy:''};
   const loginCommand=installedPath ? "'"+installedPath.replaceAll("'","'\\''")+"'"+loginArguments[toolId] : '';
   openDrawer(name,'',`<p class="description">${escape(guide[0])}</p>
     <p class="description">${uiCopy('connections.aiHelp')}</p>
     ${state.mode==='admin'?`<p class="description">${uiCopy('connections.admin')}</p>`:''}
-    <div class="actions">${connectionInstallButton(name)}</div>
+    ${toolId?`<p>${uiCopy('connections.auth.'+connectionToolStatus(toolId))}</p>`:''}
+    <div class="actions">${connectionToolActions(name)}</div>
     ${loginCommand?`<p><code>${escape(loginCommand)}</code></p>`:''}
     ${guide[1]?`<a href="${guide[1]}" target="_blank" rel="noreferrer">${uiCopy("ui.open-official-setup-guide")}</a>`:''}${guide[2]||''}`);
 }
@@ -1876,15 +1887,18 @@ document.addEventListener('click', async event => {
     return;
   }
   if (name==='connection') { connectionGuide(id);return; }
-  if (name==='connection-install') {
-    const button=event.target.closest('[data-action=connection-install]');
+  if (['connection-install','connection-check','connection-login'].includes(name)) {
     button.disabled=true;
-    toast(text('connections.installing'));
+    if(name==='connection-install') toast(text('connections.installing'));
     try {
-      await request('connection-install',{id});
+      const result=await request(name,{id});
+      if(name==='connection-login') {
+        toast(text('connections.terminalOpened'));
+        return;
+      }
       await refresh(true);
       if(drawer.open && drawer.contains(button)) connectionGuide(Object.keys(connectionToolIds).find(name=>connectionToolIds[name]===id));
-      toast(text('connections.installed'));
+      toast(text('connections.auth.'+result.status));
     } catch(error) {toast(text(error.message));}
     finally {button.disabled=false;}
     return;

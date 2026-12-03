@@ -35,3 +35,43 @@ fs.writeFileSync(path.join(bin,'claude'),'#!/bin/sh\\nprintf "fixture 1.0\\\\n"\
     await rm(state,{recursive:true,force:true});
   }
 });
+
+test('login checks distinguish Doubao sign-in requirements from unavailable providers and verify GitHub without exposing output',async()=>{
+  const state=await mkdtemp(join(tmpdir(),'reviewer-auth-test-'));
+  const oldPath=process.env.PATH;
+  try {
+    const doubao=join(state,'doubao');
+    await writeFile(doubao,'#!/bin/sh\nprintf "login_required\n" >&2\nexit 4\n',{mode:0o700});
+    await writeFile(join(state,'gh'),'#!/bin/sh\nprintf "test-user\n"\n',{mode:0o700});
+    process.env.PATH=state+delimiter+oldPath;
+    const {refreshToolAuth,connectionAuthState}=await import('../connection-tools.mjs');
+    assert.equal(await refreshToolAuth('doubao',true),'login');
+    assert.equal(await refreshToolAuth('github',true),'ready');
+    assert.equal(connectionAuthState().doubao,'login');
+    await writeFile(doubao,'#!/bin/sh\nprintf "connection timeout\n" >&2\nexit 2\n',{mode:0o700});
+    assert.equal(await refreshToolAuth('doubao',true),'unavailable');
+    await writeFile(doubao,'#!/bin/sh\nprintf "verified\n"\n',{mode:0o700});
+    assert.equal(await refreshToolAuth('doubao',true),'ready');
+  } finally {
+    process.env.PATH=oldPath;
+    await rm(state,{recursive:true,force:true});
+  }
+});
+
+test('GitHub CLI install uses the worker Homebrew formula and verifies the resulting binary',async()=>{
+  const state=await mkdtemp(join(tmpdir(),'reviewer-gh-install-test-'));
+  const oldPath=process.env.PATH;
+  try {
+    await writeFile(join(state,'brew'),`#!${process.execPath}
+const assert=require('node:assert/strict'),fs=require('node:fs');
+assert.deepEqual(process.argv.slice(2),['install','gh']);
+assert.equal(process.env.HOMEBREW_NO_AUTO_UPDATE,'1');
+fs.writeFileSync(${JSON.stringify(join(state,'gh'))},'#!/bin/sh\\nprintf "gh fixture\\\\n"\\n',{mode:0o700});
+`,{mode:0o700});
+    process.env.PATH=state;
+    assert.deepEqual(await installConnectionTool(state,'github'),{installed:true});
+  } finally {
+    process.env.PATH=oldPath;
+    await rm(state,{recursive:true,force:true});
+  }
+});

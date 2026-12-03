@@ -229,7 +229,7 @@ REVIEWER_TEST_CHROME=/path/to/chrome npm run test:cloud:browser
 
 ### 应用连接
 
-在 **连接与设置 → 应用连接** 查看执行器的工具。在 Worker 安装按钮使用执行器上的 npm，将 Codex、Claude Code、豆包 CLI 或 WorkBuddy Code 的官方软件包安装到执行器自己的状态目录。安装后可在连接指南查看登录命令。管理员端通过 MongoDB 读取执行器状态并下发安装请求。
+在 **连接与设置 → 应用连接** 查看执行器的工具。在 Worker 安装按钮使用执行器上的 npm，将 Codex、Claude Code、豆包 CLI 或 WorkBuddy Code 的官方软件包安装到执行器自己的状态目录。Worker 已有 Homebrew 时，也可一键安装 GitHub CLI。支持状态探测的工具会自动验证登录，可在指南中手工复查。本地 macOS Worker 还可从指南打开终端登录。管理员端通过 MongoDB 读取执行器状态并下发安装请求。
 
 界面文案维护在 `public/locale-zh.js` 和 `public/locale-en.js`。新增文案请使用共享消息键，并维护两种语言。历史状态消息仍使用兼容翻译表。
 

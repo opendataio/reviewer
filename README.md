@@ -227,7 +227,7 @@ My PRs also provides **Review now**. Its findings stay private in Reviewer, with
 
 ### App connections
 
-Open **Connections & settings → App connections** to check the worker’s tools. **Install on worker** installs the official Codex, Claude Code, Doubao or WorkBuddy Code npm package in the worker’s own state directory. It requires npm on the worker. Reopen the connection guide for the login command. The administrator reads the worker’s status and queues installation through MongoDB.
+Open **Connections & settings → App connections** to check the worker’s tools. **Install on worker** installs the official Codex, Claude Code, Doubao or WorkBuddy Code npm package in the worker’s own state directory. It requires npm on the worker. GitHub CLI can also be installed from this page when the worker has Homebrew. Supported CLIs automatically report sign-in status, and the guide offers a manual recheck. On a local macOS worker, open a terminal sign-in session directly from the guide. The administrator reads the worker’s status and queues installation through MongoDB.
 
 UI copy is maintained in `public/locale-en.js` and `public/locale-zh.js`. Use a shared message key when adding an interface label, and add its value in both languages. Historical status messages still use the compatibility translation table.
 

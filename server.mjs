@@ -1,5 +1,5 @@
 import {messages as shellCopy} from './public/locale-zh.js';
-import {connectionInstallers,installConnectionTool,installedToolPaths,addToolPaths} from './connection-tools.mjs';
+import {connectionInstallers,installConnectionTool,installedToolPaths,addToolPaths,connectionAuthState,refreshToolAuth,refreshConnectionAuth,openConnectionLogin} from './connection-tools.mjs';
 import {reviewProviderCapabilities,reviewProviderIds} from './model.mjs';
 import {goodSecondParent,saveGoodSecondParent} from './ci-good-second.mjs';
 import {taskAgentCapabilities} from './task-agents.mjs';
@@ -91,7 +91,7 @@ async function body(req, limit=32000) {
 }
 if (!adminMode && !trackingPaused()) backfillReviewHistory();
 function connectionState() {
-  return {installable:connectionInstallers(),installedTools:installedToolPaths(stateDir),slackConfigured,slackStatus,slackBridgeConfigured,
+  return {terminalLogin:process.platform==='darwin',toolAuth:connectionAuthState(),installable:connectionInstallers(),installedTools:installedToolPaths(stateDir),slackConfigured,slackStatus,slackBridgeConfigured,
     buildkiteConfigured:Boolean(process.env.BUILDKITE_API_TOKEN),slackMembers:process.env.SLACK_USER_IDS || '',
     doubao:Boolean(runtime.doubaoEndpoint && process.env.ARK_API_KEY && process.env.ARK_MODEL)};
 }
@@ -344,7 +344,12 @@ async function route(action, input, fromAdmin=false) {
     return;
   }
   if (action==='review-history') {changeReviewHistory(input);return;}
-  if (action === 'connection-install') return installConnectionTool(stateDir,input.id);
+  if (action === 'connection-install') {
+    const result=await installConnectionTool(stateDir,input.id);
+    return {...result,status:await refreshToolAuth(input.id,true)};
+  }
+  if (action === 'connection-check') return {status:await refreshToolAuth(input.id,true)};
+  if (action === 'connection-login') return openConnectionLogin(stateDir,input.id);
   if (action === 'connection-save') {
     await saveConnection(input.app,input);
     log('已保存应用连接设置');
@@ -556,6 +561,8 @@ async function handleRequest(req, res, remote) {
   try {
     if (remote && ['/api/review-day-report-receipt','/api/ci-jira-receipt','/api/slack-replay'].includes(url.pathname)) return send(res,403,{error:'仅允许本机入口'});
     const requestedAction=url.pathname.slice(5);
+    if (requestedAction==='connection-login' && (remote || adminMode))
+      return send(res,403,{error:'connectionLoginUnavailable'});
     const action=({'ai-task-send':'codex-chat-send','ai-task-history':'codex-chat-history','ai-task-cancel':'codex-chat-cancel'})[requestedAction] || requestedAction;
     const input=await body(req,['config-preview','config-import','config-backup-save'].includes(action)?configTransferLimit:action==='codex-chat-send'?80000:undefined);
     if(action==='storage-summary') {await refreshAdminStorage();return send(res,200,{records:storageRecords(),...(storage==='mongodb'?await mongoControl('storage-summary',{force:input.force===true}):{usage:{available:false,error:'本机 SQLite 使用条数及单条大小限制'},collections:[]})});}
@@ -598,6 +605,8 @@ createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', (
   console.log('Reviewer listening http://' + host);
   presence.start();
   if (adminMode) return;
+  refreshConnectionAuth();
+  setInterval(refreshConnectionAuth,60000).unref();
   recoverLocalChat();
   const maintainStorage=async()=>{sweepRetention();if(storage==='mongodb') databaseUsage=await mongoControl('storage-sweep',{});};
   void maintainStorage().catch(error=>console.error('Reviewer retention:',error.message));
