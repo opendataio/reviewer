@@ -1,3 +1,4 @@
+import {taskAgentCapabilities} from './task-agents.mjs';
 import {chatHistory,submitChat,answerChat,nextLocalChat,recoverLocalChat,activeCodexChat,cancelChat} from './codex-chat.mjs';
 import {knownPR,prDetails,refreshPRChecks,savePRWatch,repairSelection,reviewOwnPR} from './pr-details.mjs';
 import {repairTrackedCI as actOnSelectedCIRepair,authorFollowThrough,authorEvidenceWait} from './author.mjs';
@@ -123,6 +124,7 @@ function snapshot(deployments) {
   return { nonce, config, configBackup:backupSettings(), codexModels:worker?.codexModels ?? codexModels,
     workspaceTitle:worker?.workspaceTitle ?? runtime.workspaceTitle, quotaTimeZone:worker?.quotaTimeZone ?? runtime.quotaTimeZone,
     version, storageTarget, mode:serviceMode, trackingPaused:trackingPaused(), deployments,
+    taskAgents:adminMode?worker?.taskAgents || []:taskAgentCapabilities(),
     databaseUsage:adminMode?worker?.databaseUsage || null:databaseUsage,
     workerOnline:adminMode?adminWorkerOnline():true,codexChatRunning:adminMode?worker?.codexChatRunning || null:activeCodexChat(),
     updateLog:{history:release?.history || [],repository:release?.repository ?? null}, status:worker?.status ?? status,
@@ -533,7 +535,8 @@ async function handleRequest(req, res, remote) {
       ((remote || req.headers.origin) && req.headers.origin!==origin)) return send(res, 403, { error: '请求无权操作' });
   try {
     if (remote && ['/api/review-day-report-receipt','/api/ci-jira-receipt','/api/slack-replay'].includes(url.pathname)) return send(res,403,{error:'仅允许本机入口'});
-    const action=url.pathname.slice(5);
+    const requestedAction=url.pathname.slice(5);
+    const action=({'ai-task-send':'codex-chat-send','ai-task-history':'codex-chat-history','ai-task-cancel':'codex-chat-cancel'})[requestedAction] || requestedAction;
     const input=await body(req,['config-preview','config-import','config-backup-save'].includes(action)?configTransferLimit:action==='codex-chat-send'?80000:undefined);
     if(action==='storage-summary') {await refreshAdminStorage();return send(res,200,{records:storageRecords(),...(storage==='mongodb'?await mongoControl('storage-summary',{force:input.force===true}):{usage:{available:false,error:'本机 SQLite 使用条数及单条大小限制'},collections:[]})});}
     if(action==='storage-list') {await refreshAdminStorage();return send(res,200,input.collection==='records'?storageRecords(input):await mongoControl('storage-list',input));}
@@ -541,8 +544,9 @@ async function handleRequest(req, res, remote) {
     if (action==='codex-chat-cancel') return send(res,200,await cancelChat(input.id));
     if (action==='codex-chat-history') return send(res,200,{messages:await chatHistory()});
     if (action==='codex-chat-send') {
+      if(input.provider && input.provider!=='codex' && !(adminMode?sharedRuntime()?.taskAgents:taskAgentCapabilities())?.some(agent=>agent.id===input.provider && agent.available)) throw Error('Worker 未安装所选工具或尚未更新，请先更新 Worker 并完成工具登录');
       const result=await submitChat(input);
-      if (!adminMode) void nextLocalChat().catch(error=>console.error('Codex chat:',error.message));
+      if (!adminMode) void nextLocalChat().catch(error=>console.error('AI task:',error.message));
       return send(res,202,result);
     }
     if (action==='pr-details') {await refreshAdminStorage();return send(res,200,prDetails(input));}
@@ -577,9 +581,9 @@ createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', (
   const maintainStorage=async()=>{sweepRetention();if(storage==='mongodb') databaseUsage=await mongoControl('storage-sweep',{});};
   void maintainStorage().catch(error=>console.error('Reviewer retention:',error.message));
   setInterval(()=>void maintainStorage().catch(error=>console.error('Reviewer retention:',error.message)),60000);
-  setInterval(()=>void nextLocalChat().catch(error=>console.error('Codex chat:',error.message)),1000);
+  setInterval(()=>void nextLocalChat().catch(error=>console.error('AI task:',error.message)),1000);
   if (storage==='mongodb') startAdminCommands((action,input)=>route(action,input,true),()=>({
-    defaults:localConfig.defaults, status, authorStatus, activeReviews:activeReviews(), codexChatRunning:activeCodexChat(), databaseUsage,codexModels, budget:quota(),
+    defaults:localConfig.defaults, status, authorStatus, activeReviews:activeReviews(), codexChatRunning:activeCodexChat(), databaseUsage,taskAgents:taskAgentCapabilities(),codexModels, budget:quota(),
     workspaceTitle:runtime.workspaceTitle, quotaTimeZone:runtime.quotaTimeZone, connections:connectionState(),
   }),error=>console.error('Reviewer database control:',error.message));
   if (process.env.REVIEWER_NO_BACKGROUND) return;

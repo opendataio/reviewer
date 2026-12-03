@@ -11,7 +11,8 @@ export function chatInput(input) {
   if(input.directory!==undefined && (typeof input.directory!=='string' || input.directory.length>2000 || input.directory && !isAbsolute(input.directory))) throw Error('工作目录必须是 Worker 上的绝对路径');
   if(input.timeoutMinutes!==undefined && (!Number.isInteger(input.timeoutMinutes) || input.timeoutMinutes<1 || input.timeoutMinutes>1440)) throw Error('超时须为 1–1440 分钟');
   if(input.model!==undefined && (typeof input.model!=='string' || !/^[a-zA-Z0-9_.-]{0,80}$/.test(input.model))) throw Error('模型名称无效');
-  return {id:input.id,text:input.text,context:input.context!==false,mode:'task',directory:input.directory || '',timeoutMinutes:input.timeoutMinutes || 60,model:input.model || ''};
+  if(input.provider!==undefined && (typeof input.provider!=='string' || !/^[a-z][a-z0-9_-]{0,39}$/.test(input.provider))) throw Error('AI 工具名称无效');
+  return {provider:input.provider || 'codex',id:input.id,text:input.text,context:input.context!==false,mode:'task',directory:input.directory || '',timeoutMinutes:input.timeoutMinutes || 60,model:input.model || ''};
 }
 
 export const chatRows=rows=>rows.sort((a,b)=>String(b.at).localeCompare(String(a.at)) || b.id.localeCompare(a.id)).slice(0,20);
@@ -26,7 +27,7 @@ export async function submitChat(input) {
   const clean=chatInput(input);
   if (storage==='mongodb') return mongoControl('chat-enqueue',clean);
   const prior=get('codexChat',clean.id);
-  if (prior && (prior.text!==clean.text || prior.context!==clean.context || prior.directory!==clean.directory || prior.timeoutMinutes!==clean.timeoutMinutes || prior.mode!==clean.mode || prior.model!==clean.model)) throw Error('请求编号已被使用');
+  if (prior && ((prior.provider || 'codex')!==clean.provider || prior.text!==clean.text || prior.context!==clean.context || prior.directory!==clean.directory || prior.timeoutMinutes!==clean.timeoutMinutes || prior.mode!==clean.mode || prior.model!==clean.model)) throw Error('请求编号已被使用');
   if (!prior) transaction(()=>{
     if (list('codexChat').filter(row=>['pending','running'].includes(row.status)).length>=20) throw Error('对话队列已满，请等待已有请求完成');
     put('codexChat',clean.id,{...clean,at:time(),status:'pending'});trimLocal();
@@ -37,7 +38,7 @@ let activeChat=null;
 export const activeCodexChat=()=>activeChat;
 export async function answerChat(input) {
   const clean=chatInput(input);
-  if (activeChat) throw Error('Codex 正在处理上一条请求');
+  if (activeChat) throw Error('AI 工具正在处理上一条请求');
   activeChat=clean.id;
   try {
     const history=await chatHistory();

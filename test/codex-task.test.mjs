@@ -77,3 +77,43 @@ test('real Codex can execute a file task in an isolated directory', {skip:!proce
     assert.match(result.reply,/reviewer-task-ok/);
   } finally {await rm(root,{recursive:true,force:true});}
 });
+
+test('Claude Code, Doubao and custom CLI agents execute in the task workspace without cross-provider defaults',async()=>{
+  const {taskInvocation,taskAgentCapabilities}=await import('../task-agents.mjs');
+  const root=await mkdtemp(join(tmpdir(),'reviewer-ai-agents-'));
+  try {
+    const fake=join(root,'agent');
+    await writeFile(fake,`#!${process.execPath}
+const fs=require('node:fs');
+const args=process.argv.slice(2);
+let prompt='';process.stdin.on('data',s=>prompt+=s);process.stdin.on('end',()=>{
+ fs.writeFileSync('agent-proof.txt','real-file');
+ fs.writeFileSync('invocation.json',JSON.stringify({args,prompt,cwd:process.cwd()}));
+ if(args.includes('--output-format')) {
+  console.log(JSON.stringify({type:'assistant',message:{content:[{type:'tool_use',id:'tool',name:'Bash',input:{command:'write agent-proof.txt'}}]}}));
+  console.log(JSON.stringify({type:'user',message:{content:[{type:'tool_result',tool_use_id:'tool',content:'file verified'}]}}));
+  console.log(JSON.stringify({type:'result',is_error:false,result:'Claude file checked'}));
+ } else console.log('Doubao file checked');
+});
+`,{mode:0o700});
+    for(const provider of ['claude','doubao','other']) {
+      const env={...process.env,REVIEWER_CLAUDE_BIN:fake,REVIEWER_DOUBAO_BIN:fake,
+        REVIEWER_TASK_AGENTS:JSON.stringify({other:{label:'Other Agent',bin:fake,format:'text',args:['--prompt','{prompt}']}})};
+      const result=await executeCodexTask({id:randomUUID(),provider,text:'write file'}, {root,env,settings:{codexModel:'codex-only'}});
+      assert.equal(result.status,'done',result.error);assert.equal(result.provider,provider);
+      assert.equal(await readFile(join(result.workspace,'agent-proof.txt'),'utf8'),'real-file');
+      assert.match(result.reply,/file checked/);
+      const invoked=JSON.parse(await readFile(join(result.workspace,'invocation.json'),'utf8'));
+      assert.ok(!invoked.args.includes('codex-only'));assert.match(invoked.prompt || invoked.args.join(' '),/CURRENT USER TASK:\nwrite file/);
+      if(provider==='claude') {assert.equal(result.commands[0].status,'completed');assert.match(result.outputTail,/file verified/);}
+      assert.equal(taskAgentCapabilities(env).find(row=>row.id===provider).available,true);
+    }
+    assert.throws(()=>taskInvocation('missing',{workspace:root,output:'unused',prompt:'task'}),/未配置/);
+    assert.throws(()=>taskInvocation('doubao',{workspace:root,output:'unused',prompt:'task',model:'codex-model'}),/默认模型/);
+    assert.equal(taskAgentCapabilities({...process.env,REVIEWER_CLAUDE_BIN:'/missing/claude'}).find(row=>row.id==='claude').available,false);
+    const fail=join(root,'failure');
+    await writeFile(fail,`#!${process.execPath}\nprocess.stdin.resume();process.stdin.on('end',()=>console.log(JSON.stringify({type:'result',is_error:true,result:'Please log in'})));\n`,{mode:0o700});
+    const failed=await executeCodexTask({id:randomUUID(),provider:'claude',text:'test'},{root,bin:fail});
+    assert.equal(failed.status,'failed');assert.match(failed.error,/Please log in/);
+  } finally {await rm(root,{recursive:true,force:true});}
+});

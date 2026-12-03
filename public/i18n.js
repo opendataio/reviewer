@@ -8,6 +8,11 @@ const phrases = {
 
   '任务模型':'Task model',
 
+  'AI 任务':'AI tasks','AI 工具':'AI agent','AI 正在执行':'AI is executing','Worker 未安装或未配置':'Not installed or configured on worker',
+  '可用表示 Worker 已找到命令行工具；使用前需在 Worker 登录对应账号。':'Available means the worker found the executable; sign in to that tool on the worker before use.',
+  '通过 MongoDB 把任务交给 Worker 的 AI 工具执行，保存最近 20 条任务及结果。':'Send tasks through MongoDB to an AI agent on the worker. Keep the latest 20 tasks and results.',
+  '所选 AI 工具使用 Worker 当前用户的权限执行命令、读写文件和联网。管理员端只读写 MongoDB。':'The selected AI agent executes with the worker user’s permissions. The administrator only reads and writes MongoDB.',
+  '留空使用工具默认模型':'Leave blank to use the agent’s default model',
   'Codex 任务':'Codex tasks','通过 MongoDB 把任务交给 Worker 的 Codex 执行，保存最近 20 条任务及结果。':'Send tasks through MongoDB for the worker’s Codex to execute. Keep the latest 20 tasks and results.',
   '任务指令':'Task instruction','描述要在 Worker 上执行的任务…':'Describe the task to execute on the worker…',
   'Worker 工作目录（可选）':'Worker directory (optional)','留空使用此任务的独立工作目录':'Leave empty for a separate task workspace','超时（分钟）':'Timeout (minutes)',

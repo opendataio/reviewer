@@ -33,7 +33,7 @@ The UI calls the execution role **Worker**; its environment value is `REVIEWER_M
 | Run a model, Git checkouts, validation, author maintenance | Yes, when enabled | No |
 | `gh` and GitHub credentials | Required for GitHub work | **Not required** |
 | Codex CLI and login | Required when using the Codex provider | **Not required** |
-| Claude Code | No built-in provider currently | **Not required** |
+| Claude Code / Doubao CLI | Optional AI task agents | **Not required** |
 | MongoDB | Required for a shared deployment; SQLite also works standalone | Required |
 | Read shared results and submit supported management requests | Yes | Yes, through MongoDB |
 | Browser login, HTTPS-facing gateway | Local worker UI is loopback-only by default | Hosted entry point provides sign-in behind HTTPS |
@@ -223,13 +223,23 @@ Every PR list provides details with paginated, PR-specific activity and current-
 
 My PRs also provides **Review now**. Its findings stay private in Reviewer, without approving your own PR or posting review comments. Administrator pages read the shared history from MongoDB and send operational requests through MongoDB to the worker. They require no GitHub or model CLI installation. Activity already removed by older versions cannot be recovered; new PR activity is retained independently from the recent global feed.
 
-### Codex tasks through the worker
+### AI tasks through the worker
 
-Open **Codex tasks** to submit instructions for actual execution on the worker. The administrator only writes tasks and cancellation requests to MongoDB and reads progress and results from MongoDB. The worker atomically claims each task and runs its logged-in Codex with command execution, filesystem write access and networking under the worker's Unix account. This uses a dedicated execution runner; ordinary PR reviews retain their existing read-only model runner.
+Open **AI tasks**, choose Codex, Claude Code, Doubao, or a configured agent, to submit instructions for actual execution on the worker. The administrator only writes tasks and cancellation requests to MongoDB and reads progress and results from MongoDB. The worker atomically claims each task and runs the selected, logged-in AI CLI with command execution, filesystem write access and networking under the worker's Unix account. This uses a dedicated execution runner; ordinary PR reviews retain their existing read-only model runner.
 
 The latest 20 tasks and results are shared across administrator devices and survive restarts. A task can use a specified absolute directory on the worker, or a separate workspace by default. The page shows command evidence, output, exit code, and final summary. Recent completed tasks can be included as context. Set a timeout of 1–1440 minutes (default 60) and cancel queued or running tasks from the page.
 
-Tasks use a separate serial queue so long-running work does not block PR administrator operations. Stable request IDs prevent duplicate submissions. Worker interruption marks a task interrupted instead of replaying commands. Each task has its own IPC-linked process group, so worker loss, cancellation or timeout stops that task's Codex and foreground tools without signalling unrelated Reviewer processes. Completed task workspaces remain on the worker; limiting history does not delete user-created files.
+Tasks use a separate serial queue so long-running work does not block PR administrator operations. Stable request IDs prevent duplicate submissions. Worker interruption marks a task interrupted instead of replaying commands. Each task has its own IPC-linked process group, so worker loss, cancellation or timeout stops that task's agent and foreground tools without signalling unrelated Reviewer processes. Completed task workspaces remain on the worker; limiting history does not delete user-created files.
+
+Tools and login credentials belong only on the worker. Availability means the executable exists, not that authentication has been verified. The runner never silently switches agents. Codex uses the Reviewer model by default; other tools use their own model defaults. Model overrides are optional. Claude Code uses its non-interactive stream-JSON interface; Doubao CLI uses `doubao -p`. Tool evidence depends on what each CLI reports; plain-text adapters show stdout and the process exit code. The PR review provider remains independent.
+
+Workers discover `codex`, `claude`, and `doubao` on their service PATH. Override executable locations with `REVIEWER_CODEX_BIN`, `REVIEWER_CLAUDE_BIN`, or `REVIEWER_DOUBAO_BIN`. Add other tools with a worker-only `REVIEWER_TASK_AGENTS` JSON object, for example:
+
+```json
+{"other":{"label":"Other agent","bin":"/absolute/path/to/agent","format":"text","args":["-p","{prompt}"]}}
+```
+
+Arguments are passed directly without a shell. `{prompt}`, `{workspace}`, and `{model}` placeholders are supported; without `{prompt}`, the instruction is sent on stdin. Custom model overrides require a `{model}` argument. Configure unattended execution according to that tool's documented permissions. Restart the worker after changing its environment. Administrator nodes never probe or run these executables. Existing task history and queued Codex tasks remain compatible.
 
 ### Bounded database storage
 

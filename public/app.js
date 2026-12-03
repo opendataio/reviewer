@@ -4,7 +4,7 @@ const chartModule=await import('/review-day-charts.js').catch(()=>null);
 const content = document.querySelector('#content');
 const drawer = document.querySelector('#detail');
 const connectionStatus = document.querySelector('#connection-status');
-const navNames = {queue:'PR 队列',reviewDay:'Review Day',assigned:'分配给我',approvals:'批准总结',author:'我的 PR',failedCI:'Failed CI',codexChat:'Codex 任务',storage:'数据管理',identity:'人物与身份',projects:'项目',profile:'审查画像',activity:'活动记录',updates:'更新记录',deployments:'部署实例',settings:'连接与设置'};
+const navNames = {queue:'PR 队列',reviewDay:'Review Day',assigned:'分配给我',approvals:'批准总结',author:'我的 PR',failedCI:'Failed CI',codexChat:'AI 任务',storage:'数据管理',identity:'人物与身份',projects:'项目',profile:'审查画像',activity:'活动记录',updates:'更新记录',deployments:'部署实例',settings:'连接与设置'};
 const phases = {checking:'读取中',queued:'等我 Review',ready:'草稿待看',reviewer:'等我 Review',manualReview:'待人工审查',author:'等作者',quiet:'已审查，无评论',
   approved:'已批准',merged:'已合并',paused:'已暂停',ignored:'已忽略',closed:'已关闭',draftPR:'Draft PR',private:'私有仓库',own:'自己的 PR',
   old:'超出时间范围',disabled:'项目已停用',filtered:'人物规则未通过',needs:'等我处理',prepared:'候选已验证',running:'等 CI',watching:'跟进中',
@@ -645,17 +645,19 @@ function deploymentsPage() {
     }).join('')}</div>`;
 
 }
-let chatMessages=[],chatDraft='',chatContext=true,chatRequestId,chatLoading=false,chatSending=false,chatDirectory='',chatTimeout=60,chatModel='';
-const chatStatus={pending:'等待 Worker',running:'Codex 正在执行',done:'执行结束',failed:'执行失败',interrupted:'执行已中断',cancelled:'已取消'};
+let chatMessages=[],chatDraft='',chatContext=true,chatRequestId,chatLoading=false,chatSending=false,chatDirectory='',chatTimeout=60,chatModel='',chatProvider='codex';
+const chatStatus={pending:'等待 Worker',running:'AI 正在执行',done:'执行结束',failed:'执行失败',interrupted:'执行已中断',cancelled:'已取消'};
 function codexChatPage() {
-  return hero('Codex 任务','通过 MongoDB 把任务交给 Worker 的 Codex 执行，保存最近 20 条任务及结果。')+
+  return hero('AI 任务','通过 MongoDB 把任务交给 Worker 的 AI 工具执行，保存最近 20 条任务及结果。')+
     `<section class="panel"><form class="form codex-chat-form" data-form="codex-chat">
+      <label>AI 工具<select name="provider">${(state.taskAgents?.length?state.taskAgents:[{id:'codex',label:'Codex',available:true},{id:'claude',label:'Claude Code',available:false},{id:'doubao',label:'Doubao',available:false}]).map(agent=>`<option value="${escape(agent.id)}" ${chatProvider===agent.id?'selected':''} ${!agent.available?'disabled':''}>${escape(agent.label)}${agent.available?'':' · Worker 未安装或未配置'}</option>`).join('')}</select></label>
+      <p class="description">可用表示 Worker 已找到命令行工具；使用前需在 Worker 登录对应账号。</p>
       <label>任务指令<textarea name="message" maxlength="16000" rows="5" required placeholder="描述要在 Worker 上执行的任务…">${escape(chatDraft)}</textarea></label>
       <label>Worker 工作目录（可选）<input name="directory" value="${escape(chatDirectory)}" maxlength="2000" placeholder="留空使用此任务的独立工作目录"></label>
-      <label>任务模型<select name="model"><option value="">沿用 Reviewer 设置 · ${escape(state.config.codexModel || 'default')}</option>${(state.codexModels || []).map(model=>`<option value="${escape(model.id)}" ${chatModel===model.id?'selected':''}>${escape(model.name || model.id)}</option>`).join('')}</select></label>
+      <label>任务模型<input name="model" list="task-models" value="${escape(chatModel)}" maxlength="80" placeholder="${chatProvider==='codex'?'沿用 Reviewer 设置 · '+escape(state.config.codexModel || 'default'):'留空使用工具默认模型'}"><datalist id="task-models">${(chatProvider==='codex'?state.codexModels || []:[]).map(model=>`<option value="${escape(model.id)}">${escape(model.name || model.id)}</option>`).join('')}</datalist></label>
       <label>超时（分钟）<input name="timeoutMinutes" type="number" min="1" max="1440" value="${chatTimeout}" required></label>
       <label class="checkbox-label"><input type="checkbox" name="context" ${chatContext?'checked':''}> 携带最近对话</label>
-      <p class="description">Codex 使用 Worker 当前用户的权限执行命令、读写文件和联网。管理员端只读写 MongoDB。</p>
+      <p class="description">所选 AI 工具使用 Worker 当前用户的权限执行命令、读写文件和联网。管理员端只读写 MongoDB。</p>
       ${!state.workerOnline?'<p class="notice">Worker 当前离线，发送后将排队等待。</p>':''}
       <div class="actions"><button type="submit" class="button primary" ${chatSending?'disabled':''}>发送到 Worker</button>${action('刷新对话','codex-chat-refresh','','ghost')}</div>
       <p role="status" data-chat-notice></p>
@@ -663,9 +665,9 @@ function codexChatPage() {
 }
 function chatHistoryMarkup() {
   return chatMessages.length?chatMessages.map(row=>`<article class="codex-chat-message" data-chat-id="${escape(row.id)}">
-    <header><time>${when(row.at)}</time> <span class="chip ${row.status==='failed' || row.status==='interrupted'?'error':row.status==='done'?'approved':'checking'}">${chatStatus[row.status] || '等待 Worker'}</span></header>
+    <header><time>${when(row.at)}</time> <span class="chip">${escape(row.agent || row.progress?.agent || row.provider || 'Codex')}</span> <span class="chip ${row.status==='failed' || row.status==='interrupted'?'error':row.status==='done'?'approved':'checking'}">${chatStatus[row.status] || '等待 Worker'}</span></header>
     <h3>你</h3><pre data-no-translate>${escape(row.text)}</pre>
-    ${row.reply?`<h3>Codex</h3><pre data-no-translate>${escape(row.reply)}</pre>`:''}
+    ${row.reply?`<h3>${escape(row.agent || row.progress?.agent || ({codex:'Codex',claude:'Claude Code',doubao:'Doubao'}[row.provider || 'codex']) || row.provider)}</h3><pre data-no-translate>${escape(row.reply)}</pre>`:''}
     ${row.workspace || row.progress?.workspace?`<p class="description">Worker 工作目录 <code>${escape(row.workspace || row.progress.workspace)}</code></p>`:''}
     ${(row.commands || row.progress?.commands)?.length?`<details><summary>执行的命令</summary>${(row.commands || row.progress.commands).map(command=>`<pre data-no-translate>${escape(command.command)} · ${escape(command.status)}${command.exitCode!==null?' · exit '+escape(command.exitCode):''}</pre>`).join('')}</details>`:''}
     ${row.outputTail || row.progress?.outputTail?`<details><summary>执行输出</summary><pre data-no-translate>${escape(row.outputTail || row.progress.outputTail)}</pre></details>`:''}
@@ -678,7 +680,7 @@ async function loadCodexChat() {
   if (chatLoading) return;
   chatLoading=true;
   try {
-    const result=await request('codex-chat-history',{});
+    const result=await request('ai-task-history',{});
     const changed=JSON.stringify(chatMessages)!==JSON.stringify(result.messages);
     chatMessages=result.messages;
     const history=content.querySelector('[data-chat-history]');
@@ -1765,7 +1767,7 @@ document.addEventListener('click', async event => {
     } catch(error) {toast(error.message);}
     return;
   }
-  if (name==='codex-task-cancel') {await request('codex-chat-cancel',{id});await loadCodexChat();return;}
+  if (name==='codex-task-cancel') {await request('ai-task-cancel',{id});await loadCodexChat();return;}
   if (name==='codex-chat-refresh') {void loadCodexChat();return;}
   if (name==='close') { drawer.close(); return; }
   if (name==='rule') { editRule(id); return; }
@@ -2215,6 +2217,7 @@ content.addEventListener('input',event=>{
   chatRequestId=undefined;
 });
 content.addEventListener('change',event=>{
+  if(event.target.name==='provider' && event.target.closest('[data-form=codex-chat]')) {chatProvider=event.target.value;chatModel='';chatRequestId=undefined;render();}
   if(event.target.matches('[data-storage-id]')) {if(event.target.checked) selectedStorage.add(event.target.dataset.storageId);else selectedStorage.delete(event.target.dataset.storageId);}
   if(event.target.matches('[data-storage-source]')) {
     const value=event.target.value;storageSource=value.startsWith('records:')?'records':value;
@@ -2239,7 +2242,7 @@ document.addEventListener('submit',async event => {
     chatRequestId ??= crypto.randomUUID();
     chatSending=true;button.disabled=true;
     try {
-      await request('codex-chat-send',{id:chatRequestId,text,context,mode:'task',directory:form.elements.directory.value,timeoutMinutes:Number(form.elements.timeoutMinutes.value),model:form.elements.model.value});
+      await request('ai-task-send',{id:chatRequestId,text,context,provider:chatProvider,mode:'task',directory:form.elements.directory.value,timeoutMinutes:Number(form.elements.timeoutMinutes.value),model:form.elements.model.value});
       if (chatDraft===text) {chatDraft='';form.elements.message.value='';}
       chatRequestId=undefined;
       toast('任务已保存，等待 Worker 执行');
