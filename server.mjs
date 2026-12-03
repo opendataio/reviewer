@@ -644,6 +644,7 @@ async function handleRequest(req, res, remote) {
     const action=({'ai-task-send':'codex-chat-send','ai-task-history':'codex-chat-history','ai-task-cancel':'codex-chat-cancel'})[requestedAction] || requestedAction;
     const input=await body(req,['config-preview','config-import','config-backup-save'].includes(action)?configTransferLimit:action==='codex-chat-send'?80000:undefined);
     if (action==='update-settings') return send(res,200,await updater.configure(input));
+    if (action==='update-install') return send(res,202,await updater.installNow(input.commit));
     if (action==='update-cancel') return send(res,200,await updater.cancel(input.commit));
     if(action==='storage-summary') {await refreshAdminStorage();return send(res,200,{records:storageRecords(),...(storage==='mongodb'?await mongoControl('storage-summary',{force:input.force===true}):{usage:{available:false,error:'本机 SQLite 使用条数及单条大小限制'},collections:[]})});}
     if(action==='storage-list') {await refreshAdminStorage();return send(res,200,input.collection==='records'?storageRecords(input):await mongoControl('storage-list',input));}

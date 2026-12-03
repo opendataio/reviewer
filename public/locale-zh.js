@@ -1,4 +1,6 @@
 export const messages = {
+  "update.installNow": "立即更新",
+  "updateCannotInstall": "此实例无法安装所选更新。",
   "evolution.feedbackState.decision": "等待你决定",
   "evolution.feedbackState.pr": "已提交 PR",
   "evolution.feedbackState.merged": "已合并",

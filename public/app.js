@@ -592,14 +592,15 @@ function syncUpdateDialog() {
   const dialog=document.querySelector('#release-update-dialog');
   const update=state?.releaseUpdate;
   const notice=update?.notice;
-  const show=update?.supported && update.config.enabled && notice.commit &&
+  const show=update?.supported && (update.config.enabled || notice.manual) && notice.commit &&
     ['scheduled','staging','ready'].includes(notice.status);
   if (!show) {if (dialog.open) dialog.close();return;}
-  if (dialog.dataset.commit!==notice.commit || !dialog.open) {
+  if (dialog.dataset.commit!==notice.commit || dialog.dataset.status!==notice.status || !dialog.open) {
     dialog.dataset.commit=notice.commit;
+    dialog.dataset.status=notice.status;
     dialog.innerHTML=`<h2 id="release-update-title">${uiCopy('update.title')}</h2>
       <p><code>${escape(notice.commit.slice(0,12))}</code></p><p data-update-countdown></p>
-      <div class="actions">${action(uiCopy('update.cancel'),'update-cancel',notice.commit)}</div>`;
+      <div class="actions">${notice.status==='scheduled'?action(uiCopy('update.installNow'),'update-install',notice.commit,'primary'):''}${action(uiCopy('update.cancel'),'update-cancel',notice.commit)}</div>`;
     displayLanguage(dialog);
     if (!dialog.open) dialog.showModal();
   }
@@ -617,7 +618,8 @@ function updateControls() {
       <div class="actions"><button class="button">${uiCopy('ui.save-all')}</button></div>
     </form>
     ${update.notice.commit?`<p><code>${escape(update.notice.commit.slice(0,12))}</code> · ${updateMessage(update).replace('{seconds}',String(Math.max(0,Math.ceil((update.notice.dueAt-Date.now())/1000))))}
-      ${update.notice.error?escape(text(update.notice.error)):''}</p>`:''}</section>`;
+      ${update.notice.error?escape(text(update.notice.error)):''}</p>
+      ${update.supported && ['scheduled','failed','cancelled'].includes(update.notice.status)?action(uiCopy('update.installNow'),'update-install',update.notice.commit,'primary'):''}`:''}</section>`;
 }
 
 const selectedEvolutionPlans=new Set();
@@ -2173,8 +2175,8 @@ document.addEventListener('click', async event => {
       else authorDetail(id);
       return;
     }
-    if (name==='update-cancel') {
-      await request('update-cancel',{commit:id});
+    if (name==='update-install' || name==='update-cancel') {
+      await request(name,{commit:id});
       await refresh(true);
       return;
     }

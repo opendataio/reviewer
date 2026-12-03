@@ -1,4 +1,6 @@
 export const messages = {
+  "update.installNow": "Update now",
+  "updateCannotInstall": "This instance cannot install the selected update.",
   "evolution.feedbackState.decision": "Waiting for your decision",
   "evolution.feedbackState.pr": "PR open",
   "evolution.feedbackState.merged": "Merged",

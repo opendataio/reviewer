@@ -72,7 +72,7 @@ export function releaseUpdater({directory,version,launch,endpoint,busy,readOnly=
     const previous=await preferences();
     await writeUpdateFile(directory,'release-preferences',{enabled:input.enabled,delayMinutes:input.delayMinutes});
     const notice=await saved();
-    if (!input.enabled && ['staging','ready'].includes(notice.status))
+    if (!input.enabled && !notice.manual && ['staging','ready'].includes(notice.status))
       await writeUpdateFile(directory,'release-notice',{...notice,status:'cancelled'});
     if (notice.status==='scheduled' && (previous.enabled!==input.enabled || previous.delayMinutes!==input.delayMinutes))
       await writeUpdateFile(directory,'release-notice',{...notice,dueAt:clock()+input.delayMinutes*60000});
@@ -82,6 +82,18 @@ export function releaseUpdater({directory,version,launch,endpoint,busy,readOnly=
     const notice=await saved();
     if (notice.commit!==commit || !['scheduled','staging','ready'].includes(notice.status)) throw Error('updateCannotCancel');
     await writeUpdateFile(directory,'release-notice',{...notice,status:'cancelled'});
+    return snapshot();
+  });
+  async function stage(notice) {
+    await writeUpdateFile(directory,'release-notice',{...notice,status:'staging'});
+    start(directory,version,notice.commit,launch,endpoint);
+  }
+  const installNow=commit=>serial(async()=>{
+    const notice=await saved();
+    if (!supported || !commitPattern.test(commit) || notice.commit!==commit || commit===version)
+      throw Error('updateCannotInstall');
+    if (['staging','ready','installing'].includes(notice.status)) return snapshot();
+    await stage({commit,manual:true,dueAt:clock()});
     return snapshot();
   });
   async function tick() {
@@ -104,11 +116,10 @@ export function releaseUpdater({directory,version,launch,endpoint,busy,readOnly=
         const [config,notice]=await Promise.all([preferences(),saved()]);
         if (supported && config.enabled && notice.commit!==version && notice.status==='scheduled' && notice.dueAt<=now) {
           // The installer stages and tests before requesting an idle handoff.
-          await writeUpdateFile(directory,'release-notice',{...notice,status:'staging'});
-          start(directory,version,notice.commit,launch,endpoint);
+          await stage(notice);
         }
-        draining=supported && config.enabled && ['ready','installing'].includes(notice.status) && notice.commit!==version;
-        if (notice.status==='ready' && supported && config.enabled && !busy()) {
+        draining=supported && (config.enabled || notice.manual) && ['ready','installing'].includes(notice.status) && notice.commit!==version;
+        if (notice.status==='ready' && supported && (config.enabled || notice.manual) && !busy()) {
           draining=true;
           try { await writeUpdateFile(directory,'release-notice',{...notice,status:'installing'}); }
           catch(error) {draining=false;throw error;}
@@ -118,5 +129,5 @@ export function releaseUpdater({directory,version,launch,endpoint,busy,readOnly=
       });
     } finally { checking=false; }
   }
-  return {snapshot,configure,cancel,tick,draining:()=>draining};
+  return {snapshot,configure,cancel,installNow,tick,draining:()=>draining};
 }
