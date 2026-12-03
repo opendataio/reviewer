@@ -863,14 +863,18 @@ lines.on('line',line=>{
     const previous=window.fetch;
     const id='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
     const bilingual={zh:'检查结果',en:'Verified result'};
+    const result={zh:'**检查结果**\\n- 发现问题',en:'**Verified result**\\n- Evidence <img src=x onerror=alert(1)>'};
+    const plan={id:'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb',at:'2026-12-03T12:00:00Z',
+      runId:id,title:{zh:'修复排序',en:'Fix ranking'},category:'bugfix',status:'merged',mainCommit:'a'.repeat(40),
+      change:bilingual,verification:bilingual,checkIds:['check-1'],sources:['incident:cccccccccccccccccccccccc']};
     window.fetch=async (url,options)=>{
       if(url==='/api/evolution-feedback') {window.feedbackSubmitted=JSON.parse(options.body).note;return Response.json({id});}
       const response=await previous(url,options);
       if(url!=='/api/state' || !response.ok) return response;
       return Response.json({...await response.json(),
-        evolution:[{id,at:new Date().toISOString(),status:'reviewed',title:bilingual,checks:[{name:bilingual,result:bilingual}]}],
-        troubleshooting:[{id,at:new Date().toISOString(),outcome:'logged',path:'/fixture',error:'UnbrokenLog'.repeat(100)}],
-        evolutionWork:{schedule:{enabled:true,paused:false,nextAt:Date.now()+3600000},plans:[],
+        evolution:[{id,at:new Date().toISOString(),status:'reviewed',title:bilingual,checks:[{id:'check-1',name:bilingual,result,outcome:'finding'}]}],
+        troubleshooting:[{id:'cccccccccccccccccccccccc',at:new Date().toISOString(),outcome:'logged',recovery:'unconfirmed',path:'/fixture',error:'UnbrokenLog'.repeat(100)}],
+        evolutionWork:{schedule:{enabled:true,paused:false,nextAt:Date.now()+3600000},plans:[plan],
           feedback:window.feedbackSubmitted?[{id,note:window.feedbackSubmitted,at:new Date().toISOString(),plans:[],assessment:{runId:id}}]:[]},
       });
     };
@@ -879,9 +883,15 @@ lines.on('line',line=>{
   await evaluate("document.querySelector('button[data-evolution-view=reports]').click()");
   await until(()=>evaluate("document.querySelector('[data-evolution-panel=reports]:not([hidden])')?.innerText.includes('Verified result')"));
   assert.equal(await evaluate("document.querySelector('[data-evolution-panel=reports]').textContent.includes('UnbrokenLog')"),false);
+  assert.equal(await evaluate("document.querySelector('.evolution-checks .evolution-markdown[lang=en] strong').textContent"),'Verified result');
+  assert.equal(await evaluate("document.querySelector('.evolution-markdown img')"),null);
+  assert.match(await evaluate("document.querySelector('.evolution-checks .evolution-links').innerText"),/Fix ranking.*Bug fix.*Landed on main/s);
+  await evaluate("document.querySelector('.evolution-checks .evolution-links a').click()");
+  assert.equal(await evaluate("document.querySelector('.evolution-plan time').dateTime"),'2026-12-03T12:00:00.000Z');
   await evaluate("document.querySelector('button[data-evolution-view=troubleshooting]').click()");
   assert.equal(await evaluate("document.querySelector('[data-evolution-panel=troubleshooting]:not([hidden]) h2').textContent"),'Troubleshooting');
   assert.equal(await evaluate("document.querySelector('[data-evolution-panel=troubleshooting]').textContent.includes('Verified result')"),false);
+  assert.match(await evaluate("document.querySelector('[data-evolution-panel=troubleshooting]').innerText"),/30 minutes.*result unconfirmed.*Fix ranking/s);
   const troubleshootingRow="document.querySelector('[data-evolution-panel=troubleshooting] .timeline > li')";
   assert.equal(await evaluate(`getComputedStyle(${troubleshootingRow}).gridTemplateColumns.split(' ').length`),1);
   assert.equal(await evaluate(`${troubleshootingRow}.scrollWidth<=${troubleshootingRow}.clientWidth`),true);

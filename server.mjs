@@ -40,7 +40,7 @@ import { adminCommandStatus, adminWorkerOnline, startAdminCommands, submitAdminC
 import { instancePresence } from './instance-presence.mjs';
 import {periodicJobs} from './periodic-jobs.mjs';
 import {releaseUpdater} from './release-update.mjs';
-import {captureTrouble,evolve,evolutionBusy,evolutionDashboard,reviewEvolutionPlans,troubleshoot,troubleshootingBusy} from './evolution.mjs';
+import {captureTrouble,evolve,evolutionBusy,evolutionDashboard,retryEvolutionPlan,reviewEvolutionPlans,troubleshoot,troubleshootingBusy,troubleshootingInterval} from './evolution.mjs';
 
 const host = '127.0.0.1:' + port;
 const release = await deployedRelease();
@@ -483,6 +483,11 @@ async function route(action, input, fromAdmin=false) {
     return record('evolutionFeedback',{note});
   }
   if (action==='evolution-decide') return reviewEvolutionPlans(input);
+  if (action==='evolution-retry') {
+    const plan=retryEvolutionPlan(input);
+    background(evolve);
+    return {id:plan.id};
+  }
   if (action==='evolution-run') {
     if (!evolutionBusy()) void evolve(true).catch(error=>console.error('Reviewer evolution:',error.message));
     return;
@@ -751,16 +756,20 @@ createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', (
         await checkRate();
         // Existing author and review schedulers retry their exact pending operations.
         if (incident.path==='pollAuthor') {
+          const previous=authorStatus.lastPoll;
           await pollAuthor(true);
-          return authorStatus.error?null:'recovered';
+          return !authorStatus.error && authorStatus.lastPoll!==previous?'recovered':'unconfirmed';
         }
         if (incident.path==='syncAssignedPRs') {
-          await syncAssignedPRs(true);
-          return 'recovered';
+          const previous=assignedPRSnapshot().lastSync;
+          await syncAssignedPRs();
+          const current=assignedPRSnapshot();
+          return !current.error && current.lastSync!==previous?'recovered':'unconfirmed';
         }
         if (incident.path==='poll') {
+          const previous=status.lastPoll;
           await poll(true);
-          return status.error?null:'recovered';
+          return !status.githubError && status.lastPoll!==previous?'recovered':'unconfirmed';
         }
         return 'recovered';
       }
@@ -770,11 +779,11 @@ createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', (
   scheduler.start('evolve',60000,()=>background(evolve),{immediate:false});
   const diagnoseService=async()=>{
     if (settings().selfTroubleshooting===false) return;
-    if (status.error) captureTrouble('poll',status.error);
+    if (status.githubError) captureTrouble('poll',status.githubError);
     if (authorStatus.error) captureTrouble('pollAuthor',authorStatus.error);
     await troubleshoot(recoverIncident);
   };
-  scheduler.start('diagnoseService',30000,()=>background(diagnoseService),{immediate:false});
+  scheduler.start('diagnoseService',troubleshootingInterval,()=>background(diagnoseService),{immediate:false});
   const scanCI=()=>nextRequiredCIScan(activeReviews().map(job=>job.id));
   const jobs=[
     [verifyGitHubLogin,runtime.intervals.reviewSync,true],

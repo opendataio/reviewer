@@ -360,3 +360,17 @@ th[aria-sort] .column-sort span { opacity:1; }
   border-inline-start: 3px solid #45ad95;
   padding-inline-start: 0.75rem;
 }
+
+.evolution-times { display:flex; flex-wrap:wrap; gap:.4rem 1rem; margin-block:.45rem; }
+.evolution-checks { padding:0; margin:.7rem 0 1rem; list-style:none; }
+.evolution-panel .timeline .evolution-checks > li {
+  display:block; border:1px solid var(--line); border-radius:8px; padding:.65rem .8rem; margin-block:.5rem;
+}
+.evolution-panel .evolution-links { margin-block:.45rem; }
+.evolution-markdown { overflow-wrap:anywhere; margin-block:.35rem; }
+.evolution-markdown ul,.evolution-markdown ol { padding-inline-start:1.2rem; }
+.evolution-panel .timeline .evolution-markdown li { display:list-item; padding:0; border:0; }
+.evolution-markdown pre,.evolution-error pre { overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; max-height:16rem; }
+.evolution-markdown h4 { margin-block:.4rem; }
+.evolution-break { height:.55rem; }
+.evolution-error { margin-block:.6rem; }

@@ -628,7 +628,7 @@ const evolutionStatus=status=>uiCopy('evolution.status.'+status);
 const evolutionCommit=commit=>external('https://github.com/opendataio/reviewer/commit/'+commit,commit.slice(0,8));
 const evolutionViews={plans:'evolution.plans',reports:'evolution.reports',
   troubleshooting:'evolution.troubleshooting',feedback:'evolution.feedback'};
-const evolutionLinkViews={plan:'plans',run:'reports',feedback:'feedback'};
+const evolutionLinkViews={plan:'plans',run:'reports',feedback:'feedback',incident:'troubleshooting'};
 let evolutionView='plans';
 const evolutionLink=(kind,id,title)=>`<a data-evolution-view="${evolutionLinkViews[kind]}" href="#evolution-${kind}-${escape(id)}">${title}</a>`;
 
@@ -649,10 +649,64 @@ function evolutionPanel(view,body) {
     aria-labelledby="evolution-heading-${view}"><div class="panel-heading">
     <h2 id="evolution-heading-${view}">${uiCopy(evolutionViews[view])}</h2></div>${body}</section>`;
 }
-function evolutionCopy(value) {
+function evolutionInline(value) {
+  const source=String(value ?? '');
+  const pattern=/`([^`\n]+)`|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*|\[([^\]\n]+)\]\((https:\/\/[^\s)]+)\)/g;
+  let html='',offset=0;
+  for (const token of source.matchAll(pattern)) {
+    const [match,code,bold,italic,label,link]=token;
+    html+=escape(source.slice(offset,token.index));
+    html+=code?`<code>${escape(code)}</code>`:bold?`<strong>${escape(bold)}</strong>`:
+      italic?`<em>${escape(italic)}</em>`:external(link,label);
+    offset=token.index+match.length;
+  }
+  return html+escape(source.slice(offset));
+}
+function evolutionMarkdown(value) {
+  const source=String(value ?? '').trim();
+  const sections=source.split(/(```[^\n]*\n[\s\S]*?```)/g);
+  return sections.map(section=>{
+    if (section.startsWith('```') && section.endsWith('```'))
+      return `<pre><code>${escape(section.slice(section.indexOf('\n')+1,-3).trimEnd())}</code></pre>`;
+    const html=[];
+    let listTag='';
+    for (const line of section.split('\n')) {
+      const item=/^(?:([-*+])|(\d+)\.)\s+(.+)$/.exec(line.trim());
+      const tag=item?(item[1]?'ul':'ol'):'';
+      if (listTag!==tag) {
+        if (listTag) html.push('</'+listTag+'>');
+        if (tag) html.push('<'+tag+'>');
+        listTag=tag;
+      }
+      if (item) html.push('<li>'+evolutionInline(item[3])+'</li>');
+      else if (/^#{1,6}\s/.test(line)) html.push('<h4>'+evolutionInline(line.replace(/^#+\s+/,''))+'</h4>');
+      else if (line.trim()) html.push('<div>'+evolutionInline(line)+'</div>');
+      else html.push('<div class="evolution-break"></div>');
+    }
+    if (listTag) html.push('</'+listTag+'>');
+    return html.join('');
+  }).join('');
+}
+function evolutionCopy(value,block=false) {
   if (!value) return '';
-  return ['zh','en'].map(lang=>`<span lang="${lang}" data-summary-language="${lang}" data-no-translate
-    ${lang===language?'':'hidden'}>${escape(value[lang])}</span>`).join('');
+  const tag=block?'div':'span';
+  return ['zh','en'].map(lang=>`<${tag} lang="${lang}" data-summary-language="${lang}" data-no-translate
+    ${block?'class="evolution-markdown"':''} ${lang===language?'':'hidden'}>${block?evolutionMarkdown(value[lang]):evolutionInline(value[lang])}</${tag}>`).join('');
+}
+const evolutionStamp=value=>value && Number.isFinite(new Date(value).getTime())
+  ? `<time datetime="${escape(new Date(value).toISOString())}" data-no-translate>${escape(commitTime(value))}</time>`:'';
+const evolutionCategory=item=>uiCopy('evolution.category.'+(item.category || 'unknown'));
+function evolutionPlanLinks(plans,empty='evolution.noPlan') {
+  return plans.length?`<ul class="evolution-points evolution-links">${plans.map(plan=>`<li>
+    ${evolutionLink('plan',plan.id,evolutionCopy(plan.title))} · ${evolutionCategory(plan)}
+    <span class="chip">${evolutionStatus(plan.status)}</span>
+    ${plan.mainCommit?evolutionCommit(plan.mainCommit):''}
+  </li>`).join('')}</ul>`:`<p class="description">${uiCopy(empty)}</p>`;
+}
+function evolutionError(item) {
+  if (!item.error) return '';
+  return `<details class="evolution-error"><summary>${uiCopy('evolution.failure.'+(item.failureKind || 'validation'))}</summary>
+    <pre data-no-translate>${escape(text(item.error))}</pre></details>`;
 }
 function evolutionSources(sources) {
   return sources.map(source=>{
@@ -660,32 +714,42 @@ function evolutionSources(sources) {
       return evolutionLink('feedback',source,uiCopy('evolution.feedback')+' #'+source.slice(0,8));
     if (/^issue:\d+$/.test(source))
       return external('https://github.com/opendataio/reviewer/issues/'+source.slice(6),'GitHub #'+source.slice(6));
+    if (/^incident:[a-f0-9]{24}$/.test(source))
+      return evolutionLink('incident',source.slice(9),uiCopy('evolution.diagnosisKind')+' #'+source.slice(9,17));
     if (source==='usage') return uiCopy('evolution.usageSource');
     return `<code data-no-translate>${escape(source)}</code>`;
   }).join(' · ');
 }
 function evolutionPlan(item) {
-  const outcome=evolutionStatus(item.status);
   return `<li id="evolution-plan-${escape(item.id)}" class="evolution-plan">
-    <div class="actions"><strong>${evolutionCopy(item.title)}</strong><span class="chip">${outcome}</span>
-      ${item.url?external(item.url,'PR #'+item.pull):''}
-      ${item.head && item.status==='published'?evolutionCommit(item.head):''}</div>
+    <div class="actions"><strong>${evolutionCopy(item.title)}</strong><span class="chip">${evolutionCategory(item)}</span>
+      <span class="chip ${['merged','published'].includes(item.status)?'approved':item.status==='failed'?'running':'checking'}">${evolutionStatus(item.status)}</span>
+      ${item.mainCommit?evolutionCommit(item.mainCommit):item.head && item.status==='published'?evolutionCommit(item.head):''}
+      ${item.url?external(item.url,'PR #'+item.pull):''}</div>
+    <div class="description evolution-times">
+      <span>${uiCopy('evolution.created')} ${evolutionStamp(item.at || item.updated)}</span>
+      ${item.updated && item.updated!==item.at?`<span>${uiCopy('evolution.updated')} ${evolutionStamp(item.updated)}</span>`:''}
+      ${item.landedAt?`<span>${uiCopy('evolution.landed')} ${evolutionStamp(item.landedAt)}</span>`:''}
+    </div>
     <ul class="evolution-points">
-      <li>${evolutionCopy(item.change)}</li>
-      <li><strong>${uiCopy('evolution.verification')}</strong> · ${evolutionCopy(item.verification)}</li>
+      <li>${evolutionCopy(item.change,true)}</li>
+      <li><strong>${uiCopy('evolution.verification')}</strong>${evolutionCopy(item.verification,true)}</li>
       ${item.sources?.length?`<li><strong>${uiCopy('evolution.evidence')}</strong> · ${evolutionSources(item.sources)}</li>`:''}
     </ul>
-    ${item.error?`<p>${escape(text(item.error))}</p>`:''}
-    ${item.followup?`<p>${escape(text(item.followup))}</p>`:''}
+    ${evolutionError(item)}
+    ${item.landedVia==='main' && item.pull?`<p class="description">${uiCopy('evolution.landedOutsidePR')}</p>`:''}
+    ${item.nextRetryAt?`<p>${uiCopy('evolution.nextRetry')} ${evolutionStamp(item.nextRetryAt)}</p>`:''}
+    ${item.canRetry?action(uiCopy('evolution.retryNow'),'evolution-retry',item.id,'ghost'):''}
+    ${item.runId?evolutionLink('run',item.runId,uiCopy('evolution.runKind')):''}
+    ${item.followup?`<div class="evolution-markdown" data-no-translate>${evolutionMarkdown(text(item.followup))}</div>`:''}
     ${item.validation?`<p><code>${escape(item.validation)}</code></p>`:''}
     ${item.ci?`<p>CI · ${item.ci.pass} ${uiCopy('evolution.checkPass')} · ${item.ci.fail} ${uiCopy('evolution.checkFail')} · ${item.ci.pending} ${uiCopy('evolution.checkPending')}</p>`:''}
-    ${item.checked?`<p>${uiCopy('evolution.lastChecked')} · ${when(item.checked)}</p>`:''}
+    ${item.checked?`<p>${uiCopy('evolution.lastChecked')} · ${evolutionStamp(item.checked)}</p>`:''}
     ${item.history?.length?`<details><summary>${uiCopy('evolution.stageHistory')}</summary><ol class="evolution-points">
-      ${item.history.map(stage=>`<li>${evolutionStatus(stage.status)} · ${when(stage.at)}</li>`).join('')}
+      ${item.history.map(stage=>`<li>${evolutionStatus(stage.status)} · ${evolutionStamp(stage.at)}</li>`).join('')}
     </ol></details>`:''}
   </li>`;
 }
-
 function evolutionFeedbackStatus(item) {
   if (item.receipt) return 'published';
   const states=(item.plans || []).map(plan=>plan.status);
@@ -700,15 +764,24 @@ function evolutionFeedbackStatus(item) {
 function evolutionPage() {
   const {schedule,plans=[],feedback=[]}=state.evolutionWork || {};
   const deciding=plans.filter(item=>item.status==='needsDecision');
-  const reports=(state.evolution || []).map(item=>({at:item.at,markup:`<li id="evolution-run-${escape(item.id)}"><time>${when(item.at)}</time><div>
+  const reports=(state.evolution || []).map(item=>{
+    const generated=plans.filter(plan=>plan.runId===item.id);
+    return `<li id="evolution-run-${escape(item.id)}">${evolutionStamp(item.at)}<div>
     <div class="actions"><strong>${item.title?evolutionCopy(item.title):uiCopy('evolution.runKind')}</strong>
       <span class="chip">${evolutionStatus(item.status)}</span></div>
-    ${item.checks?.length?`<ul class="evolution-points">${item.checks.map(check=>
-      `<li><strong>${evolutionCopy(check.name)}</strong> · ${evolutionCopy(check.result)}</li>`).join('')}</ul>`:''}
-    ${item.points?.length?`<ul class="evolution-points">${item.points.map(point=>`<li>${evolutionCopy(point)}</li>`).join('')}</ul>`:
-      item.report?`<ul class="evolution-points" data-no-translate>${[...new Intl.Segmenter(language,{granularity:'sentence'}).segment(item.report)].slice(0,16).map(point=>`<li>${escape(point.segment.trim())}</li>`).join('')}</ul>`:''}
-    ${item.error?`<p>${escape(text(item.error))}</p>`:''}
-    ${item.followup?`<p>${escape(text(item.followup))}</p>`:''}
+    ${item.checks?.length?`<ol class="evolution-checks">${item.checks.map(check=>{
+      const related=generated.filter(plan=>check.id && plan.checkIds?.includes(check.id));
+      return `<li><div class="actions"><strong>${evolutionCopy(check.name)}</strong>
+        <span class="chip ${check.outcome==='passed'?'approved':check.outcome==='finding'?'running':'checking'}">${uiCopy('evolution.result.'+(check.outcome || 'legacy'))}</span></div>
+        ${evolutionCopy(check.result,true)}
+        ${check.sources?.length?`<div class="description">${evolutionSources(check.sources)}</div>`:''}
+        ${check.id?evolutionPlanLinks(related):''}
+      </li>`;
+    }).join('')}</ol>`:''}
+    ${item.points?.length?`<ul class="evolution-points">${item.points.map(point=>`<li>${evolutionCopy(point,true)}</li>`).join('')}</ul>`:
+      item.report?`<div class="evolution-markdown" data-no-translate>${evolutionMarkdown(item.report)}</div>`:''}
+    ${evolutionError(item)}
+    ${generated.length || item.status==='reviewed'?`<h4>${uiCopy('evolution.generatedPlans')}</h4>${evolutionPlanLinks(generated)}`:''}
     ${item.evidence?`<details><summary>${uiCopy('evolution.evidence')}</summary><ul class="evolution-points">
       <li>${uiCopy('evolution.usageSource')} · ${escape(Object.values(item.evidence.usage || {}).join(' / '))}</li>
       ${(item.evidence.issues || []).map(issue=>`<li>${external('https://github.com/opendataio/reviewer/issues/'+issue.number,'#'+issue.number+' '+issue.title)}</li>`).join('')}
@@ -717,24 +790,44 @@ function evolutionPage() {
         `<li>${evolutionLink('feedback',id,uiCopy('evolution.feedback')+' #'+id.slice(0,8))}</li>`).join('')}</ul></details>`:''}
     ${item.url?external(item.url,'PR #'+item.pull):''}
     ${action(uiCopy('ui.remove'),'evolution-clear',item.id,'ghost')}
-    </div></li>`}));
-  const incidents=(state.troubleshooting || []).map(item=>({at:item.at,markup:`<li><time>${when(item.at)}</time><div>
-    <div class="actions"><strong>${uiCopy('evolution.diagnosisKind')}</strong><span class="chip">${uiCopy('evolution.outcome.'+item.outcome)}</span></div>
-    <ul class="evolution-points"><li><code>${escape(item.path)}</code> · <span data-no-translate>${escape(item.error)}</span></li>
-    ${item.recoveryError?`<li data-no-translate>${escape(item.recoveryError)}</li>`:''}
-    ${(item.models || []).map(attempt=>`<li><code>${escape(attempt.provider)}</code>
-      ${attempt.error?uiCopy('evolution.modelUnavailable'):
-        attempt.points?.length?`<ul class="evolution-points">${attempt.points.map(point=>`<li>${evolutionCopy(point)}</li>`).join('')}</ul>`:
-        `<span data-no-translate>${escape(attempt.note)}</span>`}</li>`).join('')}</ul>
-    ${action(uiCopy('ui.remove'),'troubleshooting-clear',item.id,'ghost')}
-    </div></li>`}));
-  const timeline=rows=>`<ol class="timeline">${rows.sort((a,b)=>b.at.localeCompare(a.at)).map(row=>row.markup).join('')
-    || `<li>${uiCopy('evolution.empty')}</li>`}</ol>`;
+    </div></li>`;
+  });
+  const diagnostics=new Map((state.evolutionWork?.diagnostics || []).map(item=>[item.id,item]));
+  const incidents=(state.troubleshooting || []).map(item=>{
+    const history=diagnostics.get(item.id);
+    const linked=plans.filter(plan=>plan.sources?.includes('incident:'+item.id));
+    const assessed=(state.evolution || []).find(run=>run.status==='reviewed' &&
+      run.evidence?.incidents?.some(incident=>incident.id===item.id));
+    const suggestsCode=item.models?.some(model=>model.disposition==='code');
+    return `<li id="evolution-incident-${escape(item.id)}">${evolutionStamp(item.at)}<div>
+      <div class="actions"><strong>${uiCopy('evolution.diagnosisKind')}</strong>
+        <code>${escape(item.path)}</code>
+        <span class="chip ${item.outcome==='recovered'?'approved':'checking'}">${uiCopy('evolution.outcome.'+item.outcome)}</span></div>
+      <p class="description">${uiCopy('evolution.incidentDetected')} ${evolutionStamp(history?.firstAt || item.sourceAt)}
+        ${history?.count>1?` · ×${escape(history.count)} · ${uiCopy('evolution.lastSeen')} ${evolutionStamp(history.lastAt)}`:''}</p>
+      <div class="evolution-markdown" data-no-translate>${evolutionMarkdown(item.error)}</div>
+      <p><strong>${uiCopy('evolution.recovery')}</strong> · ${uiCopy('evolution.recovery.'+(item.recovery || 'legacy'))}</p>
+      ${item.recoveryError?evolutionError({error:item.recoveryError}):''}
+      <ul class="evolution-points">${(item.models || []).map(attempt=>`<li><code>${escape(attempt.provider)}</code>
+        ${attempt.error?uiCopy('evolution.modelUnavailable'):attempt.finding?
+          ` <span class="chip">${uiCopy('evolution.disposition.'+attempt.disposition)}</span>
+          <div><strong>${uiCopy('evolution.finding')}</strong>${evolutionCopy(attempt.finding,true)}</div>
+          <div><strong>${uiCopy('evolution.nextStep')}</strong>${evolutionCopy(attempt.nextStep,true)}</div>`:
+          attempt.points?.length?`<ul class="evolution-points">${attempt.points.map(point=>`<li>${evolutionCopy(point,true)}</li>`).join('')}</ul>`:
+          `<div class="evolution-markdown" data-no-translate>${evolutionMarkdown(attempt.note)}</div>`}</li>`).join('')}</ul>
+      <h4>${uiCopy('evolution.generatedPlans')}</h4>
+      ${evolutionPlanLinks(linked,assessed?'evolution.noPlan':suggestsCode?'evolution.codeAssessmentPending':
+        item.recovery?'evolution.noCodeProposed':'evolution.legacyIncident')}
+      ${assessed?evolutionLink('run',assessed.id,uiCopy('evolution.runKind')):''}
+      ${action(uiCopy('ui.remove'),'troubleshooting-clear',item.id,'ghost')}
+    </div></li>`;
+  });
+  const timeline=rows=>`<ol class="timeline">${rows.join('') || `<li>${uiCopy('evolution.empty')}</li>`}</ol>`;
   const feedbackRows=feedback.map(item=>`<li id="evolution-feedback-${escape(item.id)}"><time>${when(item.at)}</time><div>
     <code>#${escape(item.id.slice(0,8))}</code> · <strong>${uiCopy('evolution.feedbackState.'+evolutionFeedbackStatus(item))}</strong>
-    <p class="evolution-note" data-no-translate>${escape(item.note)}</p>
+    <div class="evolution-markdown" data-no-translate>${evolutionMarkdown(item.note)}</div>
     ${item.receipt?evolutionCommit(item.receipt.commit):''}
-    ${item.assessment?.result?`<p>${evolutionCopy(item.assessment.result)}</p>`:''}
+    ${item.assessment?.result?evolutionCopy(item.assessment.result,true):''}
     ${item.assessment?.runId?evolutionLink('run',item.assessment.runId,uiCopy('evolution.runKind')):''}
     ${item.plans?.length?`<ul class="evolution-points">${item.plans.map(plan=>`<li>
       ${evolutionLink('plan',plan.id,evolutionCopy(plan.title))} · ${evolutionStatus(plan.status)}
@@ -756,7 +849,7 @@ function evolutionPage() {
         <div class="actions"><button class="button primary" value="approve">${uiCopy('evolution.approve')}</button>
           <button class="button ghost" value="reject">${uiCopy('evolution.reject')}</button></div></form>`:''}
       <ol class="evolution-plans">${plans.map(evolutionPlan).join('') || `<li>${uiCopy('evolution.empty')}</li>`}</ol>`)+
-    evolutionPanel('reports',timeline(reports))+evolutionPanel('troubleshooting',timeline(incidents))+
+    evolutionPanel('reports',timeline(reports))+evolutionPanel('troubleshooting',`<p class="description">${uiCopy('evolution.diagnosisInterval')}</p>`+timeline(incidents))+
     evolutionPanel('feedback',`<form class="form" data-form="evolution-feedback">
       <label>${uiCopy('evolution.feedbackLabel')}<textarea name="note" maxlength="1000" required></textarea></label>
       <div class="actions"><button class="button">${uiCopy('evolution.submit')}</button></div>
@@ -2331,9 +2424,9 @@ document.addEventListener('click', async event => {
       await refresh(true);
       return;
     }
-    if (['evolution-run','evolution-clear','troubleshooting-clear'].includes(name)) {
+    if (['evolution-run','evolution-retry','evolution-clear','troubleshooting-clear'].includes(name)) {
       await request(name,{id});
-      if (name==='evolution-run') toast(uiCopy('evolution.started'));
+      if (name==='evolution-run' || name==='evolution-retry') toast(uiCopy('evolution.started'));
       await refresh(true);
       return;
     }
