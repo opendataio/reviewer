@@ -36,7 +36,7 @@ try {
   config.defaults.repos=[repo];
   config.defaults.preferences={...config.defaults.preferences,view:'assigned',language:'en'};
   await writeFile(process.env.REVIEWER_CONFIG,JSON.stringify(config));
-  const {get,list,put,settings}=await import('../store.mjs');
+  const {del,get,list,put,settings}=await import('../store.mjs');
   const {saveIdentity}=await import('../identity.mjs');
   const at='2026-11-27T10:15:00Z';
   const seed=title=>put('assignedPRs','current',{at,login:'viewer',rows:[
@@ -221,14 +221,51 @@ lines.on('line',line=>{
   assert.equal(await evaluate("document.querySelector('#connection-status').hidden"),false);
   await evaluate('window.fetch=originalFetch; fixtureRefresh()');
   assert.equal(await evaluate("document.querySelector('#connection-status').hidden"),true);
-  await evaluate("document.querySelector('[data-tab=approvals]').click()");
-  await evaluate("document.querySelector('[data-action=approval-detail]').click()");
+  const savedApproval=get('approval',approvalId);
+  const briefStatus={state:'open',head:'current-head',ready:true,autoMerge:false,requiredCI:{ci:'passed'},ciRollup:'SUCCESS',checkedAt:at};
+  put('approval',approvalId,{...savedApproval,prStatus:briefStatus});
+  put('own',approvalId,{id:approvalId,repo,number:2,head:'current-head',phase:'watching',remoteUpdated:new Date().toISOString()});
+  const otherBriefs=[
+    {number:61,title:'Merged fixture',prStatus:{...briefStatus,state:'merged'}},
+    {number:62,title:'Pending auto-merge fixture',prStatus:{...briefStatus,ready:false,autoMerge:true,requiredCI:{ci:'pending'},ciRollup:'PENDING'}},
+    {number:63,title:'Blocked fixture',prStatus:{...briefStatus,ready:false,requiredCI:{ci:'failed',ciFailures:['Buildkite fixture']},ciRollup:'FAILURE'}},
+    {number:64,title:'Legacy status fixture'},
+    {number:65,title:'Closed fixture',prStatus:{...briefStatus,state:'closed'}},
+  ];
+  for (const entry of otherBriefs) {
+    const id=repo+'#'+entry.number;
+    put('approval',id,{...savedApproval,...entry,id});
+  }
+  await evaluate("document.querySelector('[data-tab=approvals]').click(); fixtureRefresh()");
+  const approvalRow=number=>evaluate(`document.querySelector('[data-approval-row="${repo}#${number}"]')?.innerText`);
+  await until(async()=>(await approvalRow(2))?.includes('Needs manual merge'));
+  assert.match(await approvalRow(2),/My PR · Reviewed by others[\s\S]*Needs manual merge[\s\S]*Auto-merge off[\s\S]*Overall CI passed/);
+  assert.match(await approvalRow(61),/Merged fixture[\s\S]*Merged/);
+  assert.match(await approvalRow(62),/Auto-merge enabled[\s\S]*Required checks pending/);
+  assert.match(await approvalRow(63),/Required checks failed[\s\S]*Buildkite fixture[\s\S]*Overall CI failed/);
+  assert.match(await approvalRow(64),/Awaiting confirmation[\s\S]*Auto-merge unknown/);
+  assert.match(await approvalRow(65),/Closed fixture[\s\S]*Closed/);
+  await evaluate("document.querySelector('[data-action=approval-filter][data-id=mine]').click()");
+  assert.equal(await evaluate("document.querySelectorAll('[data-approval-row]').length"),1);
+  await evaluate("document.querySelector('[data-action=approval-filter][data-id=needsMe]').click()");
+  assert.equal(await evaluate("document.querySelectorAll('[data-approval-row]').length"),1);
+  await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+  await evaluate("document.querySelector('[data-action=language]').click()");
+  await until(async()=>(await approvalRow(2))?.includes('需要人工合并'));
+  await evaluate("document.querySelector('[data-action=language]').click()");
+  await until(async()=>(await approvalRow(2))?.includes('Needs manual merge'));
+  await send('Emulation.clearDeviceMetricsOverride');
+  await evaluate("document.querySelector('[data-action=approval-filter][data-id=all]').click()");
+  await evaluate(`document.querySelector('[data-approval-row="${approvalId}"] [data-action=approval-detail]').click()`);
   const evidence=()=>evaluate("document.querySelector('[data-approval-review]').textContent");
   assert.match(await evidence(),/@other-reviewer/);
   assert.match(await evidence(),/1 open · 1 resolved/);
   assert.match(await evidence(),/Outdated/);
   assert.match(await evidence(),/Addressed in the diff/);
   assert.ok(await evaluate("Boolean(document.querySelector('[data-approval-review] a[href$=discussion_r123]'))"));
+  del('own',approvalId);
+  put('approval',approvalId,savedApproval);
+  for (const entry of otherBriefs) del('approval',repo+'#'+entry.number);
   await evaluate("document.querySelector('#detail').close(); document.querySelector('[data-tab=failedCI]').click()");
   await evaluate("document.querySelector('[data-action=ci-incident-filter][data-id=flaky]').click()");
   await evaluate("document.querySelector('.ci-incident summary').click()");

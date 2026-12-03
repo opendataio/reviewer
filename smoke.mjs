@@ -223,6 +223,20 @@ store.put('approvalReviewNotes',brief.id,{head:brief.head,assessments:{'thread-u
 assert.equal(approvalReviewNotes(brief).assessments['thread-url'].status,'verified');
 assert.equal(approvalReviewNotes({...brief,head:'new-head'}),null);
 checks.push('approval briefs group other reviewers and preserve GitHub thread statuses');
+
+const {approvalPRStatus}=await import('./approval.mjs');
+const cleanApproval={state:'open',merge:'CLEAN',mergeable:'MERGEABLE',head:{sha:'new-head'},
+  requiredCI:{ci:'passed'},autoMergeEnabled:false,requested_reviewers:[{login:'Maintainer'}]};
+assert.equal(approvalPRStatus(cleanApproval).ready,true);
+assert.equal(approvalPRStatus(cleanApproval).head,'new-head');
+assert.deepEqual(approvalPRStatus(cleanApproval).requestedReviewers,['maintainer']);
+for (const blocker of [{draft:true},{decision:'REVIEW_REQUIRED'},{mergeable:'CONFLICTING'},
+  {requiredCI:{ci:'failed'}},{requiredCI:{ci:'pending'}},{requiredCI:undefined},{state:'closed',merged:true}]) {
+  assert.equal(approvalPRStatus({...cleanApproval,...blocker}).ready,false);
+}
+assert.equal(approvalPRStatus({...cleanApproval,state:'closed',merged:true}).state,'merged');
+assert.equal(approvalPRStatus({...cleanApproval,state:'closed'}).state,'closed');
+checks.push('approval status uses mergeability, current-head CI, and outstanding review requests');
 const {compilePRFilter,indexPR,suggestPRFilters}=await import('./public/pr-filter.js');
 const filterRow=indexPR({repo,number:123,title:'Fix cache warmup',url:'https://github.com/example/project/pull/123',
   author:'Dragon',draft:false,state:'OPEN',labels:['needs review'],reviewers:[{login:'Alice'}],ci:'failed'},

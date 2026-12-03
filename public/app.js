@@ -32,6 +32,7 @@ function tableHeader(view,key,name) {
   return boardSortHeader('table-sort',sort?.key,sort?.reverse===true,tableTextColumns)(key,name,view);
 }
 let reviewedFilter=savedPrefs.reviewedFilter || 'all';
+let approvalFilter='all';
 let reviewDayGroup=savedPrefs.reviewDayGroup || 'all';
 let reviewDayMerge=savedPrefs.reviewDayMerge || 'all';
 let reviewDaySort=savedPrefs.reviewDaySort || 'merge';
@@ -1650,15 +1651,70 @@ function reviewDayPage() {
       `<p class="empty">${!board.configured?uiCopy("ui.add-a-github-repository-in-projects"):board.running?uiCopy("ui.loading-github-pull-requests"):uiCopy("ui.no-prs-match-these-filters")}</p>`}</section>
       <p class="sync-note">${uiCopy("ui.last-import")} ${when(board.lastDiscovery)} ${uiCopy("ui.status-refresh")} ${when(board.lastSync)}</p>`;
 }
+const approvalBadge=(key,kind)=>`<span class="chip ${kind}">${uiCopy(key)}</span>`;
+const approvalManualMerge=status=>status?.ready && status.autoMerge===false;
+function approvalNeedsMe(item) {
+  const status=item.prStatus;
+  if (item.statusUnavailable || status?.state!=='open') return false;
+  return item.myReviewRequested || approvalManualMerge(status) || (item.own && (status.conflict ||
+    status.requiredCI?.ci==='failed' || status.decision==='CHANGES_REQUESTED'));
+}
+function approvalMergeMarkup(item) {
+  const status=item.prStatus;
+  if (!status || status.state==='unknown') return approvalBadge('ui.awaiting-confirmation','checking');
+  if (status.state==='merged' || status.state==='closed') return approvalBadge('ui.'+status.state,'closed');
+  const merge=status.draft?['ui.still-a-draft','checking']:status.conflict?['ui.conflicts','error']:
+    status.decision==='CHANGES_REQUESTED'?['ui.changes-requested','error']:
+    status.decision==='REVIEW_REQUIRED'?['ui.pending-review','checking']:
+    !item.statusUnavailable && approvalManualMerge(status)?['approval.manualMerge','approved']:
+    status.ready?['ui.ready-to-merge','approved']:
+    status.requiredCI?.ci==='failed'?['ui.blocked','error']:
+    status.requiredCI?.ci==='pending'?['ui.waiting-for-ci','checking']:
+    status.merge==='BLOCKED'?['ui.merge-requirements-remain','checking']:['ui.open-2','watching'];
+  return approvalBadge(...merge);
+}
+function approvalAutoMergeMarkup(status) {
+  if (['merged','closed'].includes(status?.state)) return '—';
+  return status?.autoMerge===true?approvalBadge('ui.auto-merge-enabled','approved'):
+    status?.autoMerge===false?approvalBadge('approval.autoMergeOff','watching'):
+    approvalBadge('approval.autoMergeUnknown','checking');
+}
+function approvalCIMarkup(status) {
+  const required=status?.requiredCI || {};
+  const rollup={FAILURE:'failed',ERROR:'failed',SUCCESS:'passed',PENDING:'pending',EXPECTED:'pending'}[status?.ciRollup] ||
+    (required.ci==='none' && !status?.ciRollup?'none':'unknown');
+  const tone={failed:'error',passed:'approved',pending:'checking',none:'watching',unknown:'checking'};
+  return `<div class="approval-ci">${boardCIStatus(required)}${approvalBadge('approval.ci.'+rollup,tone[rollup])}</div>`;
+}
+function approvalStatusUpdated(item) {
+  return item.statusUnavailable?uiCopy(item.prStatus?'approval.lastKnown':'approval.refreshUnavailable'):
+    item.prStatus?.checkedAt?when(item.prStatus.checkedAt):uiCopy('ui.awaiting-confirmation');
+}
 function approvalsPage() {
   const items=state.approvals.filter(matchesProject);
-  sortTable(items,'approvals',{pr:item=>item.title || label(item),updated:item=>item.checked});
-  const rows=items.map(item=>`<tr><td><button class="link-button pr-title" data-action="approval-detail" data-id="${escape(item.id)}">${escape(item.title || label(item))}</button>
-    <div class="pr-meta">${escape(label(item))}</div>${requestSourceMarkup(item.id,'GitHub')}</td><td>${prStatusMarkup(state.pullRequests.find(pr=>pr.id===item.id) || {...item,phase:'approved'})}</td><td>${when(item.checked)}</td><td>${action(uiCopy("ui.view-bilingual-brief"),'approval-detail',item.id)}</td></tr>`).join('');
+  const mine=items.filter(item=>item.own);
+  const needsMe=items.filter(approvalNeedsMe);
+  const views={all:items,mine,needsMe};
+  const visible=views[approvalFilter].slice();
+  sortTable(visible,'approvals',{pr:item=>item.title || label(item),updated:item=>item.checked});
+  const rows=visible.map(item=>`<tr data-approval-row="${escape(item.id)}"><td>
+    <button class="link-button pr-title" data-action="approval-detail" data-id="${escape(item.id)}">${escape(item.title || label(item))}</button>
+    <div class="pr-meta">${escape(label(item))} ${item.own?approvalBadge('approval.authoredByMe','watching'):''}
+    ${item.myReviewRequested && item.prStatus?.state==='open' && !item.statusUnavailable?approvalBadge('approval.reviewRequested','checking'):''}</div>
+    ${item.url?external(item.url,'GitHub'):''}${requestSourceMarkup(item.id,'GitHub')}</td>
+    <td>${approvalMergeMarkup(item)}<div class="pr-meta">${approvalStatusUpdated(item)}</div></td>
+    <td>${approvalAutoMergeMarkup(item.prStatus)}</td><td>${approvalCIMarkup(item.prStatus)}</td>
+    <td>${when(item.checked)}</td><td>${action(uiCopy("ui.view-bilingual-brief"),'approval-detail',item.id)}</td></tr>`).join('');
+  const filters=Object.entries(views).map(([view,list])=>`<button type="button" data-action="approval-filter" data-id="${view}"
+    class="button ${view===approvalFilter?'primary':''}" aria-pressed="${view===approvalFilter}">
+    ${uiCopy('approval.filter.'+view)} · ${list.length}</button>`).join('');
   return hero(uiCopy("ui.approval-brief"),uiCopy("ui.automatically-capture-the-background-changes-and-validation-after-approval"))+
-    `<section class="panel"><div class="panel-heading"><h2>${uiCopy("ui.available-briefs")}</h2></div>
-    ${rows?`<div class="table-wrap"><table><thead><tr>${tableHeader('approvals','pr',uiCopy('ui.pull-request'))}<th scope="col">${uiCopy("ui.current-status")}</th>${tableHeader('approvals','updated',uiCopy("ui.summary-updated"))}<th scope="col">${uiCopy("ui.actions")}</th></tr></thead>
-    <tbody>${rows}</tbody></table></div>`:`<p class="empty">${uiCopy("ui.briefs-are-generated-after-approval")}</p>`}</section>`;
+    `<section class="panel"><div class="panel-heading"><h2>${uiCopy("ui.available-briefs")}</h2><div class="actions">${filters}</div></div>
+    ${rows?`<div class="table-wrap"><table class="approval-table"><thead><tr>
+    ${tableHeader('approvals','pr',uiCopy('ui.pull-request'))}<th scope="col">${uiCopy("ui.merge-status")}</th>
+    <th scope="col">${uiCopy('approval.autoMerge')}</th><th scope="col">CI</th>
+    ${tableHeader('approvals','updated',uiCopy("ui.summary-updated"))}<th scope="col">${uiCopy("ui.actions")}</th></tr></thead>
+    <tbody>${rows}</tbody></table></div>`:`<p class="empty">${uiCopy(items.length?'approval.noMatchingBriefs':'ui.briefs-are-generated-after-approval')}</p>`}</section>`;
 }
 const incidentKinds={all:uiCopy("ui.all"),flaky:uiCopy("ui.likely-flaky"),failure:uiCopy("ui.test-or-build-failure"),unknown:uiCopy("ui.cause-unconfirmed-2")};
 function ciIncidentsPage() {
@@ -1809,7 +1865,10 @@ function approvalDetail(id) {
   if (!item) return;
   const link=github(item.url);
   openDrawer(item.title,(link?`<a href="${link}" target="_blank" rel="noreferrer">${escape(label(item))} ↗</a>`:'')+
-    requestSourceMarkup(id,'GitHub'),summaryMarkup(item),chip('approved')+prStatusMarkup(state.pullRequests.find(pr=>pr.id===id) || {...item,phase:'approved'}));
+    requestSourceMarkup(id,'GitHub'),summaryMarkup(item),`<div class="pr-status">
+    ${item.own?approvalBadge('approval.authoredByMe','watching'):''}${approvalMergeMarkup(item)}
+    ${approvalAutoMergeMarkup(item.prStatus)}${approvalCIMarkup(item.prStatus)}
+    <span class="pr-meta">${approvalStatusUpdated(item)}</span></div>`);
   attachPRContext(id);
   if (Object.hasOwn(item,'reviewEvidence')) void updateApprovalReviewDrawer(id).catch(error=>toast(error.message));
 }
@@ -2114,6 +2173,7 @@ document.addEventListener('click', async event => {
   }
   if (chosen) { leaveLinkedSearch();filter=chosen; persistPreference({filter}); render(); return; }
   if (!name) return;
+  if (name==='approval-filter') { approvalFilter=id;render();return; }
   if (name==='instances-select-all' || name==='instances-select-none') {
     selectedInstances.clear();
     if (name==='instances-select-all') for (const row of state.deployments.instances.filter(row=>!row.online).slice(0,200)) selectedInstances.add(row.id);

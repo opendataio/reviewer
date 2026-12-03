@@ -20,7 +20,7 @@ import { activityFloor, newestTrigger, trackingTrigger, quota, inRange, reviewQu
 import { backfillReviewHistory, reviewedRows, changeReviewHistory } from './review-history.mjs';
 import { checkRate, viewer } from './github.mjs';
 import { saveConnection } from './connection-config.mjs';
-import { nextApproval } from './approval.mjs';
+import { nextApproval, refreshApprovalStatuses } from './approval.mjs';
 import { approvalReviewNotes, nextApprovalReviews, refreshApprovalReviews } from './approval-reviews.mjs';
 import { analyzeReviewDayCI, askReviewDayRebase, assignedPRSnapshot, importReviewDaySlack, removeReviewDayRows, reviewDaySnapshot,
   reviewDaySlackConfig, reviewDaySlackOutbox, reviewDaySlackReceipt, saveReviewDaySlack, syncAssignedPRs, syncReviewDay } from './review-day.mjs';
@@ -149,6 +149,8 @@ function snapshot(deployments,releaseUpdate) {
     const publishRetry=authorView.running===pr.id?null:authorPublishRetry({...pr,phase},mode);
     return {...pr,phase,attention,awaitingEvidence:authorEvidenceWait({...pr,phase}),followThroughStatus:authorFollowThrough({...pr,phase},mode),retryingFetch,patchStatus,validationStatus,publishRetry,candidate:pr.candidate && {...pr.candidate,directory:undefined},workspace:undefined};
   });
+  const ownIds=new Set(own.map(pr=>pr.id));
+  const login=(worker?.status ?? status).login?.toLowerCase();
   const tasks=taskModelContext(config,worker);
   const budget=worker?.budget ?? quota();
   const {scheduled,deferred,retrying}=reviewQueue(budget);
@@ -174,7 +176,10 @@ function snapshot(deployments,releaseUpdate) {
     followupPriority:pullRequests.filter(pr=>reviewPriority(pr)===2).map(x=>x.id),
     manualPriority:pullRequests.filter(manualPriority).map(x=>x.id),
     reviewHistory:reviewedRows(pullRequests),
-    approvals:list('approval').map(item=>({...item,reviewEvidence:approvalReviewNotes(item)})),ciIncidents:ciIncidentSnapshot(),
+    approvals:list('approval').map(item=>({...item,own:ownIds.has(item.id) ||
+      Boolean(login && item.prStatus?.author?.toLowerCase()===login),
+      myReviewRequested:Boolean(login && item.prStatus?.requestedReviewers?.includes(login)),
+      reviewEvidence:approvalReviewNotes(item)})),ciIncidents:ciIncidentSnapshot(),
     ciGoodSecondParents:Object.fromEntries(config.repos.filter(repo=>repo!=='*').map(repo=>[repo,goodSecondParent(repo)])),
     ciJiraTargets:Object.fromEntries(config.repos.filter(repo=>repo!=='*').map(repo=>[repo,jiraConfigFor(repo)])),
     profile: list('profile'), proposals: list('proposal').filter(learningProposalVisible),
@@ -783,6 +788,7 @@ createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', (
     [nextReviewMaintenance,runtime.intervals.review],
     [learn,runtime.intervals.learning],
     [nextApproval,runtime.intervals.approval],
+    [refreshApprovalStatuses,runtime.intervals.approval,true],
     [nextApprovalReviews,runtime.intervals.approval,true],
     [scanCI,45000,true],
   ];

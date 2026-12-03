@@ -172,6 +172,9 @@ th:last-child,td:last-child { width:135px; }
 .summary-copy { border:1px solid var(--line); border-radius:8px; padding:13px; min-width:0; }
 .summary-copy h4 { margin:13px 0 4px; }
 .summary-copy p { color:var(--muted); line-height:1.55; margin:0; white-space:pre-line; overflow-wrap:anywhere; }
+.approval-table td:first-child { min-width:12rem; }
+.approval-ci { display:flex; flex-wrap:wrap; align-items:center; gap:5px; }
+.approval-ci .pr-meta { flex-basis:100%; overflow-wrap:anywhere; }
 .approval-review-evidence { margin:14px 0; padding-top:10px; border-top:1px solid var(--line); overflow-wrap:anywhere; }
 .approval-review-evidence h4 { margin:0; }
 .approval-review-evidence ul ul { padding-left:18px; }

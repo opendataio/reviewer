@@ -1,13 +1,14 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
-import { approvalContext, gh, pull } from './github.mjs';
+import { approvalContext, gh, pull, pullBatch } from './github.mjs';
 import { model } from './model.mjs';
 import { list, put, get, log, settings, time, trackingPaused } from './store.mjs';
 import { projectAllowed } from './projects.mjs';
 import { trackingTrigger } from './review-policy.mjs';
 import { currentCheckRuns } from './pr-ci-policy.mjs';
 import { fullLabelFor } from './author-policy.mjs';
+import { runtime } from './local-config.mjs';
 
 const run=promisify(execFile);
 let busy=false;
@@ -20,6 +21,42 @@ function candidates() {
     .filter(pr=>pr.approved && !pr.paused && pr.head && (!pr.private || settings().private))
     .map(pr=>[pr.id,pr])).values()];
 }
+export function approvalPRStatus(pr) {
+  const requiredCI=pr.requiredCI || {ci:'unknown',ciFailures:[]};
+  const state=pr.merged?'merged':pr.state==='closed'?'closed':pr.state==='open'?'open':'unknown';
+  const conflict=pr.mergeable==='CONFLICTING' || pr.merge==='DIRTY';
+  const ready=state==='open' && !pr.draft && !conflict && pr.mergeable==='MERGEABLE' &&
+    ['CLEAN','UNSTABLE'].includes(pr.merge) && ['passed','none'].includes(requiredCI.ci) &&
+    !['CHANGES_REQUESTED','REVIEW_REQUIRED'].includes(pr.decision);
+  return {head:pr.head?.sha,author:pr.user?.login,state,draft:pr.draft,decision:pr.decision,merge:pr.merge,
+    conflict,ready,autoMerge:pr.autoMergeEnabled,requiredCI,ciRollup:pr.ciRollup,
+    requestedReviewers:(pr.requested_reviewers || []).map(reviewer=>reviewer.login.toLowerCase())};
+}
+
+export async function refreshApprovalStatuses() {
+  const now=Date.now();
+  const due=list('approval').filter(item=>item.prStatus?.state!=='merged' &&
+    (item.statusAttemptedAt || 0)+runtime.intervals.reviewSync<=now &&
+    (projectAllowed(item.repo,'review') || projectAllowed(item.repo,'author')));
+  due.sort((a,b)=>(a.statusAttemptedAt || 0)-(b.statusAttemptedAt || 0));
+  if (!due.length) return {summary:'approvalIdle'};
+  const repo=due[0].repo;
+  const batch=due.filter(item=>item.repo===repo).slice(0,12);
+  const remote=await pullBatch(repo,batch.map(item=>item.number)).catch(()=>null);
+  if (trackingPaused()) return {status:'skipped',summary:'paused'};
+  let updated=0;
+  for (const item of batch) {
+    const current=get('approval',item.id);
+    if (!current || (current.statusAttemptedAt || 0)>=now) continue;
+    const pr=remote?.get(item.number);
+    const prStatus=pr && (!pr.base.repo.private || settings().private)?approvalPRStatus(pr):null;
+    put('approval',item.id,{...current,statusAttemptedAt:now,statusUnavailable:!prStatus,
+      ...(prStatus?{prStatus:{...prStatus,checkedAt:time()}}:{})});
+    if (prStatus) updated++;
+  }
+  return updated?{summary:'approvalStatuses',count:updated}:{status:'failed',summary:'failed'};
+}
+
 export async function checksFor(pr) {
   try {
     const response=await run('gh',['pr','view',String(pr.number),'--repo',pr.repo,'--json','headRefOid,statusCheckRollup'],
@@ -126,7 +163,9 @@ export async function nextApproval(preferredId) {
       summary[lang][key]=summary[lang][key].slice(0,2200);
     }
     if (!candidates().some(pr=>pr.id===target.id && pr.head===target.head)) return;
-    put('approval',target.id,{id:target.id,repo:target.repo,number:target.number,title:remote.title,url:remote.url,
+    const current=get('approval',target.id);
+    put('approval',target.id,{prStatus:current?.prStatus,statusAttemptedAt:current?.statusAttemptedAt,
+      statusUnavailable:current?.statusUnavailable,id:target.id,repo:target.repo,number:target.number,title:remote.title,url:remote.url,
       head:target.head,summary,counts,evidence,evidenceVersion,pending,available:checks!==null,checks:checksInfo,checked:time()});
     if (previous?.head!==target.head) log('已生成批准后的中英文总结',target.id);
   } catch (error) {
