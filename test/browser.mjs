@@ -820,7 +820,7 @@ lines.on('line',line=>{
   await until(()=>evaluate("window.cancelledRelease && !document.querySelector('#release-update-dialog').open"));
   assert.equal(await evaluate("window.cancelledRelease"),'b'.repeat(40));
   await evaluate("document.querySelector('[data-tab=evolution]').click()");
-  await until(()=>evaluate("document.querySelector('[data-form=evolution-feedback]')"));
+  await until(()=>evaluate("document.querySelector('[data-evolution-panel=plans]:not([hidden])')"));
   assert.equal(await evaluate("document.querySelector('h1').textContent"),'Self-improvement');
   await evaluate(`(() => {
     const previous=window.fetch;
@@ -832,22 +832,37 @@ lines.on('line',line=>{
       if(url!=='/api/state' || !response.ok) return response;
       return Response.json({...await response.json(),
         evolution:[{id,at:new Date().toISOString(),status:'reviewed',title:bilingual,checks:[{name:bilingual,result:bilingual}]}],
+        troubleshooting:[{id,at:new Date().toISOString(),outcome:'logged',path:'/fixture',error:'UnbrokenLog'.repeat(100)}],
         evolutionWork:{schedule:{enabled:true,paused:false,nextAt:Date.now()+3600000},plans:[],
-          feedback:window.feedbackSubmitted?[{id,note:window.feedbackSubmitted,at:new Date().toISOString(),plans:[]}]:[]},
+          feedback:window.feedbackSubmitted?[{id,note:window.feedbackSubmitted,at:new Date().toISOString(),plans:[],assessment:{runId:id}}]:[]},
       });
     };
     window.fixtureRefresh();
   })()`);
-  await until(()=>evaluate("document.querySelector('.evolution-points')?.innerText.includes('Verified result')"));
+  await evaluate("document.querySelector('button[data-evolution-view=reports]').click()");
+  await until(()=>evaluate("document.querySelector('[data-evolution-panel=reports]:not([hidden])')?.innerText.includes('Verified result')"));
+  assert.equal(await evaluate("document.querySelector('[data-evolution-panel=reports]').textContent.includes('UnbrokenLog')"),false);
+  await evaluate("document.querySelector('button[data-evolution-view=troubleshooting]').click()");
+  assert.equal(await evaluate("document.querySelector('[data-evolution-panel=troubleshooting]:not([hidden]) h2').textContent"),'Troubleshooting');
+  assert.equal(await evaluate("document.querySelector('[data-evolution-panel=troubleshooting]').textContent.includes('Verified result')"),false);
+  const troubleshootingRow="document.querySelector('[data-evolution-panel=troubleshooting] .timeline > li')";
+  assert.equal(await evaluate(`getComputedStyle(${troubleshootingRow}).gridTemplateColumns.split(' ').length`),1);
+  assert.equal(await evaluate(`${troubleshootingRow}.scrollWidth<=${troubleshootingRow}.clientWidth`),true);
+  await send('Emulation.setDeviceMetricsOverride',{width:1600,height:1000,deviceScaleFactor:1,mobile:false});
+  assert.equal(await evaluate(`getComputedStyle(${troubleshootingRow}).gridTemplateColumns.split(' ').length`),2);
   await evaluate("document.querySelector('[data-action=language]').click()");
-  await until(()=>evaluate("document.querySelector('.evolution-points')?.innerText.includes('检查结果')"));
+  await until(()=>evaluate("document.querySelector('[data-evolution-panel=troubleshooting]:not([hidden]) h2')?.textContent==='故障排查'"));
+  await evaluate("document.querySelector('button[data-evolution-view=feedback]').click()");
   await evaluate(`(() => {
     const form=document.querySelector('[data-form=evolution-feedback]');
     form.elements.note.value='Track the next update.';
     form.requestSubmit(form.querySelector('button'));
   })()`);
   await until(()=>evaluate("document.querySelector('[id^=evolution-feedback-]')?.innerText.includes('Track the next update.')"));
-  console.log('PASS: browser filters, PR evidence, review samples, retry queue, Slack request sources, configuration transfer, and update log');
+  await evaluate("document.querySelector('[data-evolution-panel=feedback] a[data-evolution-view=reports]').click()");
+  await until(()=>evaluate("document.querySelector('[data-evolution-panel=reports]:not([hidden])')?.innerText.includes('检查结果')"));
+  assert.equal(await evaluate("document.querySelector(':target')?.id"),'evolution-run-aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa');
+  console.log('PASS: browser filters, PR evidence, review samples, retry queue, Slack request sources, configuration transfer, update log, and self-improvement panels');
 } finally {
   socket?.close();
   for (const child of children) {

@@ -332,6 +332,18 @@ th[aria-sort] .column-sort span { opacity:1; }
 }
 #release-update-dialog .actions { justify-content:flex-end; }
 
+.evolution-views { margin-block:16px; }
+.evolution-schedule { padding:16px 18px; }
+.evolution-schedule p { margin-block:.5rem 0; }
+.evolution-panel .timeline > li { grid-template-columns:minmax(0,135px) minmax(0,1fr); }
+.evolution-panel .timeline .evolution-points li { display:list-item; padding:0; border:0; }
+.evolution-panel .timeline code,.evolution-plan { overflow-wrap:anywhere; }
+.evolution-panel .evolution-plans { margin:0; padding-inline:18px; }
+.evolution-panel .evolution-plans > li:only-child { padding-block:.9rem; }
+@media (max-width:725px) {
+  .evolution-panel .timeline > li { grid-template-columns:minmax(0,1fr); row-gap:6px; }
+}
+
 .evolution-note { white-space:pre-wrap; overflow-wrap:anywhere; }
 .evolution-points { padding-inline-start:1.2rem; }
 .evolution-points li + li { margin-block-start:.35rem; }

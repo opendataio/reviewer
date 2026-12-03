@@ -625,7 +625,29 @@ function updateControls() {
 const selectedEvolutionPlans=new Set();
 const evolutionStatus=status=>uiCopy('evolution.status.'+status);
 const evolutionCommit=commit=>external('https://github.com/opendataio/reviewer/commit/'+commit,commit.slice(0,8));
-const evolutionLink=(kind,id,title)=>`<a href="#evolution-${kind}-${escape(id)}">${title}</a>`;
+const evolutionViews={plans:'evolution.plans',reports:'evolution.reports',
+  troubleshooting:'evolution.troubleshooting',feedback:'evolution.feedback'};
+const evolutionLinkViews={plan:'plans',run:'reports',feedback:'feedback'};
+let evolutionView='plans';
+const evolutionLink=(kind,id,title)=>`<a data-evolution-view="${evolutionLinkViews[kind]}" href="#evolution-${kind}-${escape(id)}">${title}</a>`;
+
+function showEvolutionView(view) {
+  evolutionView=view;
+  for (const button of content.querySelectorAll('button[data-evolution-view]')) {
+    const selected=button.dataset.evolutionView===view;
+    button.classList.toggle('primary',selected);
+    button.setAttribute('aria-pressed',String(selected));
+  }
+  for (const panel of content.querySelectorAll('[data-evolution-panel]')) {
+    panel.hidden=panel.dataset.evolutionPanel!==view;
+  }
+}
+
+function evolutionPanel(view,body) {
+  return `<section class="panel evolution-panel" data-evolution-panel="${view}" ${view===evolutionView?'':'hidden'}
+    aria-labelledby="evolution-heading-${view}"><div class="panel-heading">
+    <h2 id="evolution-heading-${view}">${uiCopy(evolutionViews[view])}</h2></div>${body}</section>`;
+}
 function evolutionCopy(value) {
   if (!value) return '';
   return ['zh','en'].map(lang=>`<span lang="${lang}" data-summary-language="${lang}" data-no-translate
@@ -705,7 +727,8 @@ function evolutionPage() {
         `<span data-no-translate>${escape(attempt.note)}</span>`}</li>`).join('')}</ul>
     ${action(uiCopy('ui.remove'),'troubleshooting-clear',item.id,'ghost')}
     </div></li>`}));
-  const checks=[...reports,...incidents].sort((a,b)=>b.at.localeCompare(a.at)).map(row=>row.markup).join('');
+  const timeline=rows=>`<ol class="timeline">${rows.sort((a,b)=>b.at.localeCompare(a.at)).map(row=>row.markup).join('')
+    || `<li>${uiCopy('evolution.empty')}</li>`}</ol>`;
   const feedbackRows=feedback.map(item=>`<li id="evolution-feedback-${escape(item.id)}"><time>${when(item.at)}</time><div>
     <code>#${escape(item.id.slice(0,8))}</code> · <strong>${uiCopy('evolution.feedbackState.'+evolutionFeedbackStatus(item))}</strong>
     <p class="evolution-note" data-no-translate>${escape(item.note)}</p>
@@ -721,20 +744,22 @@ function evolutionPage() {
     schedule.nextAt && schedule.nextAt>Date.now()?escape(commitTime(schedule.nextAt)):uiCopy('evolution.scheduleDue');
   return hero(uiCopy('evolution.title'),uiCopy('evolution.subtitle'),action(uiCopy('evolution.run'),'evolution-run','','primary'))+
     `<section class="panel evolution-schedule"><strong>${uiCopy('evolution.nextAt')}</strong><p>${next}</p></section>
-    <section class="panel"><h2>${uiCopy('evolution.plans')}</h2>
-      ${deciding.length?`<form class="form" data-form="evolution-decide">
+    <div class="actions evolution-views" role="group" aria-label="${uiCopy('evolution.title')}">
+      ${Object.entries(evolutionViews).map(([view,label])=>`<button type="button"
+        class="button ${view===evolutionView?'primary':''}" data-evolution-view="${view}"
+        aria-pressed="${view===evolutionView}">${uiCopy(label)}</button>`).join('')}
+    </div>`+evolutionPanel('plans',`${deciding.length?`<form class="form" data-form="evolution-decide">
         <fieldset><legend>${uiCopy('evolution.decisions')}</legend>
         ${deciding.map(item=>`<label class="check"><input type="checkbox" name="plan" value="${escape(item.id)}"
           ${selectedEvolutionPlans.has(item.id)?'checked':''}> ${evolutionCopy(item.title)}</label>`).join('')}</fieldset>
         <div class="actions"><button class="button primary" value="approve">${uiCopy('evolution.approve')}</button>
           <button class="button ghost" value="reject">${uiCopy('evolution.reject')}</button></div></form>`:''}
-      <ol class="evolution-plans">${plans.map(evolutionPlan).join('') || `<li>${uiCopy('evolution.empty')}</li>`}</ol>
-    </section>
-    <section class="panel"><h2>${uiCopy('evolution.reports')}</h2><ol class="timeline">${checks || `<li>${uiCopy('evolution.empty')}</li>`}</ol></section>
-    <section class="panel"><h2>${uiCopy('evolution.feedback')}</h2><form class="form" data-form="evolution-feedback">
+      <ol class="evolution-plans">${plans.map(evolutionPlan).join('') || `<li>${uiCopy('evolution.empty')}</li>`}</ol>`)+
+    evolutionPanel('reports',timeline(reports))+evolutionPanel('troubleshooting',timeline(incidents))+
+    evolutionPanel('feedback',`<form class="form" data-form="evolution-feedback">
       <label>${uiCopy('evolution.feedbackLabel')}<textarea name="note" maxlength="1000" required></textarea></label>
       <div class="actions"><button class="button">${uiCopy('evolution.submit')}</button></div>
-    </form><ol class="timeline">${feedbackRows || `<li>${uiCopy('evolution.noFeedback')}</li>`}</ol></section>`;
+    </form><ol class="timeline">${feedbackRows || `<li>${uiCopy('evolution.noFeedback')}</li>`}</ol>`);
 }
 
 function updatesPage() {
@@ -2072,6 +2097,11 @@ function editRule(id) {
 }
 
 document.addEventListener('click', async event => {
+  const evolutionControl=event.target.closest('[data-evolution-view]');
+  if (evolutionControl) {
+    showEvolutionView(evolutionControl.dataset.evolutionView);
+    return;
+  }
   const button = event.target.closest('button');
   if (!button) return;
   const {tab,filter:chosen,action:name,id} = button.dataset;

@@ -116,7 +116,7 @@ export const messages = {
   "evolution.evidence": "Sources checked",
   "evolution.title": "Self-improvement",
   "evolution.subtitle": "Review improvement proposals, maintenance attempts, and results.",
-  "evolution.troubleshooting": "Troubleshooting log",
+  "evolution.troubleshooting": "Troubleshooting",
   "evolution.empty": "No reports yet.",
   "evolution.run": "Run a check now",
   "evolution.started": "Improvement check requested.",

@@ -116,7 +116,7 @@ export const messages = {
   "evolution.evidence": "检查的数据来源",
   "evolution.title": "自进化",
   "evolution.subtitle": "查看改进建议、自动排障过程和结果。",
-  "evolution.troubleshooting": "自排障日志",
+  "evolution.troubleshooting": "故障排查",
   "evolution.empty": "暂无报告。",
   "evolution.run": "立即检查",
   "evolution.started": "已请求自进化检查。",
