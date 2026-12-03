@@ -8,6 +8,7 @@ const phrases = {
 
   '任务模型':'Task model',
 
+  '提交 Good second 子 Issue':'Create good second sub-issue','查看 Good second 子 Issue':'View good second sub-issue','查看已创建的 Issue':'View created issue','重试关联子 Issue':'Retry sub-issue link','配置 Good second 父 Issue':'Configure good second parent','父 Issue 地址':'Parent issue URL',
   '其它配置':'Other configuration','界面偏好':'Interface preferences','审查模式':'Review mode',
   '只导入勾选的内容。发布方式、自动跟进和自动维护开关将按所选配置恢复。重复的画像规则只保留一条。':'Import selected entries. Publishing and automatic tracking and maintenance switches will be restored. Duplicate profile rules are merged.',
   '模型可用性未确认；导入会保留所选模型，执行前请确认 Worker 支持。':'Model availability is unconfirmed. The selected model will be restored; check worker support before executing.',

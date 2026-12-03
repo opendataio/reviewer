@@ -1368,17 +1368,28 @@ function ciIncidentsPage() {
           ${(failure.conclusion.witnesses || []).slice(0,3).map(witness=>external(witness.url,witness.kind==='base'?'目标分支检查':'其他 PR 检查')).join(' · ')}
         </li>`;
       }).join('')}</ul>
-      <div class="actions">${task(group,'issue','创建 GitHub Issue','查看 GitHub Issue',group.canIssue)}
+      <div class="actions">${group.goodSecond?.url?external(group.goodSecond.url,group.goodSecond.linked?'查看 Good second 子 Issue':'查看已创建的 Issue'):''}
+        ${group.goodSecond?.linked?'':group.goodSecond?.pending?'<span class="chip checking">创建结果待核对</span>':group.canIssue && group.goodSecondParent?action(group.goodSecond?.url?'重试关联子 Issue':'提交 Good second 子 Issue','ci-incident-good-second',group.id,'ghost'):''}
+        ${task(group,'issue','创建 GitHub Issue','查看 GitHub Issue',group.canIssue)}
         ${task(group,'fix','提交修复 PR','查看修复 PR',group.canFix)}
         ${task(group,'jira','创建 Jira','查看 Jira',group.canJira)}</div>
+      ${group.goodSecondParent?`<p class="description">Good second parent: ${external(group.goodSecondParent.url,escape(group.goodSecondParent.repo+'#'+group.goodSecondParent.number))}</p>`:''}
+      ${group.goodSecond?.error?`<p class="notice">${escape(group.goodSecond.error)}</p>`:''}
       ${group.jira?.error?`<p class="notice">${escape(group.jira.error)}</p>`:''}
       ${!group.canFix || !group.canJira?`<p class="description">${!group.canFix?'自动修复需能在目标分支复现，并配置可写 fork。':''}
         ${!group.canJira?'Jira 需要配置目标项目。':''}</p>`:''}
     </details>`;
   }).join('');
-  return hero('Failed CI','仅收录必需检查的失败。展开查看受影响的 PR、分类依据和修复入口。',action('配置 Jira 目标','ci-jira-config'))+
+  return hero('Failed CI','仅收录必需检查的失败。展开查看受影响的 PR、分类依据和修复入口。',action('配置 Good second 父 Issue','ci-good-second-config')+action('配置 Jira 目标','ci-jira-config'))+
     `<section class="panel"><div class="panel-heading"><div class="actions">${filters}</div></div>
       ${list || '<p class="empty">当前没有符合条件的 CI 记录。</p>'}</section>`;
+}
+function editGoodSecondParent() {
+  const repos=projectOptions(),repo=selectedProject || repos[0] || '';
+  openDrawer('配置 Good second 父 Issue','',`<form class="form" data-form="ci-good-second-settings">
+    <label>GitHub 仓库<select name="repo">${repos.map(item=>`<option value="${escape(item)}" ${item===repo?'selected':''}>${escape(item)}</option>`).join('')}</select></label>
+    <label>父 Issue 地址<input name="url" type="url" value="${escape(state.ciGoodSecondParents?.[repo]?.url || '')}" placeholder="https://github.com/owner/repo/issues/123"></label>
+    <button class="button primary">保存</button></form>`);
 }
 function editCIJira() {
   const repos=projectOptions();
@@ -1748,6 +1759,7 @@ document.addEventListener('click', async event => {
   if (name==='theme') { theme=theme==='dark'?'light':'dark';persistPreference({theme});display();return; }
   if (name==='language') { language=language==='en'?'zh':'en';persistPreference({language});display();return; }
   if (name==='project-edit') { editProject(id);return; }
+  if(name==='ci-good-second-config') {editGoodSecondParent();return;}
   if (name==='ci-jira-config') { editCIJira();return; }
   if(name==='open-storage') {
     const buckets={queue:'pr',author:'own',approvals:'approval',activity:'activity',profile:'profile',identity:'identity',projects:'repositoryPolicy',failedCI:'ciOccurrence',reviewDay:'reviewDayBoard',assigned:'assignedPRs',codexChat:'codexChat'};
@@ -1896,8 +1908,8 @@ document.addEventListener('click', async event => {
       toast('报告已排队');
       return;
     }
-    if (['ci-incident-issue','ci-incident-fix','ci-incident-jira'].includes(name)) {
-      await request('ci-incident-action',{id,kind:name.split('-').at(-1)});
+    if (['ci-incident-issue','ci-incident-fix','ci-incident-jira','ci-incident-good-second'].includes(name)) {
+      await request('ci-incident-action',{id,kind:name.slice('ci-incident-'.length)});
       await refresh(true);
       toast(name==='ci-incident-jira'?'Jira 任务已排队':'已创建 CI 修复任务');
       return;
@@ -2087,6 +2099,7 @@ document.addEventListener('change', event => {
     render();return;
   }
   if (field.form?.matches('.config-selection')) updateConfigurationChoices(field.form);
+  if(field.name==='repo' && field.form?.dataset.form==='ci-good-second-settings') field.form.elements.url.value=state.ciGoodSecondParents?.[field.value]?.url || '';
   if (field.name==='repo' && field.form?.dataset.form==='ci-jira-settings') {
     const target=state.ciJiraTargets?.[field.value];
     field.form.elements.url.value=target?.url || '';
@@ -2348,6 +2361,7 @@ document.addEventListener('submit',async event => {
         displayName:data.get('displayName'),autoReport:data.has('autoReport')});
       toast('已保存时间窗口');
     }
+    if(kind==='ci-good-second-settings') {await request(kind,Object.fromEntries(data));drawer.close();}
     if (kind==='ci-jira-settings') {
       await request(kind,Object.fromEntries(data));
       drawer.close();

@@ -245,6 +245,10 @@ Worker 在服务 PATH 中寻找 `codex`、`claude`、`doubao`；可以用 `REVIE
 
 参数直接传给进程，不经过 shell；支持 `{prompt}`、`{workspace}`、`{model}` 占位符。没有 `{prompt}` 时通过 stdin 发送指令，覆盖模型需配置 `{model}` 参数。请按工具文档配置无人值守权限，修改环境后重启 worker。管理员不会探测或启动本地工具。旧任务历史和已排队的 Codex 任务保持兼容。
 
+### Failed CI 创建 Good second 子 Issue
+
+在 **Failed CI** 点击 **提交 Good second 子 Issue**，发布失败证据并关联父任务。LMCache 默认使用 [Good second issues #5751](https://github.com/LMCache/LMCache/issues/5751)，其它仓库或目标可通过 **配置 Good second 父 Issue** 设置。管理员只经 MongoDB 下发请求，由 worker 使用 GitHub 凭据执行；私有 CI 不发布。创建成功但关联失败时，重试只关联已有 issue，不重复创建。
+
 ### 数据库容量与有界保留
 
 侧栏 **数据管理** 和每页的 **清理数据** 入口显示 Atlas 整个集群的数据及索引用量，以 500 MB 为保守预算。无法读取集群统计时会明确标注“仅当前数据库”，避免高估剩余空间。后台每分钟监控一次，95% 起限制新增数据；清理操作仍可使用。统计口径参见 [MongoDB 的 atlasSize 文档](https://www.mongodb.com/docs/atlas/free-tier-commands/)。

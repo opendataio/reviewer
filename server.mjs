@@ -1,3 +1,4 @@
+import {goodSecondParent,saveGoodSecondParent} from './ci-good-second.mjs';
 import {taskAgentCapabilities} from './task-agents.mjs';
 import {chatHistory,submitChat,answerChat,nextLocalChat,recoverLocalChat,activeCodexChat,cancelChat} from './codex-chat.mjs';
 import {knownPR,prDetails,refreshPRChecks,savePRWatch,repairSelection,reviewOwnPR} from './pr-details.mjs';
@@ -141,6 +142,7 @@ function snapshot(deployments) {
     manualPriority:pullRequests.filter(manualPriority).map(x=>x.id),
     reviewHistory:reviewedRows(pullRequests),
     approvals:list('approval').map(item=>({...item,reviewEvidence:approvalReviewNotes(item)})),ciIncidents:ciIncidentSnapshot(),
+    ciGoodSecondParents:Object.fromEntries(config.repos.filter(repo=>repo!=='*').map(repo=>[repo,goodSecondParent(repo)])),
     ciJiraTargets:Object.fromEntries(config.repos.filter(repo=>repo!=='*').map(repo=>[repo,jiraConfigFor(repo)])),
     profile: list('profile'), proposals: list('proposal').filter(learningProposalVisible),
     humanComments: list('humanComment').map(({id,url,at})=>({id,url,at})),
@@ -195,6 +197,7 @@ async function route(action, input, fromAdmin=false) {
     background(learn);
     return result;
   }
+  if(action==='ci-good-second-settings') {saveGoodSecondParent(input);return;}
   if (action==='ci-jira-settings') { saveCIJira(input); return; }
   if (action==='ci-jira-receipt') { updateCIJira(input); return; }
   if (action==='review-day-window') { saveReviewDayWindow(input); background(syncReviewDay); return; }

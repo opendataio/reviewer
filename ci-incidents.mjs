@@ -1,3 +1,4 @@
+import {goodSecondParent,createGoodSecondIssue} from './ci-good-second.mjs';
 import {knownPR} from './pr-details.mjs';
 import {selectedFailures} from './pr-ci-policy.mjs';
 import { createHash } from 'node:crypto';
@@ -204,6 +205,7 @@ export function ciIncidentSnapshot() {
     const latest=rows.slice().sort((a,b)=>b.at.localeCompare(a.at))[0];
     const sharedFix=rows.find(row=>row.check.required!==false && row.active && row.check.conclusion.onCurrentBase && row.check.test && !row.private);
     return {id,repo:latest.repo,kind:latest.kind,signature:latest.signature,name:latest.check.name,at:latest.at,rows,
+      goodSecond:get('ciTriageReceipt',id+':good-second'),goodSecondParent:goodSecondParent(latest.repo),
       issue:get('ciTriageReceipt',id+':issue'),jira:get('ciTriageReceipt',id+':jira'),fix:get('ciTriageReceipt',id+':fix'),
       canIssue:rows.every(row=>!row.private),canJira:Boolean(jiraConfigFor(latest.repo)),jiraConfig:jiraConfigFor(latest.repo),
       canFix:Boolean(sharedFix && repositoryPolicy(latest.repo)?.ciTriage?.fixHeadRepo)};
@@ -223,15 +225,19 @@ function ticket(group) {
 
 export async function actOnCIIncident(id,kind) {
   const group=ciIncidentSnapshot().find(item=>item.id===id);
-  if (!group || !['issue','jira','fix'].includes(kind)) throw Error('CI 记录已变化，请刷新');
+  if (!group || !['issue','jira','fix','good-second'].includes(kind)) throw Error('CI 记录已变化，请刷新');
   const receipt=id+':'+kind;
   if (actions.has(receipt)) throw Error('正在创建 CI 修复任务');
-  if (get('ciTriageReceipt',receipt)?.url) return;
+  if (kind!=='good-second' && get('ciTriageReceipt',receipt)?.url) return;
   if (get('ciTriageReceipt',receipt)?.pending) throw Error('上次创建结果待核对');
   actions.add(receipt);
   try {
     let url;
     const {summary,lines}=ticket(group);
+    if(kind==='good-second') {
+      const result=await createGoodSecondIssue(group,{summary,lines});
+      log('已创建 Good second 子 Issue',group.rows[0].pr);return result;
+    }
     if (kind==='issue' && group.canIssue) {
       put('ciTriageReceipt',receipt,{pending:true});
       try { url=(await gh(`repos/${group.repo}/issues`,{title:summary,body:lines.join('\n')}))?.html_url; }

@@ -243,6 +243,10 @@ Workers discover `codex`, `claude`, and `doubao` on their service PATH. Override
 
 Arguments are passed directly without a shell. `{prompt}`, `{workspace}`, and `{model}` placeholders are supported; without `{prompt}`, the instruction is sent on stdin. Custom model overrides require a `{model}` argument. Configure unattended execution according to that tool's documented permissions. Restart the worker after changing its environment. Administrator nodes never probe or run these executables. Existing task history and queued Codex tasks remain compatible.
 
+### Good second CI sub-issues
+
+In **Failed CI**, click **Create good second sub-issue** to publish the failure evidence and attach the issue to its parent. LMCache defaults to [the good second issue umbrella #5751](https://github.com/LMCache/LMCache/issues/5751). Use **Configure good second parent** for other repositories or a different parent. Only the worker uses GitHub credentials; administrator clicks travel through MongoDB. Private CI groups are excluded. If linking fails after creation, retry links the existing issue without creating another.
+
 ### Bounded database storage
 
 **Data management** is available from the sidebar and the **Manage data** button on every page. It shows whole-cluster Atlas data plus index usage against a conservative 500 MB budget. If cluster-wide metrics are unavailable, the page explicitly labels database-only statistics. Usage is sampled in the background every minute; new growth is restricted at 95%, while cleanup remains available. [MongoDB documents the cluster-wide `atlasSize` measurement](https://www.mongodb.com/docs/atlas/free-tier-commands/).

@@ -63,9 +63,15 @@ try {
   put('ciOccurrence','fixture-run',{id:'fixture-run',group:'fixture-group',repo,number:1,pr:repo+'#1',head:'fixture-head',
     at:new Date().toISOString(),active:true,kind:'flaky',signature:'econnreset',check:{name:'Required fixture',
       url:'https://github.com/example/project/actions/runs/1/job/2',conclusion:{origin:'transient'}}});
+  put('repositoryPolicy',repo,{ciTriage:{goodSecondIssue:'https://github.com/example/project/issues/7'}});
   await writeFile(join(temp,'gh'),`#!${process.execPath}
-if (!process.argv.includes('repos/example/project/issues')) process.exit(1);
-console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/3'}));
+const fs=require('node:fs'),args=process.argv;
+const flag=${JSON.stringify(join(temp,'sub-issue-linked'))};
+if(args.includes('repos/example/project/issues/7/sub_issues')) {fs.writeFileSync(flag,'yes');console.log('{}');}
+else if(args.includes('repos/example/project/issues/4/parent')) {if(!fs.existsSync(flag)) {console.error('HTTP 404');process.exit(1);}console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/7'}));}
+else if(args.includes('repos/example/project/issues/7')) console.log(JSON.stringify({state:'open'}));
+else if(args.includes('repos/example/project/issues')) {let text='';process.stdin.on('data',s=>text+=s);process.stdin.on('end',()=>{const number=JSON.parse(text).title.startsWith('[good-second-issue]')?4:3;console.log(JSON.stringify({id:1000+number,number,html_url:'https://github.com/example/project/issues/'+number}));});}
+else process.exit(1);
 `,{mode:0o700});
   children.push(spawn(process.execPath,['server.mjs'],{stdio:'ignore',env:{...process.env,
     PATH:temp+':'+process.env.PATH,REVIEWER_NO_BACKGROUND:'1'}}));
@@ -193,6 +199,9 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   assert.ok(await evaluate("document.querySelector('.ci-incident [disabled]').textContent.includes('Submit fix PR')"));
   await evaluate("document.querySelector('[data-action=ci-incident-issue]').click()");
   await until(()=>evaluate("Boolean(document.querySelector('.ci-incident a[href$=\"/issues/3\"]'))"));
+  await evaluate("document.querySelector('[data-action=ci-incident-good-second]').click()");
+  await until(()=>evaluate("Boolean(document.querySelector('.ci-incident a[href$=\"/issues/4\"]'))"));
+  await until(()=>evaluate("!document.querySelector('[data-action=ci-incident-good-second]')"));
   await evaluate("document.querySelector('[data-action=ci-jira-config]').click()");
   await evaluate(`(() => {
     const form=document.querySelector('[data-form=ci-jira-settings]');

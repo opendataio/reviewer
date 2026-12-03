@@ -8,7 +8,7 @@ const operations=new Set([
   'track','generate','review-day-queue','assigned-queue','draft-save','feedback','review-history',
   'rule-save','rule-delete','proposal','reviewer-comments','reviewer-comment-feedback',
   'human-comment-confirm','human-comment-remove','identity-save','identity-delete',
-  'config-import','review-day-window','review-day-slack-settings','review-day-remove','ci-jira-settings',
+  'ci-good-second-settings','config-import','review-day-window','review-day-slack-settings','review-day-remove','ci-jira-settings',
 ]);
 const allowed = action => controls.has(action) || operations.has(action);
 const workerOnline = runtime => Boolean(runtime && Date.now()-Date.parse(runtime.seenAt)<10_000);
