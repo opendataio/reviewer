@@ -18,7 +18,8 @@
       "authorSync": 120000,
       "author": 9000,
       "learning": 3600000,
-      "approval": 60000
+      "approval": 60000,
+      "releaseHistory": 300000
     }
   },
   "defaults": {

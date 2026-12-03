@@ -217,6 +217,8 @@ REVIEWER_TEST_CHROME=/path/to/chrome npm run test:browser
 REVIEWER_TEST_CHROME=/path/to/chrome npm run test:cloud:browser
 ```
 
+Development: [Developer guide](docs/developer-guide/README.md) · [Design documents](docs/design/README.md).
+
 More: [Detailed user guide](docs/user-guide.md) · [Cloud deployment](docs/cloud-admin.md) · [Architecture audit](docs/reviewer-audit.md) · [Image sources and reproduction](docs/images/README.md)
 
 ### PR details and selected CI follow-up
@@ -272,4 +274,6 @@ Repeated transient GitHub errors are coalesced for 30 minutes per error/PR, with
 
 Open **Self-improvement** to submit workspace feedback, run an assessment, or inspect reports and troubleshooting attempts. Scheduled checks run daily by default. Each report includes paired English and Chinese checks, findings, and sources. Feedback receives a tracking ID and shows its associated plan or publication. **Connections & settings** controls the interval and publication mode. Small verified documentation and CSS fixes can land directly on main. Supported code changes flow through a draft PR with validation. Plans with unresolved product decisions wait for an explicit selection on the page. Reviewer checks its open proposals, updates clean patches to the latest base, and follows maintainer feedback and failing checks. Incident diagnoses and automated check results share the same timeline.
 
-**Update log** configures the local instance’s countdown, initially two minutes with automatic installation enabled. The modal lets you cancel that revision before switching. Managed macOS installations started via `start.mjs` with a configured launchd job stage and test the exact new main revision, then switch after active work finishes. A failed health check restores the preceding release. Version-stamped containerized administrators display the availability of a new version and use their existing image deployment to install it.
+**Update log** refreshes the recent commits on GitHub main and highlights the running revision. Managed macOS instances can start an update immediately or select a recent main commit. The installer stages and tests the exact revision, switches after active work finishes, and restores the previous release after a failed health check. Automatic installation keeps its own countdown preference. Containerized administrators use their external deployment mechanism.
+
+**Activity** shows service-owned periodic jobs with their last start and finish, next planned check, status, and latest result. The administrator also displays the shared worker’s last reported schedule.

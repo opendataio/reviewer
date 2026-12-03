@@ -152,6 +152,32 @@ lines.on('line',line=>{
       'https://github.com/'+repository+'/commit/'+health.version.commit);
   } else assert.match(await evaluate("document.querySelector('#content').textContent"),/No commit history for this deployment/);
   await until(async()=>((await (await fetch(base+'/api/state')).json()).config.preferences.view==='updates'));
+  await evaluate(`(() => {
+    const original=window.fetch;
+    window.beforeReleaseFixture=original;
+    window.confirm=()=>true;
+    const current='${health.version?.commit || 'a'.repeat(40)}',latest='b'.repeat(40);
+    window.fetch=async (url,options)=>{
+      if(url==='/api/update-install') {
+        window.fixtureSelectedCommit=JSON.parse(options.body).commit;
+        return Response.json({}, {status:202});
+      }
+      const response=await original(url,options);
+      if(url!=='/api/state' || !response.ok) return response;
+      const state=await response.json();
+      const commit=(sha,subject)=>({commit:sha,subject,committedAt:'2026-12-03T00:00:00Z'});
+      return Response.json({...state,version:{commit:current,committedAt:'2026-12-03T00:00:00Z'},
+        releaseUpdate:{supported:true,configurable:true,config:{enabled:false,delayMinutes:2},notice:{},
+          upstream:{rows:[commit(latest,'Upstream fixture'),commit(current,'Running fixture')],status:'done',lastAt:Date.now()}}});
+    };
+    window.fixtureRefresh();
+  })()`);
+  await until(()=>evaluate("document.querySelector('.running-release')?.textContent.includes('Running fixture')"));
+  assert.match(await evaluate("document.querySelector('.running-release').textContent"),/Running version/i);
+  await evaluate("document.querySelector('[data-action=update-deploy]').click()");
+  await until(()=>evaluate("window.fixtureSelectedCommit==='b'.repeat(40)"));
+  await evaluate("window.fetch=window.beforeReleaseFixture;window.fixtureRefresh();document.querySelector('[data-tab=activity]').click()");
+  assert.match(await evaluate("document.querySelector('#content').textContent"),/Periodic jobs/);
   await evaluate("document.querySelector('[data-tab=assigned]').click()");
   await until(()=>evaluate("document.querySelector('.assigned-table .pr-title')?.textContent"));
   const title=()=>evaluate("document.querySelector('.assigned-table .pr-title').textContent");

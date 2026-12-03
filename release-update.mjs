@@ -74,11 +74,11 @@ export function releaseUpdater({directory,version,launch,endpoint,busy,readOnly=
   const preferences=()=>readUpdateFile(directory,'release-preferences',{enabled:true,delayMinutes:2});
   const saved=()=>readUpdateFile(directory,'release-notice');
   let historyPending,upstream={branch:'main',rows:[],status:'waiting',lastAt:null,nextAt:null};
-  let checking=false,draining=false,lastCheck=0,writes=Promise.resolve();
+  let checking=false,draining=false,lastCheck=0,headStatus='waiting',writes=Promise.resolve();
   const serial=task=>{const pending=writes.then(task);writes=pending.catch(()=>{});return pending;};
   async function snapshot() {
     const [config,notice]=await Promise.all([preferences(),saved()]);
-    return {supported,configurable,config,upstream,notice:notice.commit!==version?notice:{}};
+    return {supported,configurable,config,upstream,headStatus,notice:notice.commit!==version?notice:{}};
   }
   const configure=input=>serial(async()=>{
     if (typeof input.enabled!=='boolean' || !Number.isInteger(input.delayMinutes) || input.delayMinutes<1 || input.delayMinutes>1440)
@@ -122,6 +122,7 @@ export function releaseUpdater({directory,version,launch,endpoint,busy,readOnly=
       if (!lastCheck || now-lastCheck>=(readOnly?300000:60000)) {
         lastCheck=now;
         const remote=await head(readOnly).catch(()=>null);
+        headStatus=remote?'done':'failed';
         await serial(async()=>{
           const [config,notice]=await Promise.all([preferences(),saved()]);
           if (remote && remote!==version && remote!==notice.commit && !['staging','ready','installing'].includes(notice.status))

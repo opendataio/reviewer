@@ -709,7 +709,8 @@ createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', (
   if (!process.env.REVIEWER_NO_BACKGROUND) {
     scheduler.start('releaseUpdate',2000,async()=>{
       await updater.tick();
-      const {supported,notice}=await updater.snapshot();
+      const {supported,notice,headStatus}=await updater.snapshot();
+      if (notice.status==='failed' || headStatus==='failed' && !notice.status) return {status:'failed',summary:'failed'};
       return {summary:notice.status || (supported?'upToDate':'externalDeployment')};
     });
     scheduler.start('releaseHistory',historyInterval,async()=>{
