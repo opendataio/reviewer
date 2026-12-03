@@ -1,6 +1,6 @@
 import {messages as shellCopy} from './public/locale-zh.js';
 import {connectionInstallers,installConnectionTool,installedToolPaths,addToolPaths,connectionAuthState,refreshToolAuth,refreshConnectionAuth,openConnectionLogin} from './connection-tools.mjs';
-import {reviewProviderCapabilities,reviewProviderIds} from './model.mjs';
+import {reviewProviderCapabilities,reviewProviderIds,refreshReviewCatalogs} from './model.mjs';
 import {goodSecondParent,saveGoodSecondParent} from './ci-good-second.mjs';
 import {taskAgentCapabilities} from './task-agents.mjs';
 import {chatHistory,submitChat,answerChat,nextLocalChat,recoverLocalChat,activeCodexChat,cancelChat} from './codex-chat.mjs';
@@ -280,6 +280,7 @@ async function route(action, input, fromAdmin=false) {
   }
   if (action === 'settings') {
     const config=settings();
+    const updatingProviderModel=Object.hasOwn(input,'reviewModel') || Object.hasOwn(input,'reviewEffort');
     const updatingModel = Object.hasOwn(input,'codexModel') || Object.hasOwn(input,'reasoningEffort');
     const explicitEffort = Object.hasOwn(input,'reasoningEffort');
     input={...config,...input};
@@ -291,15 +292,31 @@ async function route(action, input, fromAdmin=false) {
       provider: input.provider,
       codexModel: input.codexModel,
       reasoningEffort: input.reasoningEffort,
+      reviewModelPreferences:config.reviewModelPreferences || {},
       scan: input.scan === true, learn: input.learn === true, notify: input.notify === true, private: input.private === true,
     };
     if (updatingModel) {
       const choice=codexModels.find(model=>model.id===change.codexModel);
       if (!choice) throw Error('这个 Codex 模型不可用');
-      if (!choice.efforts.includes(change.reasoningEffort)) {
+      if (choice.efforts.length && !choice.efforts.includes(change.reasoningEffort)) {
         if (explicitEffort) throw Error('这个模型不支持所选思考深度');
         change.reasoningEffort=choice.defaultEffort;
+      } else if (explicitEffort && !choice.efforts.length) throw Error('reviewEffortUnavailable');
+    }
+    if (updatingProviderModel) {
+      if (!['workbuddy','claude'].includes(change.provider)) throw Error('reviewModelUnavailable');
+      const capability=reviewProviderCapabilities().find(item=>item.id===change.provider);
+      const previous=change.reviewModelPreferences[change.provider] || {};
+      const selected=Object.hasOwn(input,'reviewModel')?input.reviewModel:previous.model || '';
+      const choice=capability.models.find(model=>model.id===selected);
+      if (typeof selected!=='string' || (selected && !choice)) throw Error('reviewModelUnavailable');
+      const explicit=Object.hasOwn(input,'reviewEffort');
+      let effort=explicit?input.reviewEffort:previous.effort || '';
+      if (effort!=='' && !choice?.efforts.includes(effort)) {
+        if (explicit) throw Error('reviewEffortUnavailable');
+        effort='';
       }
+      change.reviewModelPreferences={...change.reviewModelPreferences,[change.provider]:{model:selected,effort}};
     }
     change.reviewConcurrency=Number(input.reviewConcurrency ?? config.reviewConcurrency);
     if (!Number.isInteger(change.reviewConcurrency) || change.reviewConcurrency<1 || change.reviewConcurrency>20)
@@ -330,6 +347,7 @@ async function route(action, input, fromAdmin=false) {
     if (change.mode === 'auto' && config.mode !== 'auto' && input.confirmAuto !== true) throw Error('请确认授权自动发布');
     change.reviewMode=config.reviewMode;
     const modelChanged=change.provider!==config.provider ||
+      (updatingProviderModel && JSON.stringify(change.reviewModelPreferences)!==JSON.stringify(config.reviewModelPreferences || {})) ||
       (change.provider==='codex' && (change.codexModel!==config.codexModel || change.reasoningEffort!==config.reasoningEffort));
     change.reviewEpoch=modelChanged ? randomBytes(8).toString('hex') : config.reviewEpoch;
     change.projects=config.projects;
@@ -346,6 +364,7 @@ async function route(action, input, fromAdmin=false) {
   if (action==='review-history') {changeReviewHistory(input);return;}
   if (action === 'connection-install') {
     const result=await installConnectionTool(stateDir,input.id);
+    void refreshReviewCatalogs();
     return {...result,status:await refreshToolAuth(input.id,true)};
   }
   if (action === 'connection-check') return {status:await refreshToolAuth(input.id,true)};
@@ -605,6 +624,8 @@ createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', (
   console.log('Reviewer listening http://' + host);
   presence.start();
   if (adminMode) return;
+  void refreshReviewCatalogs();
+  setInterval(refreshReviewCatalogs,300000).unref();
   refreshConnectionAuth();
   setInterval(refreshConnectionAuth,60000).unref();
   recoverLocalChat();

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { localConfig, runtime } from './local-config.mjs';
-const efforts = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+
 
 function codexCatalog() {
   let models = [];
@@ -11,15 +11,16 @@ function codexCatalog() {
   const options = models.flatMap(model => {
     if (model?.visibility !== 'list' || typeof model.slug !== 'string' || !/^[a-z0-9][a-z0-9.-]{0,79}$/.test(model.slug) ||
         typeof model.display_name !== 'string' || !Array.isArray(model.supported_reasoning_levels)) return [];
-    const supported = efforts.filter(effort => model.supported_reasoning_levels.some(level => level?.effort === effort));
-    if (!supported.length) return [];
+    const supported = [...new Set(model.supported_reasoning_levels.map(level=>level?.effort)
+      .filter(effort=>typeof effort==='string' && /^[a-z][a-z0-9_-]{0,29}$/.test(effort)))];
     return [{ id: model.slug, name: model.display_name, efforts: supported,
       defaultEffort: supported.includes(model.default_reasoning_level) ? model.default_reasoning_level : supported[0] }];
   });
   for (const model of localConfig.models) if (!options.some(item=>item.id===model.id)) options.push(model);
   if (!options.some(item=>item.id==='default')) options.push({id:'default',name:'Codex CLI default',
-    efforts:['low','medium','high'],defaultEffort:'medium'});
+    efforts:[]});
   return options;
 }
 
-export const codexModels = codexCatalog();
+export let codexModels = codexCatalog();
+export function refreshCodexModels() { codexModels=codexCatalog(); }

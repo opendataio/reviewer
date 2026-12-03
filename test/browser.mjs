@@ -73,8 +73,19 @@ else if(args.includes('repos/example/project/issues/7')) console.log(JSON.string
 else if(args.includes('repos/example/project/issues')) {let text='';process.stdin.on('data',s=>text+=s);process.stdin.on('end',()=>{const number=JSON.parse(text).title.startsWith('[good-second-issue]')?4:3;console.log(JSON.stringify({id:1000+number,number,html_url:'https://github.com/example/project/issues/'+number}));});}
 else process.exit(1);
 `,{mode:0o700});
+  await writeFile(join(temp,'codebuddy'),`#!${process.execPath}
+const lines=require('node:readline').createInterface({input:process.stdin});
+lines.on('line',line=>{
+  const {id,method}=JSON.parse(line);
+  const result=method==='initialize'?{protocolVersion:1}:{models:{availableModels:[
+    {modelId:'buddy-one',name:'Buddy One',_meta:{effortOptions:[{value:'high'}]}},
+    {modelId:'buddy-two',name:'Buddy Two',_meta:{effortOptions:[{value:'low'},{value:'max'}]}},
+  ]}};
+  console.log(JSON.stringify({jsonrpc:'2.0',id,result}));
+});
+`,{mode:0o700});
   children.push(spawn(process.execPath,['server.mjs'],{stdio:'ignore',env:{...process.env,
-    PATH:temp+':'+process.env.PATH,REVIEWER_NO_BACKGROUND:'1'}}));
+    PATH:temp+':'+process.env.PATH,REVIEWER_CODEX_BIN:join(temp,'gh'),REVIEWER_WORKBUDDY_BIN:join(temp,'codebuddy'),REVIEWER_NO_BACKGROUND:'1'}}));
   const base='http://127.0.0.1:'+port;
   const health=await until(()=>fetch(base+'/health').then(response=>response.ok?response.json():null));
   children.push(spawn(browser,['--headless=new','--remote-debugging-port=0','--user-data-dir='+join(temp,'chrome'),'--no-first-run','about:blank'],
@@ -444,6 +455,23 @@ else process.exit(1);
   assert.ok(approvalRows.some(row=>/Ordinary Slack DM.*Slack direct message.*Fixture workspace/s.test(row)),JSON.stringify(approvalRows));
   await send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:temp});
   await evaluate("document.querySelector('[data-tab=settings]').click()");
+  const changeSetting=(name,value)=>evaluate(`(()=>{
+    const field=document.querySelector('[name='+${JSON.stringify(name)}+']');
+    field.value=${JSON.stringify(value)};
+    field.dispatchEvent(new Event('change',{bubbles:true}));
+  })()`);
+  await changeSetting('provider','workbuddy');
+  await until(()=>evaluate("Boolean(document.querySelector('[name=reviewModel] option[value=buddy-two]'))"));
+  await changeSetting('reviewModel','buddy-two');
+  await until(()=>evaluate("Boolean(document.querySelector('[name=reviewEffort] option[value=max]'))"));
+  assert.deepEqual(await evaluate("Array.from(document.querySelector('[name=reviewEffort]').options,o=>o.value)"),['','low','max']);
+  await changeSetting('reviewEffort','max');
+  await until(async()=>settings().reviewModelPreferences?.workbuddy?.effort==='max');
+  await changeSetting('reviewModel','buddy-one');
+  await until(()=>evaluate("Boolean(document.querySelector('[name=reviewEffort] option[value=high]'))"));
+  assert.deepEqual(settings().reviewModelPreferences.workbuddy,{model:'buddy-one',effort:''});
+  await changeSetting('provider','codex');
+  await until(()=>evaluate("Boolean(document.querySelector('[name=codexModel]'))"));
   await until(()=>evaluate("document.querySelector('.storage-target')?.textContent==='Local SQLite · reviewer.sqlite'"));
   await evaluate("document.querySelector('[data-action=connection][data-id=\"Claude Code\"]').click()");
   assert.match(await evaluate("document.querySelector('#detail').textContent"),/claude auth login/);

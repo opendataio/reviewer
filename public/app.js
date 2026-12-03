@@ -759,10 +759,10 @@ function activity() {
       ${item.commentUrl && item.after?`<blockquote data-no-translate>${escape(item.after.summary || item.after.comments?.[0]?.body)}</blockquote>`:''}</div></li>`).join('') || `<li>${uiCopy("ui.no-feedback")}</li>`}</ol></section>`;
 }
 const check = (name,nameText,value) => `<label class="check"><input type="checkbox" name="${name}" ${value?'checked':''}> ${nameText}</label>`;
-const effortNames={low:uiCopy("ui.low"),medium:uiCopy("ui.medium-2"),high:uiCopy("ui.high"),xhigh:uiCopy("ui.extra-high"),max:uiCopy("ui.max"),ultra:uiCopy("ui.ultra")};
+const effortNames={minimal:uiCopy("settings.model.minimal"),low:uiCopy("ui.low"),medium:uiCopy("ui.medium-2"),high:uiCopy("ui.high"),xhigh:uiCopy("ui.extra-high"),max:uiCopy("ui.max"),ultra:uiCopy("ui.ultra")};
 const effortOptions=(model,selected)=>model.efforts.map(effort=>
-  `<option value="${effort}" ${effort===selected?'selected':''}>${effortNames[effort]}</option>`).join('');
-const connectionToolIds={GitHub:'github',Codex:'codex','Claude Code':'claude',Doubao:'doubao',WorkBuddy:'workbuddy'};
+  `<option value="${escape(effort)}" ${effort===selected?'selected':''}>${effortNames[effort] || escape(effort)}</option>`).join('');
+const connectionToolIds={GitHub:'github',Codex:'codex','Claude Code':'claude',Doubao:'doubao',WorkBuddy:'workbuddy','Jira CLI':'jira','Buildkite CLI':'buildkite'};
 function connectionToolStatus(id) {
   const auth=state.connections.toolAuth?.[id];
   if(auth) return auth;
@@ -781,15 +781,47 @@ function connectionToolActions(name) {
   return check+login;
 }
 
-function settingsPage() {
-  const {config,connections,status} = state;
-  const model=state.codexModels.find(choice=>choice.id===config.codexModel) || state.codexModels[0];
-  const providers=state.reviewProviders ?? [
+function reviewProviders() {
+  return state.reviewProviders ?? [
     {id:'codex',label:'Codex',available:true},
     {id:'claude',label:'Claude Code',available:false},
-    {id:'doubao',label:uiCopy("ui.doubao-volcano-ark"),available:connections.doubao},
+    {id:'doubao',label:'Doubao · Volcano Ark',available:state.connections.doubao},
     {id:'workbuddy',label:'WorkBuddy Code',available:false},
   ];
+}
+function availableReviewModels(provider) {
+  return reviewProviders().find(item=>item.id===provider)?.models ?? (provider==='codex'?state.codexModels:[]);
+}
+function providerModelFields() {
+  const {config}=state;
+  const models=availableReviewModels(config.provider);
+  if (config.provider==='codex') {
+    const model=models.find(choice=>choice.id===config.codexModel) || models[0];
+    if (!model) return '';
+    return `<label>${uiCopy('settings.model.label')}<select name="codexModel">
+      ${models.map(choice=>`<option value="${escape(choice.id)}" ${choice.id===model.id?'selected':''}>${escape(choice.name)}</option>`).join('')}
+      </select></label>${model.efforts.length?`<label>${uiCopy('ui.reasoning-effort')}<select name="reasoningEffort">${effortOptions(model,config.reasoningEffort)}</select></label>`:''}`;
+  }
+  if (config.provider==='doubao') {
+    return `<label>${uiCopy('settings.model.label')}<input readonly value="${escape(models[0]?.name || '')}"></label>
+      <p class="description">${uiCopy('settings.model.arkConfigured')}</p>`;
+  }
+  const preference=config.reviewModelPreferences?.[config.provider] || {};
+  const model=models.find(choice=>choice.id===preference.model);
+  return `<label>${uiCopy('settings.model.label')}<select ${models.length?'name="reviewModel"':'disabled'}>
+    <option value="">${uiCopy('settings.model.providerDefault')}</option>
+    ${preference.model && !model?`<option value="${escape(preference.model)}" selected disabled>${escape(preference.model)} · ${uiCopy('settings.model.catalogUnconfirmed')}</option>`:''}
+    ${models.map(choice=>`<option value="${escape(choice.id)}" ${choice.id===model?.id?'selected':''}>${escape(choice.name)}</option>`).join('')}
+    </select></label>
+    ${model?.efforts.length?`<label>${uiCopy('ui.reasoning-effort')}<select name="reviewEffort">
+      <option value="">${uiCopy('settings.model.providerDefault')}</option>${effortOptions(model,preference.effort)}
+      </select></label>`:''}
+    ${models.length?'':`<p class="description">${uiCopy(config.provider==='claude'?'settings.model.claudeCatalog':'settings.model.catalogUnavailable')}</p>`}`;
+}
+
+function settingsPage() {
+  const {config,connections,status} = state;
+  const providers=reviewProviders();
   const items = [
     ...Object.entries(connectionToolIds).map(([name,id])=>[name,
       uiCopy('connections.auth.'+connectionToolStatus(id))]),
@@ -839,11 +871,8 @@ function settingsPage() {
       return `<li><code>${escape(value)}</code> · ${status}</li>`;
     }).join('')}</ul>`:''}
     <label>${uiCopy("ui.publishing-mode")}<select name="mode"><option value="draft" ${config.mode==='draft'?'selected':''}>${uiCopy("ui.draft-for-me-to-publish")}</option><option value="auto" ${config.mode==='auto'?'selected':''}>${uiCopy("ui.automatically-comment-or-approve")}</option></select></label>
-    <label>${uiCopy("ui.model-provider")}<select name="provider">${providers.map(agent=>`<option value="${escape(agent.id)}" ${config.provider===agent.id?'selected':''} ${!agent.available && config.provider!==agent.id?'disabled':''}>${escape(agent.label)}${agent.available?'':uiCopy("ui.not-installed-or-configured-on-worker")}</option>`).join('')}</select></label>
-    <label>${uiCopy("ui.codex-model")} <small>${uiCopy("ui.these-model-and-reasoning-settings-apply-to-codex")}</small><select name="codexModel">
-    ${state.codexModels.map(choice=>`<option value="${escape(choice.id)}" ${choice.id===model.id?'selected':''}>${escape(choice.name)}</option>`).join('')}
-    </select></label>
-    <label>${uiCopy("ui.reasoning-effort")}<select name="reasoningEffort">${effortOptions(model,config.reasoningEffort)}</select></label>
+    <label>${uiCopy("ui.model-provider")}<select name="provider">${providers.map(agent=>`<option value="${escape(agent.id)}" ${config.provider===agent.id?'selected':''} ${!agent.available && config.provider!==agent.id?'disabled':''}>${agent.id==='doubao'?uiCopy('ui.doubao-volcano-ark'):escape(agent.label)}${agent.available?'':' · '+uiCopy(agent.id==='doubao'?'settings.model.arkUnavailable':'settings.model.cliUnavailable')}</option>`).join('')}</select></label>
+    <div class="form" data-provider-model-fields>${providerModelFields()}</div>
     <label>${uiCopy("ui.my-prs")}
     <select name="authorMode">${[['observe',uiCopy("ui.observe-and-let-me-choose-actions")],['labels',uiCopy("ui.apply-labels-automatically")],['auto',uiCopy("ui.rebase-fix-label-and-reply-automatically")]].map(([key,label])=>`<option value="${key}" ${config.authorMode===key?'selected':''}>${label}</option>`).join('')}</select></label>
     <label>${uiCopy("ui.automatic-push-limit-per-pr")} <small>${uiCopy("ui.applies-to-your-own-prs-each-successful-automatic-push")}</small>
@@ -862,6 +891,7 @@ const shareableSettings=[
   ['reviewConcurrency',uiCopy("ui.review-concurrency")],['authorAutoPushLimit',uiCopy("ui.automatic-push-limit-per-pr")],
   ['ignore',uiCopy("ui.ignore-list")],['allowedActors',uiCopy("ui.vip-members-and-request-rules"),'restrictActors'],
   ['codexModel',uiCopy("ui.codex-model-and-reasoning-effort"),'reasoningEffort'],
+  ['reviewModelPreferences',uiCopy('settings.model.providerPreferences')],
 ];
 
 function configurationImport() {
@@ -879,7 +909,7 @@ function configurationChoices(file, importing, fileName='', destination) {
   const group=(title,rows)=>rows.length?`<fieldset><legend>${title}</legend>${rows.join('')}</fieldset>`:'';
   const values=shareableSettings.filter(([key])=>Object.hasOwn(file.settings,key)).map(([key,label])=>{
     const value=file.settings[key];
-    const detail=Array.isArray(value)?String(value.length):key==='codexModel'?`${value} · ${file.settings.reasoningEffort}`:String(value);
+    const detail=key==='reviewModelPreferences'?Object.values(value).map(item=>item.model).filter(Boolean).join(', '):Array.isArray(value)?String(value.length):key==='codexModel'?`${value} · ${file.settings.reasoningEffort}`:String(value);
     return choice('setting',key,`<span>${label} <small data-no-translate>${escape(detail)}</small></span>`);
   });
   const sections=(file.sections || []).map((row,index)=>choice('section',index,`<span data-no-translate>${escape(row.bucket+' · '+row.id)}</span>`));
@@ -1530,13 +1560,15 @@ function connectionGuide(name) {
     Buildkite:[uiCopy("ui.create-an-api-token-with-read-access-to-builds"),'https://buildkite.com/docs/apis/managing-api-tokens',
       form('buildkite','<label>Buildkite API Token<input name="token" type="password" autocomplete="off"></label>')],
     Jira:[uiCopy("ui.uses-the-atlassian-connection-in-codex"),'',action(uiCopy("ui.configure-jira-destination"),'ci-jira-config')],
+    'Jira CLI':[uiCopy('connections.jiraCliGuide'),'https://developer.atlassian.com/cloud/acli/guides/install-macos/'],
+    'Buildkite CLI':[uiCopy('connections.buildkiteCliGuide'),'https://buildkite.com/docs/platform/cli/installation'],
     WorkBuddy:[uiCopy('connections.workbuddyGuide'),'https://www.codebuddy.cn/docs/cli/installation'],
   }[name];
   if (!guide) return;
   const toolId=connectionToolIds[name];
-  const cliNames={github:'gh',codex:'codex',claude:'claude',doubao:'doubao',workbuddy:'codebuddy'};
+  const cliNames={github:'gh',codex:'codex',claude:'claude',doubao:'doubao',workbuddy:'codebuddy',jira:'acli',buildkite:'bk'};
   const installedPath=state.connections.installedTools?.[toolId] || cliNames[toolId];
-  const loginArguments={github:' auth login --hostname github.com --web',codex:' login',claude:' auth login',doubao:' login',workbuddy:''};
+  const loginArguments={github:' auth login --hostname github.com --web',codex:' login',claude:' auth login',doubao:' login',workbuddy:'',jira:' jira auth login --web',buildkite:' auth login'};
   const loginCommand=installedPath ? "'"+installedPath.replaceAll("'","'\\''")+"'"+loginArguments[toolId] : '';
   openDrawer(name,'',`<p class="description">${escape(guide[0])}</p>
     <p class="description">${uiCopy('connections.aiHelp')}</p>
@@ -2070,7 +2102,7 @@ document.addEventListener('click', async event => {
   finally { button.disabled=false; }
 });
 const settingsNames=new Set(['repos','ignore','allowedActors','days','dailyLimit','autoReviewMaxLines','reviewConcurrency','mode','provider','scan','learn','notify',
-  'private','authorEnabled','authorMode','authorAutoPushLimit','maintenance','codexModel','reasoningEffort']);
+  'private','authorEnabled','authorMode','authorAutoPushLimit','maintenance','codexModel','reasoningEffort','reviewModel','reviewEffort']);
 const listSettings=new Set(['repos','ignore']);
 const booleanSettings=new Set(['scan','learn','notify','private','authorEnabled']);
 const numericSettings=new Set(['days','dailyLimit','autoReviewMaxLines','reviewConcurrency','authorAutoPushLimit']);
@@ -2080,18 +2112,10 @@ const fieldTimers=new WeakMap();
 function saveField(field) {
   clearTimeout(fieldTimers.get(field));
   if (!field.isConnected || !field.checkValidity()) return;
-  if (field.name==='codexModel') {
-    const choice=state.codexModels.find(model=>model.id===field.value);
-    const effort=field.form.elements.reasoningEffort;
-    const selected=choice.efforts.includes(effort.value) ? effort.value : choice.defaultEffort;
-    effort.innerHTML=effortOptions(choice,selected);
-    displayLanguage(effort);
-  }
   const value=field.type==='checkbox'?field.checked:field.value;
   if (pendingFields.has(field) && pendingFields.get(field)===value) return;
   pendingFields.set(field,value);
-  const names=['codexModel','reasoningEffort'].includes(field.name) ? ['codexModel','reasoningEffort'] : [field.name];
-  void saveSettings(field.form,names).then(saved=>{
+  void saveSettings(field.form,[field.name]).then(saved=>{
     if (!saved && pendingFields.get(field)===value) pendingFields.delete(field);
   });
 }
@@ -2107,6 +2131,7 @@ function saveSettings(form,names) {
   const payload={};
   for (const name of names) {
     const value=values.get(name);
+    if (['codexModel','reasoningEffort','reviewModel','reviewEffort'].includes(name) && value===null) continue;
     payload[name]=name==='allowedActors'?nameLines(value):listSettings.has(name)?String(value||'').split(/[\s,]+/).filter(Boolean):
       booleanSettings.has(name)?values.has(name):numericSettings.has(name)?Number(value):value;
   }
@@ -2130,9 +2155,17 @@ function saveSettings(form,names) {
   settingsStatus(form,uiCopy("ui.saving"));
   const write=settingsWrites.catch(()=>{}).then(async()=>{
     await request('settings',payload);
-    if (form.dataset.revision===revision) delete form.dataset.dirty;
+    const unchanged=form.dataset.revision===revision;
+    if (unchanged) delete form.dataset.dirty;
     settingsStatus(form,uiCopy("ui.applied-immediately"));
     state=await request('state');
+    if (unchanged && (Object.hasOwn(payload,'provider') || Object.hasOwn(payload,'reviewModel') || Object.hasOwn(payload,'codexModel'))) {
+      const fields=form.querySelector('[data-provider-model-fields]');
+      if (fields) {
+        fields.innerHTML=providerModelFields();
+        displayLanguage(fields);
+      }
+    }
     updateMode();
     return true;
   });

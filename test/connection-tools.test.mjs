@@ -58,18 +58,21 @@ test('login checks distinguish Doubao sign-in requirements from unavailable prov
   }
 });
 
-test('GitHub CLI install uses the worker Homebrew formula and verifies the resulting binary',async()=>{
+test('Homebrew CLI installation uses the approved formulas and verifies the resulting binaries',async()=>{
   const state=await mkdtemp(join(tmpdir(),'reviewer-gh-install-test-'));
   const oldPath=process.env.PATH;
   try {
     await writeFile(join(state,'brew'),`#!${process.execPath}
 const assert=require('node:assert/strict'),fs=require('node:fs');
-assert.deepEqual(process.argv.slice(2),['install','gh']);
+const [command,formula]=process.argv.slice(2);
+assert.equal(command,'install');
+const bin={gh:'gh','atlassian/acli/acli':'acli','buildkite/buildkite/bk@3':'bk'}[formula];
+assert.ok(bin);
 assert.equal(process.env.HOMEBREW_NO_AUTO_UPDATE,'1');
-fs.writeFileSync(${JSON.stringify(join(state,'gh'))},'#!/bin/sh\\nprintf "gh fixture\\\\n"\\n',{mode:0o700});
+fs.writeFileSync(${JSON.stringify(state)}+'/'+bin,'#!/bin/sh\\nprintf "fixture version\\\\n"\\n',{mode:0o700});
 `,{mode:0o700});
     process.env.PATH=state;
-    assert.deepEqual(await installConnectionTool(state,'github'),{installed:true});
+    for (const id of ['github','jira','buildkite']) assert.deepEqual(await installConnectionTool(state,id),{installed:true});
   } finally {
     process.env.PATH=oldPath;
     await rm(state,{recursive:true,force:true});

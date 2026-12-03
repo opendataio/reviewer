@@ -1,3 +1,4 @@
+import {modelIdPattern,cliEfforts} from './provider-models.mjs';
 import {reviewProviderIds} from './model.mjs';
 import {validPolicy,policyFor} from './retention-policy.mjs';
 import { randomBytes } from 'node:crypto';
@@ -12,7 +13,7 @@ export const configTransferLimit=256000;
 const limits={days:365,dailyLimit:100,autoReviewMaxLines:100000,reviewConcurrency:20,authorAutoPushLimit:Number.MAX_SAFE_INTEGER};
 const booleanSettings=['scan','learn','notify','private','authorEnabled'];
 const enumSettings={mode:['draft','auto'],provider:reviewProviderIds,authorMode:['observe','labels','auto'],maintenance:['off','recover','repair'],reviewMode:['running','paused']};
-const settingKeys=['repos',...Object.keys(limits),'ignore','allowedActors','restrictActors','codexModel','reasoningEffort',...booleanSettings,...Object.keys(enumSettings),'preferences'];
+const settingKeys=['repos',...Object.keys(limits),'ignore','allowedActors','restrictActors','codexModel','reasoningEffort','reviewModelPreferences',...booleanSettings,...Object.keys(enumSettings),'preferences'];
 function bucketEntries(bucket) {let offset=0,result=[];do {const page=storageRecords({bucket,offset});result.push(...page.rows.map(({id})=>({bucket,id,value:get(bucket,id)})));if(page.next===null) break;offset=page.next;}while(result.length<10000);return result;}
 const sectionIDs={config:['retention','trackingPaused','githubBackup'],reviewDayBoard:['window','slack'],identity:null,prCIPolicy:null,ciJiraConfig:null};
 const paths=['documentationPattern','packagingPattern','focusedPathPattern','reviewSizeExcludePattern'];
@@ -83,6 +84,15 @@ function checkedConfiguration(file) {
     if(Object.keys(input).some(key=>!settingKeys.includes(key))) throw Error('配置含不支持的设置项，请更新 Reviewer 后导入');
     for(const key of booleanSettings) if(Object.hasOwn(input,key)) {if(typeof input[key]!=='boolean') invalid();changes[key]=input[key];}
     for(const [key,values] of Object.entries(enumSettings)) if(Object.hasOwn(input,key)) {if(!values.includes(input[key])) invalid();changes[key]=input[key];}
+    if(input.reviewModelPreferences!==undefined) {
+      if (!object(input.reviewModelPreferences)) invalid();
+      for (const [id,entry] of Object.entries(input.reviewModelPreferences)) {
+        if (!Object.hasOwn(cliEfforts,id) || !object(entry) || Object.keys(entry).length!==2 ||
+            typeof entry.model!=='string' || (entry.model!=='' && !modelIdPattern.test(entry.model)) ||
+            typeof entry.effort!=='string' || (entry.effort!=='' && (!entry.model || !cliEfforts[id].includes(entry.effort)))) invalid();
+      }
+      changes.reviewModelPreferences=input.reviewModelPreferences;
+    }
     if(input.preferences!==undefined) {if(!object(input.preferences) || JSON.stringify(input.preferences).length>32000 || !['en','zh'].includes(input.preferences.language) || !['light','dark'].includes(input.preferences.theme)) invalid();changes.preferences=input.preferences;}
   }
   for (const [key,max] of Object.entries(limits)) {
@@ -141,7 +151,7 @@ function checkedConfiguration(file) {
 export function importConfiguration(file, apply=false) {
   const preset=checkedConfiguration(file);
   const model=codexModels.find(item=>item.id===preset.settings.codexModel);
-  const modelAvailable=preset.settings.codexModel===undefined ? undefined : Boolean(model?.efforts.includes(preset.settings.reasoningEffort));
+  const modelAvailable=preset.settings.codexModel===undefined ? undefined : Boolean(model && (!model.efforts.length || model.efforts.includes(preset.settings.reasoningEffort)));
   if (!apply) return {...preset,modelAvailable};
   return transaction(()=>{
     const current=settings();
@@ -154,6 +164,10 @@ export function importConfiguration(file, apply=false) {
       if (codexModel!==current.codexModel || reasoningEffort!==current.reasoningEffort)
         changes.reviewEpoch=randomBytes(8).toString('hex');
     }
+    if ((changes.provider!==undefined && changes.provider!==current.provider) ||
+        (changes.reviewModelPreferences!==undefined &&
+          JSON.stringify(changes.reviewModelPreferences)!==JSON.stringify(current.reviewModelPreferences || {})))
+      changes.reviewEpoch=randomBytes(8).toString('hex');
     const projects={...current.projects};
     for (const {policy,...project} of preset.projects) {
       const key=project.repo.toLowerCase();
