@@ -1,3 +1,4 @@
+import {reviewProviderCapabilities,reviewProviderIds} from './model.mjs';
 import {goodSecondParent,saveGoodSecondParent} from './ci-good-second.mjs';
 import {taskAgentCapabilities} from './task-agents.mjs';
 import {chatHistory,submitChat,answerChat,nextLocalChat,recoverLocalChat,activeCodexChat,cancelChat} from './codex-chat.mjs';
@@ -126,6 +127,7 @@ function snapshot(deployments) {
     workspaceTitle:worker?.workspaceTitle ?? runtime.workspaceTitle, quotaTimeZone:worker?.quotaTimeZone ?? runtime.quotaTimeZone,
     version, storageTarget, mode:serviceMode, trackingPaused:trackingPaused(), deployments,
     aiTasksSupported:!adminMode || Boolean(worker?.taskAgents?.length),
+    reviewProviders:adminMode?worker?.reviewProviders ?? null:reviewProviderCapabilities(),
     taskAgents:adminMode?worker?.taskAgents || []:taskAgentCapabilities(),
     databaseUsage:adminMode?worker?.databaseUsage || null:databaseUsage,
     workerOnline:adminMode?adminWorkerOnline():true,codexChatRunning:adminMode?worker?.codexChatRunning || null:activeCodexChat(),
@@ -277,11 +279,12 @@ async function route(action, input, fromAdmin=false) {
     const updatingModel = Object.hasOwn(input,'codexModel') || Object.hasOwn(input,'reasoningEffort');
     const explicitEffort = Object.hasOwn(input,'reasoningEffort');
     input={...config,...input};
+    if (!reviewProviderIds.includes(input.provider)) throw Error('不支持的审查工具');
     const change = {
       repos: cleanList(input.repos, /^(?:\*|[\w.-]{1,100}\/[\w.-]{1,100})$/),
       ignore: cleanList(input.ignore, /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/),
       mode: input.mode === 'auto' ? 'auto' : 'draft',
-      provider: input.provider === 'doubao' ? 'doubao' : 'codex',
+      provider: input.provider,
       codexModel: input.codexModel,
       reasoningEffort: input.reasoningEffort,
       scan: input.scan === true, learn: input.learn === true, notify: input.notify === true, private: input.private === true,
@@ -318,7 +321,8 @@ async function route(action, input, fromAdmin=false) {
     change.maintenance = ['off','recover','repair'].includes(input.maintenance) ? input.maintenance : config.maintenance;
     if (change.maintenance === 'repair' && config.maintenance !== 'repair' && input.confirmMaintenance !== true)
       throw Error('请确认自动修复和部署授权');
-    if (change.provider === 'doubao' && !(runtime.doubaoEndpoint && process.env.ARK_API_KEY && process.env.ARK_MODEL)) throw Error('豆包凭证尚未配置');
+    if (change.provider!==config.provider && !reviewProviderCapabilities().some(agent=>agent.id===change.provider && agent.available))
+      throw Error('Worker 尚未安装或配置所选审查工具');
     if (change.mode === 'auto' && config.mode !== 'auto' && input.confirmAuto !== true) throw Error('请确认授权自动发布');
     change.reviewMode=config.reviewMode;
     const modelChanged=change.provider!==config.provider ||
@@ -594,7 +598,7 @@ createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', (
   setInterval(()=>void maintainStorage().catch(error=>console.error('Reviewer retention:',error.message)),60000);
   setInterval(()=>void nextLocalChat().catch(error=>console.error('AI task:',error.message)),1000);
   if (storage==='mongodb') startAdminCommands((action,input)=>route(action,input,true),()=>({
-    defaults:localConfig.defaults, status, authorStatus, activeReviews:activeReviews(), codexChatRunning:activeCodexChat(), databaseUsage,taskAgents:taskAgentCapabilities(),codexModels, budget:quota(),
+    defaults:localConfig.defaults, status, authorStatus, activeReviews:activeReviews(), codexChatRunning:activeCodexChat(), databaseUsage,reviewProviders:reviewProviderCapabilities(),taskAgents:taskAgentCapabilities(),codexModels, budget:quota(),
     workspaceTitle:runtime.workspaceTitle, quotaTimeZone:runtime.quotaTimeZone, connections:connectionState(),
   }),error=>console.error('Reviewer database control:',error.message));
   if (process.env.REVIEWER_NO_BACKGROUND) return;

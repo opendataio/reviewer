@@ -11,7 +11,7 @@ import { reviewRequiredFailures } from './author.mjs';
 import { ciPlan, fullLabelFor } from './author-policy.mjs';
 import { automatedReviewIds, publicReviewText, reviewMarkers, reviewOrigin } from './review-origin.mjs';
 import { approveWaitingWorkflows } from './review-workflows.mjs';
-import { model } from './model.mjs';
+import { model, reviewModelInfo } from './model.mjs';
 import { autoReviewRequested, newestTrigger, reviewRequest, trackingTrigger, manualPriority, manualQuotaRequired, holdOverQuotaMention, githubMentions, mentionsMe, hasRecentOtherReview,
   compareReviewPriority, reviewPriority, claim, quota, quotaExempt, quotaPartition, changedLines, outsideReviewScope, bypassReviewSize, vipRequest, focusedChange, reviewScopedDiff } from './review-policy.mjs';
 import { repositoryPolicy } from './repository-policy.mjs';
@@ -783,7 +783,7 @@ async function generate(pr,epoch,manualWhilePaused=false) {
     mergeConflict,failedRequired:required,at:time(),
     ciValidation:files.length===head.changed_files ? ciPlan({...pr,baseRef:head.base.ref},
       files.flatMap(file=>[file.filename,file.previous_filename].filter(Boolean)),head.labels?.map(label=>label.name) || []) : null,
-    reviewModel: opts.provider==='doubao' ? {id:process.env.ARK_MODEL} : {id:opts.codexModel,effort:opts.reasoningEffort} };
+    reviewModel: reviewModelInfo(opts) };
   put('draft', pr.id, draft);
   noteReview(ready,draft);
   put('pr', pr.id, { ...ready, phase: draft.state === 'draft' ? 'ready' : 'quiet',

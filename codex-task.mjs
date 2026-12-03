@@ -70,7 +70,7 @@ export async function executeCodexTask({id,text,previous=[],directory,timeoutMin
     publish();
   }
   const result=await new Promise(resolve=>{
-    child=spawn(process.execPath,[fileURLToPath(new URL('./codex-task-child.mjs',import.meta.url)),bin || agent.bin,...agent.args],{cwd:workspace,env:{...env},detached:process.platform!=='win32',stdio:['pipe','pipe','pipe','ipc']});
+    child=spawn(process.execPath,[fileURLToPath(new URL('./codex-task-child.mjs',import.meta.url)),bin || agent.bin,...agent.args],{cwd:workspace,env:{...env,...agent.env},detached:process.platform!=='win32',stdio:['pipe','pipe','pipe','ipc']});
     child.stdout.setEncoding('utf8');child.stderr.setEncoding('utf8');
     child.stdout.on('data',chunk=>{
       buffer+=chunk.toString();

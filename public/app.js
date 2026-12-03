@@ -650,7 +650,7 @@ const chatStatus={pending:'等待 Worker',running:'AI 正在执行',done:'执行
 function codexChatPage() {
   return hero('AI 任务','通过 MongoDB 把任务交给 Worker 的 AI 工具执行，保存最近 20 条任务及结果。')+
     `<section class="panel"><form class="form codex-chat-form" data-form="codex-chat">
-      <label>AI 工具<select name="provider">${(state.taskAgents?.length?state.taskAgents:[{id:'codex',label:'Codex',available:false},{id:'claude',label:'Claude Code',available:false},{id:'doubao',label:'Doubao',available:false}]).map(agent=>`<option value="${escape(agent.id)}" ${chatProvider===agent.id?'selected':''} ${!agent.available?'disabled':''}>${escape(agent.label)}${agent.available?'':' · Worker 未安装或未配置'}</option>`).join('')}</select></label>
+      <label>AI 工具<select name="provider">${(state.taskAgents?.length?state.taskAgents:[{id:'codex',label:'Codex',available:false},{id:'claude',label:'Claude Code',available:false},{id:'doubao',label:'Doubao CLI',available:false},{id:'workbuddy',label:'WorkBuddy Code',available:false}]).map(agent=>`<option value="${escape(agent.id)}" ${chatProvider===agent.id?'selected':''} ${!agent.available?'disabled':''}>${escape(agent.label)}${agent.available?'':' · Worker 未安装或未配置'}</option>`).join('')}</select></label>
       <p class="description">可用表示 Worker 已找到命令行工具；使用前需在 Worker 登录对应账号。</p>
       <label>任务指令<textarea name="message" maxlength="16000" rows="5" required placeholder="描述要在 Worker 上执行的任务…">${escape(chatDraft)}</textarea></label>
       <label>Worker 工作目录（可选）<input name="directory" value="${escape(chatDirectory)}" maxlength="2000" placeholder="留空使用此任务的独立工作目录"></label>
@@ -667,7 +667,7 @@ function chatHistoryMarkup() {
   return chatMessages.length?chatMessages.map(row=>`<article class="codex-chat-message" data-chat-id="${escape(row.id)}">
     <header><time>${when(row.at)}</time> <span class="chip">${escape(row.agent || row.progress?.agent || row.provider || 'Codex')}</span> <span class="chip ${row.status==='failed' || row.status==='interrupted'?'error':row.status==='done'?'approved':'checking'}">${chatStatus[row.status] || '等待 Worker'}</span></header>
     <h3>你</h3><pre data-no-translate>${escape(row.text)}</pre>
-    ${row.reply?`<h3>${escape(row.agent || row.progress?.agent || ({codex:'Codex',claude:'Claude Code',doubao:'Doubao'}[row.provider || 'codex']) || row.provider)}</h3><pre data-no-translate>${escape(row.reply)}</pre>`:''}
+    ${row.reply?`<h3>${escape(row.agent || row.progress?.agent || ({codex:'Codex',claude:'Claude Code',doubao:'Doubao CLI',workbuddy:'WorkBuddy Code'}[row.provider || 'codex']) || row.provider)}</h3><pre data-no-translate>${escape(row.reply)}</pre>`:''}
     ${row.workspace || row.progress?.workspace?`<p class="description">Worker 工作目录 <code>${escape(row.workspace || row.progress.workspace)}</code></p>`:''}
     ${(row.commands || row.progress?.commands)?.length?`<details><summary>执行的命令</summary>${(row.commands || row.progress.commands).map(command=>`<pre data-no-translate>${escape(command.command)} · ${escape(command.status)}${command.exitCode!==null?' · exit '+escape(command.exitCode):''}</pre>`).join('')}</details>`:''}
     ${row.outputTail || row.progress?.outputTail?`<details><summary>执行输出</summary><pre data-no-translate>${escape(row.outputTail || row.progress.outputTail)}</pre></details>`:''}
@@ -764,9 +764,18 @@ const effortOptions=(model,selected)=>model.efforts.map(effort=>
 function settingsPage() {
   const {config,connections,status} = state;
   const model=state.codexModels.find(choice=>choice.id===config.codexModel) || state.codexModels[0];
+  const providers=state.reviewProviders ?? [
+    {id:'codex',label:'Codex',available:true},
+    {id:'claude',label:'Claude Code',available:false},
+    {id:'doubao',label:'豆包 · 火山方舟',available:connections.doubao},
+    {id:'workbuddy',label:'WorkBuddy Code',available:false},
+  ];
+  const selectedProvider=providers.find(agent=>agent.id===config.provider);
   const items = [
     ['GitHub', status.login ? '@'+status.login+' · 仅接收 @ 提及' : '等待 gh 登录验证'],
-    ['Codex', config.provider==='codex' ? (status.modelError || model.name+' · '+config.reasoningEffort) : '可切换为审查模型'],
+    [selectedProvider?.label || '审查工具', status.modelError || (config.provider==='codex'
+      ? model.name+' · '+config.reasoningEffort
+      : selectedProvider?.available?'沿用工具配置':'Worker 未安装或未配置')],
     ['Slack', connections.slackStatus.connected ? '已连接' : connections.slackBridgeRuns?.length
       ? translate('复用 ChatGPT Slack 连接')+' · '+when(connections.slackBridgeRuns[0].at)
       : connections.slackBridgeConfigured ? '已配置 ChatGPT Slack 连接，等待同步'
@@ -813,7 +822,7 @@ function settingsPage() {
       return `<li><code>${escape(value)}</code> · ${status}</li>`;
     }).join('')}</ul>`:''}
     <label>发布方式<select name="mode"><option value="draft" ${config.mode==='draft'?'selected':''}>生成草稿，由我发布</option><option value="auto" ${config.mode==='auto'?'selected':''}>自动评论或批准</option></select></label>
-    <label>模型提供方<select name="provider"><option value="codex" ${config.provider==='codex'?'selected':''}>Codex</option><option value="doubao" ${config.provider==='doubao'?'selected':''} ${connections.doubao?'':'disabled'}>豆包 · 火山方舟</option></select></label>
+    <label>模型提供方<select name="provider">${providers.map(agent=>`<option value="${escape(agent.id)}" ${config.provider===agent.id?'selected':''} ${!agent.available && config.provider!==agent.id?'disabled':''}>${escape(agent.label)}${agent.available?'':' · Worker 未安装或未配置'}</option>`).join('')}</select></label>
     <label>Codex 模型 <small>以下模型和思考深度仅在使用 Codex 时生效。</small><select name="codexModel">
     ${state.codexModels.map(choice=>`<option value="${escape(choice.id)}" ${choice.id===model.id?'selected':''}>${escape(choice.name)}</option>`).join('')}
     </select></label>

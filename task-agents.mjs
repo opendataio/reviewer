@@ -1,7 +1,12 @@
 import {accessSync,constants} from 'node:fs';
 import {delimiter,isAbsolute,join} from 'node:path';
 
-const builtins={codex:{label:'Codex',format:'codex',bin:'codex'},claude:{label:'Claude Code',format:'claude',bin:'claude'},doubao:{label:'Doubao',format:'text',bin:'doubao'}};
+const builtins={
+  codex:{label:'Codex',format:'codex',bin:'codex'},
+  claude:{label:'Claude Code',format:'claude',bin:'claude'},
+  doubao:{label:'Doubao CLI',format:'text',bin:'doubao'},
+  workbuddy:{label:'WorkBuddy Code',format:'claude',bin:'codebuddy'},
+};
 export function taskAgents(env=process.env) {
   let custom={};
   if(env.REVIEWER_TASK_AGENTS) {
@@ -33,6 +38,10 @@ export function taskInvocation(provider,{workspace,output,model,settings={},prom
   if(provider==='codex') return {...agent,model:selectedModel,args:['exec','--skip-git-repo-check','--ephemeral','--json','--color','never','--sandbox','danger-full-access','-c','approval_policy="never"',
     ...(selectedModel?['--model',selectedModel]:[]),...(settings.reasoningEffort?['-c','model_reasoning_effort='+JSON.stringify(settings.reasoningEffort)]:[]),'-C',workspace,'--output-last-message',output,'-'],stdin:prompt};
   if(provider==='claude') return {...agent,model:selectedModel,args:['-p','--verbose','--output-format','stream-json','--permission-mode','bypassPermissions',...(selectedModel?['--model',selectedModel]:[])],stdin:prompt};
+  if(provider==='workbuddy') return {...agent,model:selectedModel,
+    args:['-p','-y','--verbose','--output-format','stream-json',
+      ...(selectedModel?['--model',selectedModel]:[])],stdin:prompt,
+    env:{CODEBUDDY_CODE_DISABLE_BACKGROUND_TASKS:'1'}};
   if(provider==='doubao') {
     if(selectedModel) throw Error('豆包 CLI 请留空使用工具默认模型，或在 Worker 配置带 {model} 的适配参数');
     return {...agent,model:'',args:['-p',prompt],stdin:''};

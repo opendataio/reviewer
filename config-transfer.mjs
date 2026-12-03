@@ -1,3 +1,4 @@
+import {reviewProviderIds} from './model.mjs';
 import {validPolicy,policyFor} from './retention-policy.mjs';
 import { randomBytes } from 'node:crypto';
 import { cleanVipNames, githubId, normalizeSlack } from './identity.mjs';
@@ -10,7 +11,7 @@ const format='reviewer-settings';
 export const configTransferLimit=256000;
 const limits={days:365,dailyLimit:100,autoReviewMaxLines:100000,reviewConcurrency:20,authorAutoPushLimit:Number.MAX_SAFE_INTEGER};
 const booleanSettings=['scan','learn','notify','private','authorEnabled'];
-const enumSettings={mode:['draft','auto'],provider:['codex','doubao'],authorMode:['observe','labels','auto'],maintenance:['off','recover','repair'],reviewMode:['running','paused']};
+const enumSettings={mode:['draft','auto'],provider:reviewProviderIds,authorMode:['observe','labels','auto'],maintenance:['off','recover','repair'],reviewMode:['running','paused']};
 const settingKeys=['repos',...Object.keys(limits),'ignore','allowedActors','restrictActors','codexModel','reasoningEffort',...booleanSettings,...Object.keys(enumSettings),'preferences'];
 function bucketEntries(bucket) {let offset=0,result=[];do {const page=storageRecords({bucket,offset});result.push(...page.rows.map(({id})=>({bucket,id,value:get(bucket,id)})));if(page.next===null) break;offset=page.next;}while(result.length<10000);return result;}
 const sectionIDs={config:['retention','trackingPaused','githubBackup'],reviewDayBoard:['window','slack'],identity:null,prCIPolicy:null,ciJiraConfig:null};

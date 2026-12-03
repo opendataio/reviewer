@@ -33,7 +33,7 @@
 | 调用模型、Git checkout、本地验证、作者维护 | 按配置执行 | 不执行 |
 | `gh` 和 GitHub 凭据 | 执行 GitHub 操作时需要 | **不需要** |
 | Codex CLI 和登录 | 选择 Codex provider 时需要 | **不需要** |
-| Claude Code / 豆包 CLI | 可选的 AI 任务工具 | **不需要** |
+| Claude Code / 豆包 CLI / WorkBuddy Code | 可选的 AI 工具 | **不需要** |
 | MongoDB | 共享部署需要；独立使用也可选 SQLite | 必须使用 |
 | 读取共享结果、提交受支持的管理请求 | 支持 | 支持，通过 MongoDB |
 | 浏览器登录、HTTPS 网关 | 默认提供本机 loopback 工作台 | 托管入口提供登录，可置于 HTTPS 后面 |
@@ -43,7 +43,7 @@
 
 “管理员只读写数据库”是对其**执行能力边界**的概括，不代表它完全不操作本地文件。托管管理员还要提供静态页面、验证登录，并保存自身的密钥和配置。实例清理直接操作 MongoDB，不等待 worker；配置导出、导入预览在管理员端处理；浏览器偏好、登录、数据库连接配置也不是发给 worker 的命令。不受支持的执行请求会被拒绝，不会退回管理员本地执行。
 
-PR 审查的模型实现是 **Codex CLI 或豆包 API**；独立的 AI 任务支持 **Codex、Claude Code、豆包 CLI 和可配置的其它 CLI 工具**。管理员端不依赖其中任何一种。
+PR 审查支持 **Codex、Claude Code、豆包火山方舟和 WorkBuddy Code**。AI 任务支持 **Codex、Claude Code、豆包 CLI、WorkBuddy Code 和可配置的其它 CLI 工具**。管理员端不依赖其中任何一种。
 
 ### 一条指令如何执行
 
@@ -62,7 +62,7 @@ PR 审查的模型实现是 **Codex CLI 或豆包 API**；独立的 AI 任务支
 
 ### 1. 先运行独立 worker
 
-安装 **Node.js 24+**、Git 和 GitHub CLI，登录 Reviewer 要使用的 GitHub 账号。如果选择 Codex provider，还需安装 Codex CLI 并登录；另一种内置选择是豆包 API。
+安装 **Node.js 24+**、Git 和 GitHub CLI，登录 Reviewer 要使用的 GitHub 账号。如果选择 Codex provider，还需安装 Codex CLI 并登录。其它审查工具可在连接与设置中选择。
 
 ```sh
 git clone https://github.com/opendataio/reviewer.git
@@ -227,9 +227,13 @@ REVIEWER_TEST_CHROME=/path/to/chrome npm run test:cloud:browser
 
 “我的 PR”提供 **Review now**，结果仅保存在 Reviewer，不自我批准、不向 GitHub 发布审查评论。管理员端从 MongoDB 读取历史，并通过 MongoDB 把操作交给执行器，无需安装 GitHub 或模型 CLI。旧版本已删除的活动无法恢复，新活动会独立于全局最近事件保存。
 
+### 选择 PR 审查工具
+
+在 **连接与设置** 的 **模型提供方** 选择 Codex、Claude Code、豆包火山方舟或 WorkBuddy Code，为 PR 审查和修复建议提供模型。Claude Code 和 WorkBuddy Code 使用各自配置的模型，审查时禁用内置工具与 MCP。请先在 worker 安装对应 CLI 并登录。豆包的 PR 审查沿用火山方舟连接，AI 任务使用豆包 CLI。
+
 ### 通过 Worker 执行 AI 任务
 
-打开 **AI 任务**，选择 Codex、Claude Code、豆包或其它已配置工具，提交需要在 worker 上实际执行的指令。管理员端只向 MongoDB 写入任务和取消请求、读取进度与结果；worker 原子领取任务，调用所选且已登录的 AI CLI，以 worker 当前 Unix 用户的权限运行命令、读写文件、联网。任务使用独立执行器；普通 PR 审查继续使用原来的只读模型调用。
+打开 **AI 任务**，选择 Codex、Claude Code、豆包 CLI、WorkBuddy Code 或其它已配置工具，提交需要在 worker 上实际执行的指令。管理员端只向 MongoDB 写入任务和取消请求、读取进度与结果；worker 原子领取任务，调用所选且已登录的 AI CLI，以 worker 当前 Unix 用户的权限运行命令、读写文件、联网。任务使用独立执行器；普通 PR 审查继续使用原来的只读模型调用。
 
 最近 20 条任务和结果在各管理员设备间共享，重启后保留。可以指定 worker 上的绝对工作目录，留空则使用此任务的独立目录。页面显示执行的命令、输出、退出码与最终总结，可选择携带最近已完成任务作为上下文。支持设置 1–1440 分钟超时（默认 60 分钟），并取消排队或运行中的任务。
 
@@ -237,7 +241,7 @@ REVIEWER_TEST_CHROME=/path/to/chrome npm run test:cloud:browser
 
 工具和登录凭据只放在 worker；“可用”表示找到可执行文件，不代表登录已验证。工具失败时不会悄悄切换到另一种。Codex 默认沿用 Reviewer 模型，其它工具默认沿用各自配置，模型覆盖可留空。Claude Code 使用非交互 stream-JSON 接口，豆包 CLI 使用 `doubao -p`。命令证据取决于工具输出，纯文本适配器展示标准输出与进程退出码；PR 审查模型配置不受影响。
 
-Worker 在服务 PATH 中寻找 `codex`、`claude`、`doubao`；可以用 `REVIEWER_CODEX_BIN`、`REVIEWER_CLAUDE_BIN`、`REVIEWER_DOUBAO_BIN` 指定路径。其它工具通过 worker 环境中的 `REVIEWER_TASK_AGENTS` JSON 配置：
+Worker 在服务 PATH 中寻找 `codex`、`claude`、`doubao`、`codebuddy`；可以用 `REVIEWER_CODEX_BIN`、`REVIEWER_CLAUDE_BIN`、`REVIEWER_DOUBAO_BIN`、`REVIEWER_WORKBUDDY_BIN` 指定路径。其它工具通过 worker 环境中的 `REVIEWER_TASK_AGENTS` JSON 配置：
 
 ```json
 {"other":{"label":"Other agent","bin":"/absolute/path/to/agent","format":"text","args":["-p","{prompt}"]}}

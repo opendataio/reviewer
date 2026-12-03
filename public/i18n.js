@@ -14,6 +14,7 @@ const phrases = {
   '模型可用性未确认；导入会保留所选模型，执行前请确认 Worker 支持。':'Model availability is unconfirmed. The selected model will be restored; check worker support before executing.',
   '当前 Worker 版本不支持 AI 任务，请先更新执行器；管理员端无需切换角色':'The worker version does not support AI tasks. Update the worker; keep this node in administrator mode.',
   '旧版 Worker 不认识 AI 任务指令，任务未执行。请更新执行器后重新发送。':'The old worker did not recognize the AI task command. The task was not executed. Update the worker and send it again.',
+  '沿用工具配置':'Uses the agent settings','审查工具':'Review agent',
   'AI 任务':'AI tasks','AI 工具':'AI agent','AI 正在执行':'AI is executing','Worker 未安装或未配置':'Not installed or configured on worker',
   '可用表示 Worker 已找到命令行工具；使用前需在 Worker 登录对应账号。':'Available means the worker found the executable; sign in to that tool on the worker before use.',
   '通过 MongoDB 把任务交给 Worker 的 AI 工具执行，保存最近 20 条任务及结果。':'Send tasks through MongoDB to an AI agent on the worker. Keep the latest 20 tasks and results.',
