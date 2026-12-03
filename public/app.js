@@ -6,7 +6,7 @@ const drawer = document.querySelector('#detail');
 const connectionStatus = document.querySelector('#connection-status');
 const navNames = {queue:uiCopy("ui.review-queue"),reviewDay:'Review Day',assigned:uiCopy("ui.assigned-to-me"),approvals:uiCopy("ui.approval-brief"),author:uiCopy("ui.my-prs"),failedCI:'Failed CI',codexChat:uiCopy("ui.ai-tasks"),storage:uiCopy("ui.data-management"),identity:uiCopy("ui.people-identities"),projects:uiCopy("ui.projects"),profile:uiCopy("ui.review-profile"),activity:uiCopy("ui.activity"),updates:uiCopy("ui.update-log"),deployments:uiCopy("ui.deployments"),settings:uiCopy("ui.connections-settings")};
 const phases = {checking:uiCopy("ui.loading"),queued:uiCopy("ui.needs-my-review"),ready:uiCopy("ui.draft-ready"),reviewer:uiCopy("ui.needs-my-review"),manualReview:uiCopy("ui.needs-manual-review"),author:uiCopy("ui.waiting-for-author"),quiet:uiCopy("ui.reviewed-without-comment"),
-  approved:uiCopy("ui.approved"),merged:uiCopy("ui.merged"),paused:uiCopy("ui.paused"),ignored:uiCopy("ui.ignored"),closed:uiCopy("ui.closed"),draftPR:'Draft PR',private:uiCopy("ui.private-repository"),own:uiCopy("ui.own-pr"),
+  approved:uiCopy("ui.approved"),approvalDismissed:uiCopy("ui.approval-dismissed-awaiting-review"),merged:uiCopy("ui.merged"),paused:uiCopy("ui.paused"),ignored:uiCopy("ui.ignored"),closed:uiCopy("ui.closed"),draftPR:'Draft PR',private:uiCopy("ui.private-repository"),own:uiCopy("ui.own-pr"),
   old:uiCopy("ui.outside-activity-window"),disabled:uiCopy("ui.project-disabled"),filtered:uiCopy("ui.requester-filtered"),needs:uiCopy("ui.needs-attention"),prepared:uiCopy("ui.candidate-verified"),running:uiCopy("ui.waiting-for-ci"),watching:uiCopy("ui.watching"),
   labels:uiCopy("ui.labels-suggested"),working:uiCopy("ui.in-progress"),reviewing:uiCopy("ui.reviewing"),publishing:uiCopy("ui.publishing"),error:uiCopy("ui.needs-investigation"),protected:uiCopy("ui.special-purpose-validation"),oversize:uiCopy("ui.outside-automatic-review-scope")};
 const filters = {all:uiCopy("ui.all"),automatic:uiCopy("ui.automatic-review-queue"),quotaFree:uiCopy("ui.requests-without-quota-limit"),reviewed:uiCopy("ui.reviewed-prs"),running:uiCopy("ui.in-progress-2"),deferred:uiCopy("ui.waiting-for-daily-quota"),retrying:uiCopy("ui.waiting-to-retry"),oversize:uiCopy("ui.outside-automatic-review-scope"),manualReview:uiCopy("ui.needs-manual-review"),review:uiCopy("ui.needs-my-review"),author:uiCopy("ui.waiting-for-author"),paused:uiCopy("ui.paused"),complete:uiCopy("ui.other")};
@@ -95,7 +95,7 @@ function ciPlanMarkup(plan) {
 }
 const action = (label,name,id='',variant='') =>
   `<button type="button" class="button ${variant}" data-action="${name}" data-id="${escape(id)}">${escape(label)}</button>`;
-const bucket = pr => ['queued','ready','reviewer','checking','manualReview'].includes(pr.phase) ? 'review' :
+const bucket = pr => ['queued','ready','reviewer','checking','manualReview','approvalDismissed'].includes(pr.phase) ? 'review' :
   ['author','paused','oversize'].includes(pr.phase) ? pr.phase : 'complete';
 const ruleSource = source => github(source) ? `<a href="${github(source)}" target="_blank" rel="noreferrer">${uiCopy("ui.view-historical-comment")}</a>` :
   escape(state.feedback.some(item => item.id === source) ? uiCopy("ui.from-your-feedback") : (/^[a-f\d-]{36}$/i.test(source) ? uiCopy("ui.from-your-feedback") : source));
@@ -467,7 +467,7 @@ function reviewHistory() {
         ${item.resolvedThreads?.length && item.result!=='resolved'?`<span class="chip quiet">${uiCopy("ui.review-threads-resolved")}</span>`:''}</div></td>
       <td>${when(item.reviewedAt || item.sentAt)}${reviewRunDetails(item)}</td>
       <td><div class="row-actions history-actions">${item.removed?action(uiCopy("ui.restore"),'history-restore',item.id):
-        (['author','quiet','reviewer','queued','approved','ready'].includes(item.phase)?action(uiCopy("ui.review-again-now"),'generate-urgent',item.id,'ghost'):'')+
+        (['author','quiet','reviewer','queued','approved','ready','approvalDismissed'].includes(item.phase)?action(uiCopy("ui.review-again-now"),'generate-urgent',item.id,'ghost'):'')+
         (sorted?'':action(uiCopy("ui.move-up"),'history-up',item.id,'ghost')+action(uiCopy("ui.move-down"),'history-down',item.id,'ghost'))+action(uiCopy("ui.remove"),'history-remove',item.id,'ghost danger')}</div></td>
     </tr>`;
   }).join('');
@@ -521,7 +521,7 @@ function queue() {
     const retryAt=retrying.get(pr.id);
     const valid=state.drafts[pr.id];
     const draft = valid && valid.head===pr.head && valid.trigger===signal?.id ? valid : null;
-    const hasDraft = draft && ['draft','sending','uncertain'].includes(draft.state) && !pr.paused;
+    const hasDraft = draft && ['draft','sending','uncertain'].includes(draft.state) && !pr.paused && !pr.approvalDismissed;
     const priority=state.manualPriority.includes(pr.id)?uiCopy("ui.manual-priority-no-quota-charge"):state.followupPriority.includes(pr.id)?uiCopy("ui.author-reply-priority-no-quota-charge"):
       signal?.kind==='reviewDaySlack'?uiCopy("ui.slack-priority-no-quota-charge"):uiCopy("ui.vip-priority-no-quota-charge");
     const sourceKind=signal?.kind==='manual'?'manual':slackSignal || signal?.kind==='reviewDaySlack'?'slack':signal?'github':'';
@@ -531,7 +531,7 @@ function queue() {
       <div class="pr-meta">${escape(label(pr))}${pr.author ? ' · @'+escape(pr.author):''}</div></td>
       <td>${retryAt || deferred.has(pr.id) || positions.has(pr.id)?`<span class="chip queued">${retryAt?filters.retrying:deferred.has(pr.id)?filters.deferred:uiCopy("ui.queued-for-automatic-review")}</span>`:chip(job?job.stage==='publish'?'publishing':'reviewing':pr.phase)}${prStatusMarkup(pr)}
       ${job?`<div class="pr-meta">${uiCopy("ui.started-at")} ${when(job.startedAt)}</div>`:retryAt?`<div class="description">${uiCopy("ui.earliest-retry")} ${when(retryAt)}</div>`:pr.phase==='oversize'?`<div class="pr-meta">${pr.reviewScope?.lines ?? pr.changedLines} / ${state.config.autoReviewMaxLines} ${uiCopy("ui.label")}</div>`:''}</td><td>${escape(signal?.label || '—')}${slackSignal && slackSignal!==signal?`<div class="description">${escape(slackSignal.label)}</div>`:''}${slackRequestSource(slackSignal)}${quotaFree.has(pr.id)?`<div class="description">${priority}</div>`:''}</td><td>${when(pr.updated)}</td>
-      <td><div class="row-actions">${action(hasDraft ? uiCopy("ui.view-draft"):uiCopy("ui.details"),'detail',pr.id,'ghost')}${!job && ['queued','oversize','manualReview'].includes(pr.phase) && (state.trackingPaused || !state.manualPriority.includes(pr.id))?action(uiCopy("ui.review-now"),'generate-urgent',pr.id,'ghost'):''}${!['closed','merged','ignored','own','filtered','old'].includes(pr.phase) ? action(pr.paused?uiCopy("ui.resume"):uiCopy("ui.pause"),'pause',pr.id) : ''}</div></td></tr>`;
+      <td><div class="row-actions">${action(hasDraft ? uiCopy("ui.view-draft"):uiCopy("ui.details"),'detail',pr.id,'ghost')}${!job && pr.phase==='approvalDismissed'?action(uiCopy("ui.review-again"),'generate-urgent',pr.id,'ghost'):''}${!job && ['queued','oversize','manualReview'].includes(pr.phase) && (state.trackingPaused || !state.manualPriority.includes(pr.id))?action(uiCopy("ui.review-now"),'generate-urgent',pr.id,'ghost'):''}${!['closed','merged','ignored','own','filtered','old'].includes(pr.phase) ? action(pr.paused?uiCopy("ui.resume"):uiCopy("ui.pause"),'pause',pr.id) : ''}</div></td></tr>`;
   }).join('');
   const {status, config} = state;
   const reviewMode=state.trackingPaused?uiCopy("ui.all-automatic-tracking-paused"):!config.scan?uiCopy("ui.intake-paused"):config.reviewMode==='paused'?uiCopy("ui.review-paused-new-requests-still-arrive"):uiCopy("ui.automatic-review-enabled");
@@ -1662,8 +1662,8 @@ function detail(key) {
   const draft=state.drafts[key];
   const draftText=draft?.saved || draft;
   const stale = draft && (draft.head !== pr.head || draft.trigger !== pr.triggers.at(-1)?.id);
-  const writable = draft && draft.state === 'draft' && !stale && !['paused','closed','merged','approved','old','filtered','own','ignored','private','draftPR','manualReview'].includes(pr.phase);
-  const uncertain = draft && ['sending','uncertain'].includes(draft.state) && !stale;
+  const writable = draft && draft.state === 'draft' && !stale && !pr.approvalDismissed && !['paused','closed','merged','approved','old','filtered','own','ignored','private','draftPR','manualReview'].includes(pr.phase);
+  const uncertain = draft && ['sending','uncertain'].includes(draft.state) && !stale && !pr.approvalDismissed;
   const resolveOnly=draft?.resolutions?.length && !draft.approve && !draft.comments.length && !draft.summary;
   const threadRows=items=>items.map(item=>`<li>${github(item.url)?`<a href="${github(item.url)}" target="_blank" rel="noreferrer">${escape(item.path)} ↗</a>`:escape(item.path)} <span data-no-translate>${escape(item.reason)}</span></li>`).join('');
   const form = draft ? `<form class="form" data-form="draft" data-id="${escape(key)}" data-version="${escape(draft.version)}">

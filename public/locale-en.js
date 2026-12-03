@@ -598,6 +598,7 @@ export const messages = {
   "ui.view-diff-evidence": "View diff evidence",
   "ui.changes-requested": "Changes requested",
   "ui.review-submitted": "Review submitted",
+  "ui.approval-dismissed-awaiting-review": "Approval dismissed · Awaiting re-review",
   "ui.review-dismissed": "Review dismissed",
   "ui.open": "open ·",
   "ui.resolved": "resolved",

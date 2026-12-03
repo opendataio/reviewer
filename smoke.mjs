@@ -637,13 +637,14 @@ store.put('reviewDayCI','receipt',{url:sampleUrl(14)});
 store.put('proposal','legacy',{id:'legacy',source:sampleUrl(16),text:'Unverified history'});
 const maintenanceHead='f'.repeat(40);
 const maintenancePR={number:77,state:'open',draft:false,changed_files:1,user:{login:'author'},
+  title:'Maintenance PR',html_url:'https://github.com/'+repo+'/pull/77',updated_at:new Date().toISOString(),
   head:{sha:maintenanceHead,ref:'topic',repo:{full_name:'author/project'}},
   base:{sha:'b'.repeat(40),ref:'main',repo:{full_name:repo,private:false}}};
 const workflowRun={id:81,event:'pull_request',conclusion:'action_required',head_sha:maintenanceHead,
   head_repository:{full_name:'author/project'},head_branch:'topic',repository:{full_name:repo},pull_requests:[]};
 const thread={id:'thread-1',path:'src/change.py',isResolved:false,viewerCanResolve:true,
-  comments:{totalCount:3,nodes:[{author:{login:'viewer'},body:'Could you handle an empty value?'},
-    {author:{login:'author'},body:'Added a guard.'},{author:{login:'viewer'},body:'Thanks for the update.'}]}};
+  comments:{totalCount:3,nodes:[{author:{login:'viewer'},body:'Could you handle an empty value?\n\n'+reviewMarker},
+    {author:{login:'author'},body:'Added a guard.'},{author:{login:'viewer'},body:'Thanks for the update.\n\n'+reviewMarker}]}};
 const maintenanceEndpoint=`repos/${repo}/actions/runs?event=pull_request&status=action_required&head_sha=${maintenanceHead}&per_page=100`;
 await writeFile(join(temporary,'gh'),`#!${process.execPath}
 import {appendFileSync,existsSync,readFileSync,writeFileSync} from 'node:fs';
@@ -652,6 +653,8 @@ if (endpoint==='rate-fixture') {
   console.error('gh: You have exceeded a secondary rate limit. (HTTP 403)');
   process.exit(1);
 }
+const approvalDismissed=existsSync(process.env.FIXTURE_MAINTENANCE_WRITES+'-dismissed');
+const updatedHead=existsSync(process.env.FIXTURE_MAINTENANCE_WRITES+'-updated-head');
 const workflowEdit=existsSync(process.env.FIXTURE_MAINTENANCE_WRITES+'-workflow-edit');
 const saved=comment=>{
   const file=${JSON.stringify(temporary)}+'/edited-'+comment.id;
@@ -714,7 +717,10 @@ const data={
   'repos/${repo}/issues/1/comments?per_page=100':[issueComments.map(saved)],
   'repos/${repo}/pulls/1/comments?per_page=100':[[saved(inline)]],
   'repos/${repo}/pulls/1/reviews?per_page=100':[[saved(review)]],
-  'repos/${repo}/pulls/77':${JSON.stringify(maintenancePR)},
+  'repos/${repo}/pulls/77':{...${JSON.stringify(maintenancePR)},head:{...${JSON.stringify(maintenancePR.head)},
+    sha:updatedHead?'${'e'.repeat(40)}':'${maintenanceHead}'}},
+  'repos/${repo}/pulls/77/reviews?per_page=100':[approvalDismissed?
+    [{id:700,state:'DISMISSED',user:{login:'viewer'},body:${JSON.stringify(reviewMarker)}}]:[]],
   'repos/${repo}/pulls/77/files?per_page=100':[[{filename:workflowEdit?'renamed.yml':'src/change.py',
     previous_filename:workflowEdit?'.github/workflows/old.yml':undefined,patch:'@@ -1 +1 @@\\n+if not value: return'}]],
   'repos/${repo}/pulls?state=open&head=author%3Atopic&per_page=100':[[${JSON.stringify(maintenancePR)}]],
@@ -734,7 +740,7 @@ if (endpoint==='graphql' && process.argv.includes('--input')) {
       author:{login:'author'},headRefOid:'${maintenanceHead}',mergeable:'MERGEABLE'}}}};
   }
   if (query.includes('reviewThreads(first:50')) {
-    data.graphql={data:{repository:{pullRequest:{headRefOid:'${maintenanceHead}',state:'OPEN',isDraft:false,
+    data.graphql={data:{repository:{pullRequest:{headRefOid:variables.number===77 && updatedHead?'${'e'.repeat(40)}':'${maintenanceHead}',state:'OPEN',isDraft:false,
       reviewThreads:{pageInfo:{hasNextPage:false},nodes:[${JSON.stringify(thread)}]}}}}};
   }
   if (query.includes('resolveReviewThread(input:')) {
@@ -753,7 +759,7 @@ import assert from 'node:assert/strict';
 const input=readFileSync(0,'utf8').split('UNTRUSTED REFERENCE DATA (JSON):').at(-1);
 const {examples,candidateThreads,patches}=JSON.parse(input);
 if (candidateThreads) {
-  assert.equal(candidateThreads[0].comments[0].origin,'account-unmarked');
+  assert.equal(candidateThreads[0].comments[0].origin,'reviewer');
   assert.equal(candidateThreads[0].comments.length,3);
   assert.match(patches[0].patch,/if not value/);
   console.log(JSON.stringify({decision:'hold',reason:'',summary:'',comments:[],
@@ -805,12 +811,20 @@ const maintenanceState=await mkdtemp(join(temporary,'review-maintenance-'));
 const maintenanceWrites=join(maintenanceState,'writes');
 const maintenanceFixture=spawnSync(process.execPath,['--input-type=module','-e',`
 import assert from 'node:assert/strict';
-import {readFileSync,writeFileSync} from 'node:fs';
+import {readFileSync,unlinkSync,writeFileSync} from 'node:fs';
 import {settings,put,get} from './store.mjs';
-import {nextReviewMaintenance,eligibleThread,status} from './review.mjs';
+import {enqueueManual,nextReviewMaintenance,eligibleThread,regenerate,status} from './review.mjs';
+import {dismissedApprovalIds} from './review-origin.mjs';
 import {approveWaitingWorkflows} from './review-workflows.mjs';
 const thread=${JSON.stringify(thread)};
 assert.equal(eligibleThread(thread,'viewer'),true);
+for (const index of [0,2]) {
+  const nodes=thread.comments.nodes.map((comment,i)=>i===index?{...comment,body:'Manual feedback'}:comment);
+  assert.equal(eligibleThread({...thread,comments:{...thread.comments,nodes}},'viewer'),false);
+}
+const dismissed={id:700,state:'DISMISSED',user:{login:'viewer'},body:${JSON.stringify(reviewMarker)}};
+assert.deepEqual(dismissedApprovalIds([dismissed,{...dismissed,id:701,state:'APPROVED'},
+  {...dismissed,id:702,user:{login:'other'}}],'viewer'),['700']);
 assert.equal(eligibleThread(thread,'other'),false);
 assert.equal(eligibleThread({...thread,isResolved:true},'viewer'),false);
 assert.equal(eligibleThread({...thread,comments:{...thread.comments,totalCount:4}},'viewer'),false);
@@ -831,6 +845,22 @@ assert.deepEqual(writes(),['workflow','thread']);
 await nextReviewMaintenance();
 assert.deepEqual(writes(),['workflow','thread']);
 assert.equal(get('pr',pr.id).phase,'approved');
+writeFileSync(process.env.FIXTURE_MAINTENANCE_WRITES+'-dismissed','');
+put('reviewMaintenance',pr.id+':threads',{head:pr.head,after:0});
+await nextReviewMaintenance();
+assert.equal(get('pr',pr.id).phase,'approvalDismissed');
+assert.equal(get('pr',pr.id).approved,false);
+assert.deepEqual(get('pr',pr.id).dismissedApprovals,['700']);
+assert.equal(await enqueueManual(pr.id,false,undefined,{id:'slack-test',at:new Date().toISOString()}),null);
+writeFileSync(process.env.FIXTURE_MAINTENANCE_WRITES+'-updated-head','');
+await regenerate(pr.id,true);
+assert.equal(get('pr',pr.id).phase,'queued');
+assert.equal(get('pr',pr.id).approvalDismissed,false);
+assert.equal(get('pr',pr.id).head,'${'e'.repeat(40)}');
+assert.equal(get('pr',pr.id).triggers.at(-1).kind,'manual');
+assert.equal(settings().mode,'auto');
+assert.deepEqual(writes(),['workflow','thread']);
+unlinkSync(process.env.FIXTURE_MAINTENANCE_WRITES+'-updated-head');
 writeFileSync(process.env.FIXTURE_MAINTENANCE_WRITES+'-workflow-edit','');
 assert.deepEqual(await approveWaitingWorkflows(pr,()=>true,()=>assert.fail('approved a changed workflow')),
   {needsManualApproval:true});
@@ -838,7 +868,7 @@ assert.deepEqual(writes(),['workflow','thread']);
 `],{cwd:root,env:{...process.env,PATH:temporary+':'+process.env.PATH,REVIEWER_STATE:maintenanceState,
   REVIEWER_CODEX_BIN:modelFixture,FIXTURE_MAINTENANCE_WRITES:maintenanceWrites},encoding:'utf8',timeout:12000});
 assert.equal(maintenanceFixture.status,0,maintenanceFixture.stderr || String(maintenanceFixture.error));
-checks.push('automatic maintenance resolves an addressed human thread and approves only linked fork CI for the current head');
+checks.push('automatic maintenance protects human feedback, honors dismissed approvals, and allows manual review of the latest head');
 const child=spawn(process.execPath,[join(root,'server.mjs')],{stdio:'ignore',env:{
  PATH:temporary+':'+process.env.PATH, HOME:process.env.HOME,REVIEWER_STATE:temporary,REVIEWER_MODEL_DIR:temporary,
  REVIEWER_CODEX_BIN:modelFixture,

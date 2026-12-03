@@ -68,10 +68,12 @@ export const pull = (repo, number) => gh(`repos/${repo}/pulls/${number}`);
 export const pullFiles = (repo, number) => gh(`repos/${repo}/pulls/${number}/files?per_page=100`,undefined,true).then(pages=>pages.flat());
 export const approveWorkflowRun = (repo,id) =>
   gh(`repos/${repo}/actions/runs/${id}/approve`,{},false,{allowEmpty:true});
+export const pullReviews = (repo, number) =>
+  gh(`repos/${repo}/pulls/${number}/reviews?per_page=100`,undefined,true).then(pages=>pages.flat());
 export const conversation = (repo, number) => Promise.all([
   gh(`repos/${repo}/issues/${number}/comments?per_page=100`, undefined, true).then(x => x.flat()),
   gh(`repos/${repo}/pulls/${number}/comments?per_page=100`, undefined, true).then(x => x.flat()),
-  gh(`repos/${repo}/pulls/${number}/reviews?per_page=100`, undefined, true).then(x => x.flat()),
+  pullReviews(repo,number),
 ]);
 export function lines(files) {
   const result = new Map();

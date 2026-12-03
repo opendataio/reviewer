@@ -598,6 +598,7 @@ export const messages = {
   "ui.view-diff-evidence": "查看改动依据",
   "ui.changes-requested": "要求修改",
   "ui.review-submitted": "已提交审查",
+  "ui.approval-dismissed-awaiting-review": "批准已撤销 · 待重新审查",
   "ui.review-dismissed": "审查已撤销",
   "ui.open": "条未解决 ·",
   "ui.resolved": "条已解决",
