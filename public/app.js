@@ -1955,7 +1955,11 @@ function attachPRContext(id,preserved) {
   void loadPRContext(id,{refreshCI:true}).catch(error=>{if (section.isConnected) section.textContent=error.message;});
 }
 const contextState=new Map();
-const failureResult=check=>['FAILURE','FAILED','ERROR','TIMED_OUT','STARTUP_FAILURE','CANCELLED','CANCELED','ACTION_REQUIRED'].includes(String(check.result).toUpperCase());
+const failureResult=check=>{
+  const result=String(check.result).toUpperCase();
+  return ['FAILURE','FAILED','ERROR','TIMED_OUT','STARTUP_FAILURE','ACTION_REQUIRED'].includes(result) ||
+    check.required===true && ['CANCELLED','CANCELED'].includes(result);
+};
 async function loadPRContext(id,{offset=0,refreshCI=false}={}) {
   const section=drawer.querySelector('[data-pr-context]');
   if (!section || section.dataset.prContext!==id) return;

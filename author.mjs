@@ -1,4 +1,4 @@
-import {selectedFailures} from './pr-ci-policy.mjs';
+import {currentCheckRuns,selectedFailures} from './pr-ci-policy.mjs';
 import {captureTrouble} from './evolution.mjs';
 import {prepareLMCacheTests,missingNativeTestEnvironment} from './lmcache-test-environment.mjs';
 import {ensurePytest,pytestRequirement} from './pytest-environment.mjs';
@@ -89,7 +89,7 @@ async function readChecks(pr) {
     {env:ghEnv,timeout:35000,maxBuffer:4*1024*1024});
   const doc = JSON.parse(stdout);
   if (doc.headRefOid !== pr.head) throw Error('PR 提交刚刚变更');
-  return doc.statusCheckRollup || [];
+  return currentCheckRuns(doc.statusCheckRollup || []);
 }
 async function authorFailures(pr,checks) {
   if (!checks.some(check=>terminalFailures.has(check.conclusion || check.state) || check.conclusion==='CANCELLED' || check.state==='CANCELLED')) return [];

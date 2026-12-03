@@ -6,6 +6,7 @@ import { model } from './model.mjs';
 import { list, put, get, log, settings, time, trackingPaused } from './store.mjs';
 import { projectAllowed } from './projects.mjs';
 import { trackingTrigger } from './review-policy.mjs';
+import { currentCheckRuns } from './pr-ci-policy.mjs';
 import { fullLabelFor } from './author-policy.mjs';
 
 const run=promisify(execFile);
@@ -25,7 +26,7 @@ export async function checksFor(pr) {
       {timeout:30000,maxBuffer:3*1024*1024,env:{...process.env,GH_HOST:'github.com',GH_PROMPT_DISABLED:'1'}});
     const data=JSON.parse(response.stdout);
     if (data.headRefOid!==pr.head) throw Error('批准版本已更新');
-    return (data.statusCheckRollup || []).map(item=> ({
+    return currentCheckRuns(data.statusCheckRollup || []).map(item=> ({
       name:[item.workflowName,item.name || item.context].filter(Boolean).join(' / '),
       jobName:item.name || item.context,
       result:item.conclusion || item.state || item.status,

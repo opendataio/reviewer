@@ -2,7 +2,29 @@ import { createHash } from 'node:crypto';
 import { get } from './store.mjs';
 
 export const checkKey=check=>createHash('sha256').update(JSON.stringify([check.name,check.jobName || check.name])).digest('hex').slice(0,24);
-export const failedCheck=check=>['FAILURE','FAILED','ERROR','TIMED_OUT','STARTUP_FAILURE','CANCELLED','CANCELED','ACTION_REQUIRED'].includes(String(check.result || check.state).toUpperCase());
+const failures=new Set(['FAILURE','FAILED','ERROR','TIMED_OUT','STARTUP_FAILURE','ACTION_REQUIRED']);
+const cancellations=new Set(['CANCELLED','CANCELED']);
+const checkResult=check=>String(check.conclusion || check.result || check.state || '').toUpperCase();
+const actionsJob=/^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/actions\/runs\/\d+\/job\/\d+$/;
+
+export const failedCheck=check=>failures.has(checkResult(check)) ||
+  check.required===true && cancellations.has(checkResult(check));
+
+export function currentCheckRuns(checks) {
+  const latest=new Map();
+  const runs=checks.map(check=>{
+    const repo=check.detailsUrl?.match(actionsJob)?.[1];
+    const started=Date.parse(check.startedAt);
+    if (!repo || !check.workflowName || !check.name || !Number.isFinite(started)) return {check};
+    const key=JSON.stringify([repo.toLowerCase(),check.workflowName,check.name]);
+    // A new job from the same workflow can replace a cancellation on this head.
+    // Keep distinct matrix jobs, and keep cancellations when there is no newer evidence.
+    if (started>(latest.get(key) ?? -Infinity)) latest.set(key,started);
+    return {check,key,started};
+  });
+  return runs.filter(({check,key,started})=>!cancellations.has(checkResult(check)) || !key || started===latest.get(key))
+    .map(({check})=>check);
+}
 export function selectedFailures(pr,required,all,{own=false}={}) {
   if (required===null || all===null) return null;
   const policy=get('prCIPolicy',pr.id);
