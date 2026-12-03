@@ -1,12 +1,19 @@
 import {get,list,put,del,settings,storage,mongoControl,transaction,time} from './store.mjs';
-import {model} from './model.mjs';
+import {executeCodexTask} from './codex-task.mjs';
+import {join,isAbsolute} from 'node:path';
+import {stateDir} from './store.mjs';
 
 export function chatInput(input) {
   if (!input || typeof input.id!=='string' || !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(input.id) ||
-      typeof input.text!=='string' || !input.text.trim() || input.text.length>16000 ||
-      input.context!==undefined && typeof input.context!=='boolean') throw Error('请输入 1–16000 字符的文本');
-  return {id:input.id,text:input.text.trim(),context:input.context!==false};
+      typeof input.text!=='string' || !input.text.trim() || input.text.length>16000) throw Error('请输入 1–16000 字符的任务指令');
+  if(input.mode!=='task') throw Error('请刷新页面后重新提交执行任务');
+  if(input.context!==undefined && typeof input.context!=='boolean') throw Error('上下文选项无效');
+  if(input.directory!==undefined && (typeof input.directory!=='string' || input.directory.length>2000 || input.directory && !isAbsolute(input.directory))) throw Error('工作目录必须是 Worker 上的绝对路径');
+  if(input.timeoutMinutes!==undefined && (!Number.isInteger(input.timeoutMinutes) || input.timeoutMinutes<1 || input.timeoutMinutes>1440)) throw Error('超时须为 1–1440 分钟');
+  if(input.model!==undefined && (typeof input.model!=='string' || !/^[a-zA-Z0-9_.-]{0,80}$/.test(input.model))) throw Error('模型名称无效');
+  return {id:input.id,text:input.text,context:input.context!==false,mode:'task',directory:input.directory || '',timeoutMinutes:input.timeoutMinutes || 60,model:input.model || ''};
 }
+
 export const chatRows=rows=>rows.sort((a,b)=>String(b.at).localeCompare(String(a.at)) || b.id.localeCompare(a.id)).slice(0,20);
 export async function chatHistory() {
   return storage==='mongodb' ? (await mongoControl('chat-history',{})).messages : chatRows(list('codexChat'));
@@ -19,7 +26,7 @@ export async function submitChat(input) {
   const clean=chatInput(input);
   if (storage==='mongodb') return mongoControl('chat-enqueue',clean);
   const prior=get('codexChat',clean.id);
-  if (prior && (prior.text!==clean.text || prior.context!==clean.context)) throw Error('请求编号已被使用');
+  if (prior && (prior.text!==clean.text || prior.context!==clean.context || prior.directory!==clean.directory || prior.timeoutMinutes!==clean.timeoutMinutes || prior.mode!==clean.mode || prior.model!==clean.model)) throw Error('请求编号已被使用');
   if (!prior) transaction(()=>{
     if (list('codexChat').filter(row=>['pending','running'].includes(row.status)).length>=20) throw Error('对话队列已满，请等待已有请求完成');
     put('codexChat',clean.id,{...clean,at:time(),status:'pending'});trimLocal();
@@ -33,19 +40,22 @@ export async function answerChat(input) {
   if (activeChat) throw Error('Codex 正在处理上一条请求');
   activeChat=clean.id;
   try {
-  const history=await chatHistory();
-  const index=history.findIndex(row=>row.id===clean.id);
-  let budget=32000;
-  const previous=clean.context && index>=0 ? history.slice(index+1).filter(row=>row.status==='done').flatMap(row=>{
-    const size=row.text.length+(row.reply?.length || 0);
-    if (size>budget) return [];
-    budget-=size;return [{message:row.text,reply:row.reply}];
-  }).reverse():[];
-  const result=await model({...settings(),provider:'codex'},'chat',
-    'You are the Codex text assistant for the authenticated Reviewer user. Answer the current message field directly in the user\'s language. Previous turns are optional conversation context. This is a text-only conversation: do not claim to have inspected local files, executed commands, changed PRs, or run tests. Return a JSON object with a reply string.',
-    {previous,message:clean.text});
-  if (typeof result?.reply!=='string' || !result.reply.trim() || result.reply.length>32000) throw Error('Codex 返回了无效或过长的回复');
-  return {reply:result.reply.trim()};
+    const history=await chatHistory();
+    const index=history.findIndex(row=>row.id===clean.id);
+    let budget=32000;
+    const previous=clean.context && index>=0 ? history.slice(index+1).filter(row=>row.status==='done').flatMap(row=>{
+      const size=row.text.length+(row.reply?.length || 0);
+      if (size>budget) return [];
+      budget-=size;return [{message:row.text,reply:row.reply}];
+    }).reverse():[];
+    return await executeCodexTask({...clean,previous},{root:join(stateDir,'codex-tasks'),settings:settings(),
+      onProgress:async progress=>{
+        if(storage==='mongodb') await mongoControl('chat-progress',{id:clean.id,progress});
+        else {const row=get('codexChat',clean.id);if(row) put('codexChat',clean.id,{...row,progress});}
+      },
+      cancelled:async()=>storage==='mongodb'?(await mongoControl('chat-cancel-state',{id:clean.id})).cancelled:
+        Boolean(get('codexChat',clean.id)?.cancelRequested),
+    });
   } finally {activeChat=null;}
 }
 let localBusy=false;
@@ -61,8 +71,18 @@ export async function nextLocalChat() {
   try {
     put('codexChat',row.id,{...row,status:'running'});
     const result=await answerChat(row);
-    put('codexChat',row.id,{...row,...result,status:'done',finishedAt:time()});
+    put('codexChat',row.id,{...get('codexChat',row.id),...result,finishedAt:time()});
   } catch(error) {
     put('codexChat',row.id,{...row,status:'failed',error:String(error.message).replace(/mongodb(?:\+srv)?:\/\/\S+/gi,'[redacted]').slice(0,700),finishedAt:time()});
   } finally {localBusy=false;trimLocal();}
+}
+
+export async function cancelChat(id) {
+  if (typeof id!=='string' || !/^[a-f\d-]{36}$/i.test(id)) throw Error('任务编号无效');
+  if (storage==='mongodb') return mongoControl('chat-cancel',{id});
+  const row=get('codexChat',id);
+  if (!row) throw Error('找不到任务');
+  if (row.status==='pending') put('codexChat',id,{...row,status:'cancelled',cancelRequested:true});
+  else if (row.status==='running') put('codexChat',id,{...row,cancelRequested:true});
+  return {ok:true};
 }

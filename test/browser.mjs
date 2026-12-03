@@ -623,6 +623,7 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
       text:i?'Question '+i:'<img src=x onerror="window.chatXSS=1">',reply:i?'Answer '+i:'<script>window.chatXSS=1</script>'}));
     window.fetch=async (endpoint,options)=>{
       if(endpoint==='/api/codex-chat-history') return Response.json({messages:window.chatFixture});
+      if(endpoint==='/api/codex-chat-cancel') {window.chatFixture[0].status='cancelled';return Response.json({ok:true});}
       if(endpoint==='/api/codex-chat-send') {
         const input=JSON.parse(options.body);window.chatCalls.push(input);
         if(window.failChatOnce) {window.failChatOnce=false;throw Error('Network lost after send');}
@@ -634,7 +635,7 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
     document.querySelector('#detail').close();document.querySelector('[data-tab=codexChat]').click();
   })()`);
   await until(()=>evaluate("document.querySelectorAll('[data-chat-id]').length===20"));
-  assert.equal(await evaluate("document.querySelector('h1').textContent"),'Codex chat');
+  assert.equal(await evaluate("document.querySelector('h1').textContent"),'Codex tasks');
   assert.equal(await evaluate("document.querySelector('[data-chat-id] pre').textContent"),'<img src=x onerror="window.chatXSS=1">');
   assert.equal(await evaluate("document.querySelectorAll('[data-chat-history] img,[data-chat-history] script').length"),0);
   assert.equal(await evaluate("Boolean(window.chatXSS)"),false);
@@ -649,13 +650,20 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   await until(()=>evaluate("window.chatCalls.length===2 && !document.querySelector('[data-form=codex-chat] [type=submit]').disabled"));
   assert.equal(await evaluate("window.chatCalls[0].id===window.chatCalls[1].id"),true);
   assert.equal(await evaluate("window.chatCalls[1].context"),false);
+  assert.equal(await evaluate("window.chatCalls[1].mode"),'task');
+  assert.equal(await evaluate("window.chatCalls[1].timeoutMinutes"),60);
   assert.equal(await evaluate("document.querySelector('[data-form=codex-chat] textarea').value"),'');
   await until(()=>evaluate("document.querySelector('[data-chat-id] .chip').textContent==='Waiting for worker'"));
   await evaluate("window.chatFixture[0].status='running';document.querySelector('[data-action=codex-chat-refresh]').click()");
-  await until(()=>evaluate("document.querySelector('[data-chat-id] .chip').textContent==='Codex is replying'"));
+  await until(()=>evaluate("document.querySelector('[data-chat-id] .chip').textContent==='Codex is executing'"));
   await evaluate("window.chatFixture[0].status='done';window.chatFixture[0].reply='Returned from worker Codex';document.querySelector('[data-action=codex-chat-refresh]').click()");
   await until(()=>evaluate("document.querySelector('[data-chat-id]').textContent.includes('Returned from worker Codex')"));
   assert.equal(await evaluate("document.documentElement.scrollWidth<=innerWidth"),true);
+  await evaluate("window.chatFixture[0].status='running';document.querySelector('[data-action=codex-chat-refresh]').click()");
+  await until(()=>evaluate("Boolean(document.querySelector('[data-action=codex-task-cancel]'))"));
+  await evaluate("document.querySelector('[data-action=codex-task-cancel]').click()");
+  await until(()=>evaluate("document.querySelector('[data-chat-id] .chip').textContent==='Cancelled'"));
+
   console.log('PASS: browser filters, PR evidence, review samples, retry queue, Slack request sources, configuration transfer, and update log');
 } finally {
   socket?.close();

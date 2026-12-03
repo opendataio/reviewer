@@ -46,17 +46,17 @@ export function startAdminCommands(execute,runtimeSnapshot,onError) {
     try { await publish(); } catch (error) { onError(error); }
     finally { periodic=false; }
   }
-  function startLane(priority) {
+  function startLane(priority,lane) {
     let running=false;
     async function tick() {
       if (running) return;
       running=true;
       try {
-        const {command}=await mongoControl('claim',{priority,worker:instance});
+        const {command}=await mongoControl('claim',{priority,worker:instance,lane});
         if (!command) return;
         let result, error;
         try {
-          if (!allowed(command.action) || controls.has(command.action)!==priority)
+          if (!allowed(command.action) || controls.has(command.action)!==priority || (command.action==='codex-chat-run')!==(lane==='codex'))
             throw Error('管理员模式不支持此操作');
           result=await execute(command.action,command.input);
         } catch (cause) {
@@ -75,4 +75,5 @@ export function startAdminCommands(execute,runtimeSnapshot,onError) {
   setInterval(()=>void tickHeartbeat(),2000);
   startLane(true);
   startLane(false);
+  startLane(false,'codex');
 }

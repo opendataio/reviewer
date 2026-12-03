@@ -1,4 +1,14 @@
 const phrases = {
+  '任务模型':'Task model',
+
+  'Codex 任务':'Codex tasks','通过 MongoDB 把任务交给 Worker 的 Codex 执行，保存最近 20 条任务及结果。':'Send tasks through MongoDB for the worker’s Codex to execute. Keep the latest 20 tasks and results.',
+  '任务指令':'Task instruction','描述要在 Worker 上执行的任务…':'Describe the task to execute on the worker…',
+  'Worker 工作目录（可选）':'Worker directory (optional)','留空使用此任务的独立工作目录':'Leave empty for a separate task workspace','超时（分钟）':'Timeout (minutes)',
+  'Codex 使用 Worker 当前用户的权限执行命令、读写文件和联网。管理员端只读写 MongoDB。':'Codex runs commands, reads and writes files, and accesses the network with the worker user’s permissions. The administrator only reads and writes MongoDB.',
+  '最近 20 条任务':'Latest 20 tasks','暂无任务，发送第一条指令。':'No tasks yet. Send your first instruction.',
+  'Codex 正在执行':'Codex is executing','执行结束':'Execution finished','执行失败':'Execution failed','取消任务':'Cancel task','已请求取消':'Cancellation requested','已取消':'Cancelled',
+  '执行的命令':'Executed commands','执行输出':'Execution output','任务已保存，等待 Worker 执行':'Task saved. Waiting for the worker to execute.',
+
   'Codex 对话':'Codex chat','通过 Worker 的 Codex 进行文本对话，保存最近 20 轮请求和回复。':'Chat with the worker’s Codex and keep the latest 20 exchanges.',
   '发送给 Codex':'Message for Codex','输入问题或文本…':'Enter a question or text…','携带最近对话':'Include recent conversation',
   '文本对话不会执行本机命令。请求由 Worker 处理，管理员端只读写 MongoDB。':'Text chat does not execute local commands. The worker handles requests; the administrator only reads and writes MongoDB.',

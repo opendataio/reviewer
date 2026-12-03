@@ -180,7 +180,7 @@ test('SQLite default and MongoDB persistence, ordering, rollback, and failed wri
     assert.equal((await adminRequest('connection-save',{app:'slack'})).status,400);
     await adminRequest('diagnostic',{path:'public/app.js',error:'fixture error'});
     const chatId='12345678-1234-1234-1234-123456789012';
-    const chatPayload={id:chatId,text:'Queued while the worker is offline. 中文',context:true};
+    const chatPayload={id:chatId,text:'Queued while the worker is offline. 中文',context:true,mode:'task'};
     const chatSubmitted=await adminRequest('codex-chat-send',chatPayload);
     assert.equal(chatSubmitted.status,202);assert.equal((await chatSubmitted.json()).chatId,chatId);
     assert.equal((await adminRequest('codex-chat-send',chatPayload)).status,202);
@@ -242,10 +242,13 @@ else if (args[0]==='pr' && args[1]==='checks') console.log('[]');
 else process.exit(1);
 `,{mode:0o700});
     await writeFile(join(state,'review-model'),`#!${process.execPath}
-process.stdin.resume();
-process.stdin.once('end',()=>console.log(JSON.stringify(process.argv.some(arg=>arg.endsWith('/schemas/chat.json'))?{reply:'Worker Codex reply'}:{
+let taskInput='';process.stdin.on('data',part=>taskInput+=part);
+process.stdin.once('end',()=>{
+ if(process.argv.includes('--output-last-message') && taskInput.includes('long task fixture')) {console.log(JSON.stringify({type:'item.started',item:{id:'long',type:'command_execution',command:'long fixture',status:'in_progress'}}));setTimeout(()=>process.exit(0),15000);return;}
+ if(process.argv.includes('--output-last-message')) {require('node:fs').writeFileSync(process.argv[process.argv.indexOf('--output-last-message')+1],'Worker Codex reply');console.log(JSON.stringify({type:'turn.completed'}));return;}
+ console.log(JSON.stringify({
   summary:'Could you add a test for the empty input case?',comments:[],decision:'hold',reason:'Missing test coverage.',
-})));
+}));});
 `,{mode:0o700});
     await writeFile(join(state, 'connections.env'), 'REVIEWER_STORAGE=mongodb\nREVIEWER_MONGODB_URI="'+uri+'"\n');
     const appPort = await availablePort();
@@ -299,9 +302,20 @@ process.stdin.once('end',()=>console.log(JSON.stringify(process.argv.some(arg=>a
       createdAt:new Date(Date.now()+100),startedAt:new Date(Date.now()-1000),expiresAt:new Date(Date.now()+86400000),input:{text:'interrupted',context:false}});
     await until(async()=>((await commands.findOne({_id:'interrupted-chat'}))?.status==='interrupted'));
     assert.equal((await commands.findOne({_id:'interrupted-chat'})).expiresAt,undefined);
+    const longTask='22222222-2222-2222-2222-222222222222';
+    await adminRequest('codex-chat-send',{id:longTask,text:'long task fixture',context:false,mode:'task'});
+    await until(async()=>((await commands.findOne({_id:longTask}))?.status==='running'));
     await completed(await submit('settings',{dailyLimit:6}));
     assert.equal((await stateAt(base)).config.dailyLimit,6);
     assert.equal((await stateAt(adminBase)).config.dailyLimit,6);
+    assert.equal((await commands.findOne({_id:longTask})).status,'running','Control lane must finish while the task is still running');
+    const pendingTask='33333333-3333-3333-3333-333333333333';
+    await adminRequest('codex-chat-send',{id:pendingTask,text:'must not execute',context:false,mode:'task'});
+    await adminRequest('codex-chat-cancel',{id:pendingTask});
+    assert.equal((await commands.findOne({_id:pendingTask})).status,'cancelled');
+    await adminRequest('codex-chat-cancel',{id:longTask});
+    await until(async()=>((await commands.findOne({_id:longTask}))?.status==='cancelled'));
+
     await completed(await submit('track',{pr:'example/project#42'}));
     const id='example/project#42';
     const detailResponse=await fetch(adminBase+'/api/pr-details',{method:'POST',headers:{'Content-Type':'application/json','x-reviewer-token':(await stateAt(adminBase)).nonce},body:JSON.stringify({id})});

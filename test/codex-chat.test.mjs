@@ -14,11 +14,12 @@ test('Codex chat preserves text and recent context, deduplicates, bounds queues 
     await writeFile(join(state,'config.json'),JSON.stringify(config));
     await writeFile(join(state,'codex'),`#!${process.execPath}
 const fs=require('node:fs');let text='';process.stdin.on('data',s=>text+=s);process.stdin.on('end',()=>{
- const data=JSON.parse(text.split('UNTRUSTED REFERENCE DATA (JSON):\\n')[1]);
+ const data={message:text.split('CURRENT USER TASK:\\n')[1],previous:text.includes('PREVIOUS TASK CONTEXT')?JSON.parse(text.split('PREVIOUS TASK CONTEXT (JSON):\\n')[1].split('\\nCURRENT USER TASK:')[0]):[]};
  fs.appendFileSync(${JSON.stringify(join(state,'calls'))},JSON.stringify({data,args:process.argv.slice(2)})+'\\n');
  if(data.message==='failure') process.exit(1);
- if(data.message==='invalid') {console.log('{}');return;}
- console.log(JSON.stringify({reply:'Answer: '+data.message}));
+ const output=process.argv[process.argv.indexOf('--output-last-message')+1];
+ fs.writeFileSync(output,'Answer: '+data.message);
+ console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'Answer: '+data.message}}));
 });
 `,{mode:0o700});
     const env={...process.env,REVIEWER_STATE:state,REVIEWER_CONFIG:join(state,'config.json'),REVIEWER_MODE:'reviewer',REVIEWER_STORAGE:'sqlite',PATH:state+':'+process.env.PATH};
@@ -28,7 +29,7 @@ const fs=require('node:fs');let text='';process.stdin.on('data',s=>text+=s);proc
       import {readFileSync} from 'node:fs';
       import {get,put,list,del} from './store.mjs';
       import {submitChat,nextLocalChat,chatHistory,recoverLocalChat} from './codex-chat.mjs';
-      const send=(text,context=true,id=randomUUID())=>submitChat({id,text,context});
+      const send=(text,context=true,id=randomUUID())=>submitChat({id,text,context,mode:'task'});
       for(const input of [{},{id:randomUUID(),text:''},{id:randomUUID(),text:'x'.repeat(16001)},{id:randomUUID(),text:'x',context:'yes'}]) await assert.rejects(submitChat(input));
       const first=randomUUID(),text='中文\\n<script>not HTML</script> \\"quoted\\"';
       await send(text,true,first);await send(text,true,first);
@@ -40,14 +41,13 @@ const fs=require('node:fs');let text='';process.stdin.on('data',s=>text+=s);proc
       await send('second');await nextLocalChat();
       let calls=readFileSync(process.env.REVIEWER_STATE+'/calls','utf8').trim().split('\\n').map(JSON.parse);
       assert.deepEqual(calls.at(-1).data.previous,[{message:text,reply:'Answer: '+text}]);
-      assert.ok(calls[0].args.includes('read-only'));assert.ok(calls[0].args.includes('shell_tool'));
+      assert.ok(calls[0].args.includes('danger-full-access'));assert.equal(calls[0].args.includes('shell_tool'),false);
       await send('independent',false);await nextLocalChat();
       calls=readFileSync(process.env.REVIEWER_STATE+'/calls','utf8').trim().split('\\n').map(JSON.parse);
       assert.deepEqual(calls.at(-1).data.previous,[]);
       await send('failure');await nextLocalChat();
       assert.equal((await chatHistory())[0].status,'failed');
-      await send('invalid');await nextLocalChat();
-      assert.match((await chatHistory())[0].error,/无效/);
+
       const interrupted=randomUUID();put('codexChat',interrupted,{id:interrupted,text:'not replayed',at:new Date().toISOString(),status:'running'});
       recoverLocalChat();assert.equal(get('codexChat',interrupted).status,'interrupted');
       for(const row of list('codexChat')) del('codexChat',row.id);
