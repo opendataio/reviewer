@@ -4,7 +4,7 @@ const chartModule=await import('/review-day-charts.js').catch(()=>null);
 const content = document.querySelector('#content');
 const drawer = document.querySelector('#detail');
 const connectionStatus = document.querySelector('#connection-status');
-const navNames = {queue:'PR 队列',reviewDay:'Review Day',assigned:'分配给我',approvals:'批准总结',author:'我的 PR',failedCI:'Failed CI',codexChat:'Codex 任务',identity:'人物与身份',projects:'项目',profile:'审查画像',activity:'活动记录',updates:'更新记录',deployments:'部署实例',settings:'连接与设置'};
+const navNames = {queue:'PR 队列',reviewDay:'Review Day',assigned:'分配给我',approvals:'批准总结',author:'我的 PR',failedCI:'Failed CI',codexChat:'Codex 任务',storage:'数据管理',identity:'人物与身份',projects:'项目',profile:'审查画像',activity:'活动记录',updates:'更新记录',deployments:'部署实例',settings:'连接与设置'};
 const phases = {checking:'读取中',queued:'等我 Review',ready:'草稿待看',reviewer:'等我 Review',manualReview:'待人工审查',author:'等作者',quiet:'已审查，无评论',
   approved:'已批准',merged:'已合并',paused:'已暂停',ignored:'已忽略',closed:'已关闭',draftPR:'Draft PR',private:'私有仓库',own:'自己的 PR',
   old:'超出时间范围',disabled:'项目已停用',filtered:'人物规则未通过',needs:'等我处理',prepared:'候选已验证',running:'等 CI',watching:'跟进中',
@@ -220,6 +220,8 @@ function updateStorageStatus() {
   else if (storage?.engine==='mongodb') {
     const name=storage.hosts.some(host=>/\.mongodb\.net(?::\d+)?$/i.test(host))?'MongoDB Atlas':'MongoDB';
     detail=[name,storage.target,...storage.hosts].join(' · ');
+    const usage=state.databaseUsage;
+    if(usage?.available) detail+=' · '+mb(usage.usedBytes)+' / '+mb(usage.budgetBytes)+(usage.scope==='cluster'?' · cluster':' · database only')+(usage.ratio>=.8?' ⚠':'');
   }
   for (const target of document.querySelectorAll('[data-storage-target]')) {
     if (target.textContent!==detail) target.textContent=detail;
@@ -687,6 +689,57 @@ async function loadCodexChat() {
   } finally {chatLoading=false;}
 }
 setInterval(()=>{if (active==='codexChat') void loadCodexChat();},2000);
+let storageData,storageSource='records',storageBucket='',storageOffset=0,storageLoading=false;
+const selectedStorage=new Set();
+const mb=bytes=>(Number(bytes || 0)/1000000).toFixed(2)+' MB';
+function storagePage() {
+  return hero('数据管理','按 500 MB 预算监控整个集群，设置保留上限并清理记录。')+
+    `<section class="panel storage-manager"><div data-storage-usage></div>
+    <p class="description">所有记录受条数、大小和 TTL 限制。进行中的任务不自动删除；配置和去重记录达到上限后需手工清理。删除仍在跟进的 PR 数据会先暂停该 PR，缓存可能在后续同步重新生成。</p>
+    <div class="actions">${action('刷新容量','storage-refresh')}${action('按保留规则清理','storage-sweep')}</div>
+    <label>数据类型<select data-storage-source></select></label>
+    <form class="form" data-form="retention" hidden><label>最多保留条数<input name="maxEntries" type="number" min="1" max="10000" required></label>
+      <label>TTL（天，0 表示使用条数上限）<input name="ttlDays" type="number" min="0" max="365" required></label><button type="submit" class="button">保存保留规则</button></form>
+    <div class="actions">${action('全选本页','storage-select-page')}${action('清空选择','storage-select-none')}${action('删除所选记录','storage-delete-selected','','danger')}</div>
+    <p class="description">删除记录不停止服务，也不删除 Worker 本机文件。正在运行的任务请先取消或等待结束。</p>
+    <div class="table-wrap"><table><thead><tr><th>选择</th><th>记录</th><th>大小</th><th>最近存储</th></tr></thead><tbody data-storage-rows></tbody></table></div>
+    <div class="actions">${action('上一页','storage-prev')}${action('下一页','storage-next')}</div>
+    <p role="status" data-storage-notice></p></section>`;
+}
+async function loadStorage() {
+  if(storageLoading || active!=='storage') return;
+  storageLoading=true;
+  try {
+    const summary=await request('storage-summary',{force:true});
+    if(active!=='storage') return;
+    const section=content.querySelector('.storage-manager'),usage=summary.usage;
+    const usageNode=section.querySelector('[data-storage-usage]');
+    usageNode.innerHTML=usage.available?`<h2>${mb(usage.usedBytes)} / ${mb(usage.budgetBytes)}</h2><progress max="1" value="${Math.min(1,usage.ratio)}"></progress>
+      <p>${usage.scope==='cluster'?'整个 MongoDB 集群':'仅当前数据库'} · 剩余预算 ${mb(usage.remainingBytes)} · ${when(usage.checkedAt)}</p>
+      ${usage.scope!=='cluster'?'<p class="notice">当前账号无法读取集群总量，其他数据库用量未计入，剩余预算可能被高估。</p>':''}
+      ${usage.ratio>=.8?'<p class="notice">容量已接近上限，请清理历史与缓存；95% 起限制新增指令。</p>':''}`:
+      `<p class="notice">${escape(usage.error || '容量统计暂不可用')}</p>`;
+    const groups=summary.records.buckets;
+    if(!groups.some(group=>group.bucket===storageBucket)) storageBucket=groups[0]?.bucket || '';
+    const select=section.querySelector('[data-storage-source]');
+    select.innerHTML=groups.map(group=>`<option value="${escape('records:'+group.bucket)}" ${storageSource==='records' && storageBucket===group.bucket?'selected':''}>${escape(group.bucket)} · ${group.count} / ${group.policy.maxEntries} · ${mb(group.bytes)}</option>`).join('')+
+      summary.collections.map(group=>`<option value="${escape(group.collection)}" ${storageSource===group.collection?'selected':''}>${escape(group.collection)} · ${group.count} / ${group.maxEntries}</option>`).join('');
+    const source=storageSource,bucket=storageBucket,offset=storageOffset;
+    const page=await request('storage-list',{collection:source,bucket,offset});
+    if(source!==storageSource || bucket!==storageBucket || offset!==storageOffset) {storageLoading=false;void loadStorage();return;}
+    if(!section.isConnected) return;
+    storageData=page;
+    const policy=groups.find(group=>group.bucket===storageBucket)?.policy;
+    const form=section.querySelector('[data-form=retention]');form.hidden=storageSource!=='records' || !policy;
+    if(policy) {form.elements.maxEntries.value=policy.maxEntries;form.elements.ttlDays.value=policy.ttlDays;form.elements.ttlDays.disabled=policy.manualExpiry;}
+    section.querySelector('[data-storage-rows]').innerHTML=page.rows.map(row=>`<tr><td><input type="checkbox" data-storage-id="${escape(row.id)}" aria-label="${escape(row.id)}" ${selectedStorage.has(row.id)?'checked':''}></td>
+      <td><code>${escape(row.id)}</code><div data-no-translate>${escape(row.label)}</div>${row.status?`<small>${escape(row.status)}</small>`:''}${row.pinned?'<small>自动清理保护</small>':''}</td><td>${mb(row.bytes)}</td><td>${when(row.at)}</td></tr>`).join('');
+    section.querySelector('[data-action=storage-prev]').disabled=storageOffset===0;
+    section.querySelector('[data-action=storage-next]').disabled=page.next===null;
+    displayLanguage(section);
+  } catch(error) {const notice=content.querySelector('[data-storage-notice]');if(notice) notice.textContent=error.message;}
+  finally {storageLoading=false;}
+}
 function activity() {
   const intake=state.intake.map(item=>`<li><time>${when(item.at)}</time><div>${escape(item.repo+'#'+item.number+' · '+item.label+' · '+item.reason)}${item.actor?' · @'+escape(item.actor):''}</div></li>`).join('');
   const incidents=state.maintenance.map(item=>`<li><time>${when(item.at)}</time><div>${escape(item.text)}${item.detail?'<p>'+escape(item.detail)+'</p>':''}</div></li>`).join('');
@@ -695,7 +748,7 @@ function activity() {
     <section class="panel"><div class="panel-heading"><h2>未入队触发</h2></div><ol class="timeline">${intake || '<li>暂无被拦下的触发</li>'}</ol></section>
     <section class="panel"><div class="panel-heading"><h2>最近事件</h2></div><ol class="timeline">
     ${state.activity.map(item => `<li><time datetime="${escape(item.at)}">${when(item.at)}</time>
-      <div>${escape(item.text)}${item.pr ? ' · '+action(item.pr,'detail',item.pr,'ghost'):''}</div></li>`).join('') || '<li>暂无活动</li>'}</ol></section>
+      <div>${escape(item.text)}${item.count>1?' · ×'+escape(item.count)+' · '+when(item.lastAt):''}${item.pr ? ' · '+action(item.pr,'detail',item.pr,'ghost'):''}</div></li>`).join('') || '<li>暂无活动</li>'}</ol></section>
     <section class="panel"><div class="panel-heading"><h2>反馈记录</h2></div><ol class="timeline">
     ${state.feedback.map(item => `<li><time datetime="${escape(item.at)}">${when(item.at)}</time><div>${{good:'语气合适',edit:'改法',discard:'略过'}[item.verdict]} · ${escape(item.pr)}
       ${github(item.commentUrl)?` · <a href="${github(item.commentUrl)}" target="_blank" rel="noreferrer">在 GitHub 查看 ↗</a>`:''}
@@ -1489,8 +1542,9 @@ function render() {
   searchRows.clear();
   trackedPRs=new Map(state.pullRequests.map(pr=>[pr.id,pr]));
   searchEvidence=new Map([...state.assigned.rows,...state.reviewDay.rows].map(row=>[row.id,row]));
-  content.innerHTML = ({queue,reviewDay:reviewDayPage,assigned:assignedPage,approvals:approvalsPage,author:authorPage,failedCI:ciIncidentsPage,codexChat:codexChatPage,identity:identityPage,projects:projectPage,profile,activity,updates:updatesPage,deployments:deploymentsPage,settings:settingsPage})[active]();
+  content.innerHTML = ({queue,reviewDay:reviewDayPage,assigned:assignedPage,approvals:approvalsPage,author:authorPage,failedCI:ciIncidentsPage,codexChat:codexChatPage,storage:storagePage,identity:identityPage,projects:projectPage,profile,activity,updates:updatesPage,deployments:deploymentsPage,settings:settingsPage})[active]();
   if (active==='codexChat') void loadCodexChat();
+  if (active==='storage') void loadStorage();
   applyRowSearch();
   display();
   renderedState=state;
@@ -1594,7 +1648,7 @@ async function loadPRContext(id,{offset=0,refreshCI=false}={}) {
       <p class="description">AI 会先读取日志并归因。有证据的 flaky CI 会重跑；自己的分支沿用验证后发布流程，其他人的 PR 只会尝试独立修复，不会向作者连续留言。</p>
     </form>`:''}
     ${data.review?`<h3>自己的 PR 审查 · ${when(data.review.at)}</h3><p class="description">结果仅保存在系统内。</p><p data-no-translate>${escape(data.review.reason)}</p><p data-no-translate>${escape(data.review.summary)}</p>${(data.review.comments || []).map(item=>`<p data-no-translate><code>${escape(item.path)}:${escape(item.line)}</code> · ${escape(item.body)}</p>`).join('')}`:''}
-    <h3>Activity 历史</h3><ol class="activity" data-pr-activity>${data.activity.map(item=>`<li><time>${when(item.at)}</time><span data-no-translate>${escape(item.text)}</span></li>`).join('')}</ol>
+    <h3>Activity 历史</h3><ol class="activity" data-pr-activity>${data.activity.map(item=>`<li><time>${when(item.at)}</time><span data-no-translate>${escape(item.text)}${item.count>1?' · ×'+escape(item.count)+' · '+when(item.lastAt):''}</span></li>`).join('')}</ol>
     ${data.activity.length?'':'<p class="description">暂无保留的活动记录。</p>'}
     ${data.next!==null?action('加载更早的活动','pr-activity-more',id,'ghost'):''}`;
   displayLanguage(section);
@@ -1689,6 +1743,28 @@ document.addEventListener('click', async event => {
   if (name==='language') { language=language==='en'?'zh':'en';persistPreference({language});display();return; }
   if (name==='project-edit') { editProject(id);return; }
   if (name==='ci-jira-config') { editCIJira();return; }
+  if(name==='open-storage') {
+    const buckets={queue:'pr',author:'own',approvals:'approval',activity:'activity',profile:'profile',identity:'identity',projects:'repositoryPolicy',failedCI:'ciOccurrence',reviewDay:'reviewDayBoard',assigned:'assignedPRs',codexChat:'codexChat'};
+    storageSource=active==='deployments'?'instances':active==='codexChat' && state.mode==='admin'?'admin_commands':'records';
+    storageBucket=buckets[active] || storageBucket;active='storage';storageOffset=0;selectedStorage.clear();render();return;
+  }
+  if(name?.startsWith('storage-')) {
+    if(name==='storage-select-page') for(const row of storageData?.rows || []) selectedStorage.add(row.id);
+    if(name==='storage-select-none') selectedStorage.clear();
+    if(name==='storage-prev') storageOffset=Math.max(0,storageOffset-50);
+    if(name==='storage-next' && storageData?.next!==null) storageOffset=storageData.next;
+    try {
+      if(name==='storage-sweep') await request('storage-sweep-records',{});
+      if(name==='storage-delete-selected') {
+        if(!selectedStorage.size) {toast('请先选择记录');return;}
+        if(!confirmUI('删除所选数据库记录？此操作不可恢复。PR 会先暂停；删除配置会暂停全部自动跟进并恢复对应默认值；清除去重记录可能重新处理旧通知。')) return;
+        const result=await request(storageSource==='records'?'storage-delete-records':'storage-delete',{collection:storageSource,bucket:storageBucket,ids:[...selectedStorage]});
+        selectedStorage.clear();toast('已删除 '+result.deleted+' 条'+(result.blocked?'，运行中或已不存在的记录未删除':''));
+      }
+      await loadStorage();
+    } catch(error) {toast(error.message);}
+    return;
+  }
   if (name==='codex-task-cancel') {await request('codex-chat-cancel',{id});await loadCodexChat();return;}
   if (name==='codex-chat-refresh') {void loadCodexChat();return;}
   if (name==='close') { drawer.close(); return; }
@@ -2138,11 +2214,25 @@ content.addEventListener('input',event=>{
   if (event.target.name==='context') chatContext=event.target.checked;
   chatRequestId=undefined;
 });
+content.addEventListener('change',event=>{
+  if(event.target.matches('[data-storage-id]')) {if(event.target.checked) selectedStorage.add(event.target.dataset.storageId);else selectedStorage.delete(event.target.dataset.storageId);}
+  if(event.target.matches('[data-storage-source]')) {
+    const value=event.target.value;storageSource=value.startsWith('records:')?'records':value;
+    if(storageSource==='records') storageBucket=value.slice(8);
+    storageOffset=0;selectedStorage.clear();const rows=content.querySelector('[data-storage-rows]');if(rows) rows.innerHTML='';void loadStorage();
+  }
+});
 document.addEventListener('submit',async event => {
   const form = event.target;
   if (!form.dataset.form) return;
   event.preventDefault();
   const button = event.submitter || form.querySelector('button[type=submit]') || form.querySelector('button');
+  if(form.dataset.form==='retention') {
+    button.disabled=true;
+    try {await request('retention-save',{bucket:storageBucket,maxEntries:Number(form.elements.maxEntries.value),ttlDays:Number(form.elements.ttlDays.value)});await loadStorage();toast('保留规则已保存');}
+    catch(error) {toast(error.message);}finally {button.disabled=false;}
+    return;
+  }
   if (form.dataset.form==='codex-chat') {
     if (chatSending) return;
     const text=form.elements.message.value,context=form.elements.context.checked;

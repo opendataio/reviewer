@@ -21,7 +21,7 @@ import { addedBinding, compareBuildkiteFailurePriority, concludeCI, ciSignals, m
 import { repositoryPolicy } from './repository-policy.mjs';
 import { publicReviewText } from './review-origin.mjs';
 import { runtime } from './local-config.mjs';
-import { get, list, put, record, log, settings, time, stateDir, trackingPaused } from './store.mjs';
+import { get, list, put, del,record, log, settings, time, stateDir, trackingPaused } from './store.mjs';
 import { status, repoQuery, activityFloor } from './review.mjs';
 import { projectAllowed, projectRepos, discoveryDays } from './projects.mjs';
 const run = promisify(execFile);
@@ -254,6 +254,7 @@ export async function pollAuthor(force = false) {
 
 export function pauseOwn(id,paused) {
   if (!get('own',id)) throw Error('找不到这个 PR');
+  if(!paused) del('trackingHold',id);
   set(id,{paused, checked:''});
   log(paused?'已暂停自己的 PR':'已恢复自己的 PR',id);
   if (!paused) void pollAuthor(true);

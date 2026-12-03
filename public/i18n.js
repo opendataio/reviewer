@@ -1,4 +1,11 @@
 const phrases = {
+  '数据管理':'Data management','清理数据':'Manage data','按 500 MB 预算监控整个集群，设置保留上限并清理记录。':'Monitor the whole cluster against a 500 MB budget, set retention limits, and remove records.',
+  '刷新容量':'Refresh usage','按保留规则清理':'Apply retention cleanup','数据类型':'Data type','最多保留条数':'Maximum entries',
+  'TTL（天，0 表示使用条数上限）':'TTL (days; 0 uses the entry limit)','保存保留规则':'Save retention policy','全选本页':'Select this page','删除所选记录':'Delete selected records',
+  '记录':'Record','大小':'Size','最近存储':'Last stored','自动清理保护':'Protected from automatic cleanup','上一页':'Previous page','下一页':'Next page',
+  '删除记录不停止服务，也不删除 Worker 本机文件。正在运行的任务请先取消或等待结束。':'Deleting records does not stop services or delete worker files. Cancel running tasks or wait for them to finish first.',
+  '所有记录受条数、大小和 TTL 限制。进行中的任务不自动删除；配置和去重记录达到上限后需手工清理。删除仍在跟进的 PR 数据会先暂停该 PR，缓存可能在后续同步重新生成。':'Records have entry, size, and TTL limits. Running tasks are protected. Persistent configuration and deduplication records require manual cleanup at their limits. Removing tracked PR data pauses that PR first; caches may return after a later sync.',
+
   '任务模型':'Task model',
 
   'Codex 任务':'Codex tasks','通过 MongoDB 把任务交给 Worker 的 Codex 执行，保存最近 20 条任务及结果。':'Send tasks through MongoDB for the worker’s Codex to execute. Keep the latest 20 tasks and results.',

@@ -1,0 +1,54 @@
+import {recordBytes} from './retention-policy.mjs';
+export function mongoRetention({database,commands,instances,control}) {
+  let cached,pending,growth=0;
+  async function metrics(force=false) {
+    if(!force && cached && Date.now()-Date.parse(cached.checkedAt)<30000) return cached;
+    if(pending) return pending;
+    pending=(async()=>{
+      try {
+        let data,scope='cluster';
+        try {const stats=await database.command({atlasSize:1});data={usedBytes:Number(stats.atlasSize),dataBytes:Number(stats.totals?.dataSize || 0),indexBytes:Number(stats.totals?.indexSize || 0)};}
+        catch {const stats=await database.command({dbStats:1,scale:1});scope='database';data={usedBytes:Number(stats.dataSize)+Number(stats.indexSize),dataBytes:Number(stats.dataSize),indexBytes:Number(stats.indexSize)};}
+        if(!Number.isFinite(data.usedBytes)) throw Error('Unknown size');
+        growth=0;cached={available:true,...data,scope,budgetBytes:500000000,remainingBytes:Math.max(0,500000000-data.usedBytes),
+          ratio:data.usedBytes/500000000,checkedAt:new Date().toISOString()};
+      } catch {cached={...cached,available:false,error:'数据库容量统计暂不可用',checkedAt:new Date().toISOString(),budgetBytes:500000000};}
+      return cached;
+    })().finally(()=>{pending=undefined;});
+    return pending;
+  }
+  const limited=message=>Object.assign(Error(message),{code:'REVIEWER_RETENTION_LIMIT'});
+  async function admit(bytes,{document=true}={}) {
+    if(document && bytes>recordBytes) throw limited('单条数据库指令超过 512 KiB 上限');
+    const usage=await metrics();
+    if(usage.available && usage.usedBytes+growth+bytes>=usage.budgetBytes*.95) throw limited('MongoDB 已达到 500 MB 预算的 95%，请先在数据管理中清理');
+  }
+  async function sweep() {
+    const old=await commands.find({action:{$ne:'codex-chat-run'},status:{$in:['done','failed','interrupted','cancelled']}},{projection:{_id:1}}).sort({createdAt:-1,_id:-1}).skip(100).toArray();
+    if(old.length) await commands.deleteMany({_id:{$in:old.map(row=>row._id)},status:{$ne:'running'}});
+    await instances.deleteMany({$expr:{$lt:['$lastHeartbeat',{$subtract:['$$NOW',2*86400000]}]}});
+    const stale=await instances.find({},{projection:{_id:1,lastHeartbeat:1}}).sort({lastHeartbeat:-1,_id:-1}).skip(100).toArray();
+    if(stale.length) await instances.deleteMany({_id:{$in:stale.map(row=>row._id)},$expr:{$lt:['$lastHeartbeat',{$subtract:['$$NOW',20000]}]}});
+  }
+  const collection=name=>({admin_commands:commands,instances,runtime:control})[name];
+  async function list({collection:name,offset=0}) {
+    const source=collection(name);
+    if(!source || !Number.isSafeInteger(offset) || offset<0) throw Error('数据类型或页码无效');
+    const rows=await source.find().sort({_id:1}).skip(offset).limit(51).toArray();
+    return {rows:rows.slice(0,50).map(row=>({id:row._id,label:String(row.input?.text || row.action || row.machine || row._id).slice(0,180),
+      bytes:Buffer.byteLength(JSON.stringify(row)),status:row.status,at:row.createdAt || row.lastHeartbeat || row.seenAt})),next:rows.length>50?offset+50:null};
+  }
+  async function remove({collection:name,ids}) {
+    const source=collection(name);
+    if(!source || !Array.isArray(ids) || !ids.length || ids.length>100 || ids.some(id=>typeof id!=='string')) throw Error('请选择 1–100 条记录');
+    const result=await source.deleteMany({_id:{$in:ids},...(name==='admin_commands'?{status:{$ne:'running'}}:{})});
+    cached=undefined;
+    return {deleted:result.deletedCount,blocked:ids.length-result.deletedCount};
+  }
+  async function summary(force=false) {
+    const collections=await Promise.all(['admin_commands','instances','runtime'].map(async name=>({collection:name,count:await collection(name).countDocuments(),
+      maxEntries:name==='runtime'?1:name==='instances'?100:230,ttlDays:name==='runtime'?0:name==='instances'?2:7})));
+    return {usage:await metrics(force),collections};
+  }
+  return {metrics,admit,sweep,list,remove,summary,noteWrite:delta=>{growth=Math.max(0,growth+delta);}};
+}

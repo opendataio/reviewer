@@ -1,3 +1,4 @@
+import {policyFor,validPolicy,pruneIDs,pinned,valueTime,recordBytes,totalRecordBytes,totalRecords,maxBuckets,transientActivity,activityFingerprint} from './retention-policy.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -23,11 +24,17 @@ const db = new DatabaseSync(mongo ? ':memory:' : stateDir + '/' + sqliteFile);
 if (!mongo) db.exec('PRAGMA journal_mode = WAL');
 db.exec(`
 CREATE TABLE IF NOT EXISTS records (bucket TEXT, id TEXT, value TEXT NOT NULL, PRIMARY KEY (bucket, id));`);
+db.exec(`PRAGMA foreign_keys=ON;
+CREATE TABLE IF NOT EXISTS record_retention (bucket TEXT,id TEXT,storedAt INTEGER NOT NULL,
+PRIMARY KEY(bucket,id),FOREIGN KEY(bucket,id) REFERENCES records(bucket,id) ON DELETE CASCADE);`);
+db.prepare('DELETE FROM record_retention WHERE NOT EXISTS (SELECT 1 FROM records r WHERE r.bucket=record_retention.bucket AND r.id=record_retention.id)').run();
+db.prepare('INSERT OR IGNORE INTO record_retention SELECT bucket,id,? FROM records').run(new Date().getTime());
+const saveTime=db.prepare('INSERT INTO record_retention VALUES (?,?,?) ON CONFLICT(bucket,id) DO UPDATE SET storedAt=excluded.storedAt');
 let mongoTarget;
 let adminRuntime;
-const insert = db.prepare('INSERT INTO records (rowid, bucket, id, value) VALUES (?, ?, ?, ?)');
+const insert = db.prepare('INSERT INTO records (rowid,bucket,id,value) VALUES (?,?,?,?)');
 function loadRecords(records) {
-  for (const {sequence, bucket, id, value} of records) insert.run(sequence, bucket, id, value);
+  for (const {sequence,bucket,id,value,storedAt} of records) {insert.run(sequence,bucket,id,value);saveTime.run(bucket,id,Number.isFinite(Number(storedAt)) && Number(storedAt)>0?Number(storedAt):new Date().getTime());}
 }
 if (mongo) {
   const {records, target, hosts, runtime} = mongo.load();
@@ -60,10 +67,12 @@ export async function refreshAdminStorage() {
 }
 const getRow = db.prepare('SELECT value FROM records WHERE bucket = ? AND id = ?');
 const rows = db.prepare('SELECT value FROM records WHERE bucket = ? ORDER BY rowid DESC');
-const saveRow = db.prepare(`INSERT INTO records VALUES (?, ?, ?)
-  ON CONFLICT(bucket,id) DO UPDATE SET value=excluded.value RETURNING bucket, id, value, rowid AS sequence`);
+const saveRow = db.prepare(`INSERT INTO records (bucket,id,value) VALUES (?,?,?)
+  ON CONFLICT(bucket,id) DO UPDATE SET value=excluded.value RETURNING bucket,id,value,rowid AS sequence`);
 const removeRow = db.prepare('DELETE FROM records WHERE bucket = ? AND id = ?');
 let pending;
+let dirty=new Set();
+let enforcing=false;
 let storageError;
 export const storageFailure = () => storageError ?? mongo?.failure();
 function checkStorage() {
@@ -78,15 +87,20 @@ export const list = bucket => {
   checkStorage();
   return rows.all(bucket).map(row => JSON.parse(row.value));
 };
-export const put = (bucket, id, value) => {
+export const put = (bucket,id,value)=>{
+  if(Buffer.byteLength(String(bucket))>80 || Buffer.byteLength(String(id))>4096) throw Error('记录类型或编号超过存储上限');
+  if(['own','pr'].includes(bucket) && get('trackingHold',id)?.paused) value={...value,paused:true};
   const row=bucket==='config' && id==='settings'
     ? Object.fromEntries(Object.entries(value).filter(([key,entry])=>!isDeepStrictEqual(entry,localConfig.defaults[key])))
     : value;
+  if (Buffer.byteLength(JSON.stringify(row))>recordBytes) throw Error('单条数据超过 512 KiB 存储上限，请缩减输出或记录');
   const write = () => {
-    const saved = saveRow.get(bucket, id, JSON.stringify(row));
-    pending?.push({record:saved});
+    dirty.add(bucket);
+    const saved=saveRow.get(bucket,id,JSON.stringify(row)),storedAt=new Date().getTime();
+    saveTime.run(bucket,id,storedAt);
+    pending?.push({record:{...saved,storedAt}});
   };
-  if (mongo && !pending) transaction(write);
+  if (!db.isTransaction) transaction(write);
   else write();
   return value;
 };
@@ -102,10 +116,12 @@ export function transaction(write) {
   if (adminMode) throw Error('Administrator mode submits changes to the execution service');
   checkStorage();
   db.exec('BEGIN IMMEDIATE');
+  dirty=new Set();
   if (mongo) pending = [];
   let committingMongo = false;
   try {
     const result=write();
+    enforceRetention();
     if (pending?.length) {
       committingMongo = true;
       mongo.commit(pending);
@@ -113,7 +129,7 @@ export function transaction(write) {
     db.exec('COMMIT');
     return result;
   } catch (error) {
-    if (committingMongo)
+    if (committingMongo && error.code!=='REVIEWER_RETENTION_LIMIT')
       storageError = mongo.failure() ?? Object.assign(Error('MongoDB state could not be confirmed. Reconnecting automatically.'),{code:'REVIEWER_STORAGE_UNAVAILABLE'});
     if (db.isTransaction) db.exec('ROLLBACK');
     throw storageError ?? error;
@@ -129,15 +145,106 @@ export function record(bucket, fields) {
 }
 export function log(text, pr) {
   const write=()=>{
-    const entry=record('activity',{text,pr});
-    if (pr) put('prActivity',entry.id,entry);
-    if (!get('config','pr-activity-archived')) {
-      for (const old of list('activity')) if (old.pr) put('prActivity',old.id,old);
-      put('config','pr-activity-archived',{at:time()});
+    const now=time(),fingerprint=transientActivity(text)?activityFingerprint(text,pr):null;
+    const previous=fingerprint?list('activity').find(row=>row.fingerprint===fingerprint && Date.now()-Date.parse(row.lastAt || row.at)<30*60000):null;
+    if(previous) {
+      const entry={...previous,lastAt:now,count:(previous.count || 1)+1};
+      put('activity',entry.id,entry);
+      if(pr) put('prActivity',entry.id,entry);
+      return;
     }
-    for (const old of list('activity').slice(149)) del('activity',old.id);
+    const entry=record('activity',{text,pr,...(fingerprint?{fingerprint,count:1,lastAt:now}:{})});
+    if(pr) put('prActivity',entry.id,entry);
+    if(!get('config','pr-activity-archived')) {
+      for(const old of list('activity')) if(old.pr) put('prActivity',old.id,old);
+      put('config','pr-activity-archived',{at:now});
+    }
+    for(const old of list('activity').slice(149)) del('activity',old.id);
   };
-  if (db.isTransaction) write(); else transaction(write);
+  if(db.isTransaction) write();else transaction(write);
+}
+const allRows=()=>db.prepare('SELECT r.bucket,r.id,r.value,m.storedAt,r.rowid AS sequence FROM records r LEFT JOIN record_retention m USING(bucket,id) ORDER BY m.storedAt DESC,r.rowid DESC').all()
+  .map(row=>({...row,raw:row.value,value:JSON.parse(row.value)}));
+function enforceRetention(all=false) {
+  if(enforcing) return;
+  enforcing=true;
+  try {
+    const overrides=get('config','retention')?.policies || {};
+    const buckets=db.prepare('SELECT DISTINCT bucket FROM records').all().map(row=>row.bucket);
+    if(buckets.length>maxBuckets) throw Error('数据类型数量已达存储上限，请先清理');
+    for(const bucket of all?buckets:[...dirty]) {
+      const entries=db.prepare('SELECT r.id,r.value,m.storedAt,r.rowid AS sequence FROM records r LEFT JOIN record_retention m USING(bucket,id) WHERE r.bucket=? ORDER BY m.storedAt DESC,r.rowid DESC').all(bucket)
+        .map(row=>({...row,value:JSON.parse(row.value)}));
+      for(const key of pruneIDs(bucket,entries,policyFor(bucket,overrides))) del(bucket,key);
+      const count=db.prepare('SELECT COUNT(*) AS n FROM records WHERE bucket=?').get(bucket).n;
+      if(count>policyFor(bucket,overrides).maxEntries) throw Error('数据类型 '+bucket+' 已达保留上限；进行中的任务和持久配置不会被自动删除，请手工清理或调整上限');
+    }
+    let usage=db.prepare('SELECT COUNT(*) AS n,COALESCE(SUM(length(CAST(value AS BLOB))+length(CAST(id AS BLOB))+length(CAST(bucket AS BLOB))),0) AS bytes FROM records').get();
+    if(usage.n>totalRecords || usage.bytes>totalRecordBytes) {
+      for(const row of allRows().reverse()) {
+        if(pinned(row.bucket,row.value)) continue;
+        del(row.bucket,row.id);usage.n--;usage.bytes-=Buffer.byteLength(row.raw)+Buffer.byteLength(row.id)+Buffer.byteLength(row.bucket);
+        if(usage.n<=totalRecords && usage.bytes<=totalRecordBytes) break;
+      }
+      if(usage.n>totalRecords || usage.bytes>totalRecordBytes) throw Error('Reviewer 数据已达 64 MiB / 10000 条上限，请在数据管理中清理');
+    }
+  } finally {enforcing=false;}
+}
+export function sweepRetention() {return transaction(()=>{
+  if(!get('config','activity-compacted-v1')) {
+    const data=[...new Map([...list('activity'),...list('prActivity')].map(row=>[row.id,row])).values()];
+    const globals=new Set(list('activity').map(row=>row.id)),groups=new Map();
+    for(const row of data.filter(row=>transientActivity(row.text || ''))) {
+      const key=activityFingerprint(row.text,row.pr)+'|'+Math.floor(Date.parse(row.lastAt || row.at)/(30*60000));
+      const rows=groups.get(key) || [];rows.push(row);groups.set(key,rows);
+    }
+    for(const rows of groups.values()) {
+      rows.sort((a,b)=>String(b.lastAt || b.at).localeCompare(String(a.lastAt || a.at)));
+      const base=rows[0],entry={...base,fingerprint:activityFingerprint(base.text,base.pr),count:rows.reduce((n,row)=>n+(row.count || 1),0),lastAt:base.lastAt || base.at};
+      const global=rows.some(row=>globals.has(row.id));
+      for(const row of rows.slice(1)) {del('activity',row.id);del('prActivity',row.id);}
+      if(global) put('activity',base.id,entry);
+      if(base.pr) put('prActivity',base.id,entry);
+    }
+    put('config','activity-compacted-v1',{at:time()});
+  }
+  enforceRetention(true);
+});}
+export function storageRecords(input={}) {
+  const overrides=get('config','retention')?.policies || {};
+  const groups=db.prepare('SELECT bucket,COUNT(*) AS count,SUM(length(CAST(value AS BLOB))+length(CAST(id AS BLOB))+length(CAST(bucket AS BLOB))) AS bytes FROM records GROUP BY bucket ORDER BY bucket').all();
+  const selected=input.bucket || groups[0]?.bucket;
+  const offset=Number(input.offset || 0);
+  if(!Number.isSafeInteger(offset) || offset<0) throw Error('页码无效');
+  const rows=selected?db.prepare('SELECT r.id,r.value,m.storedAt FROM records r LEFT JOIN record_retention m USING(bucket,id) WHERE r.bucket=? ORDER BY m.storedAt DESC,r.rowid DESC LIMIT 51 OFFSET ?').all(selected,offset):[];
+  return {buckets:groups.map(row=>({...row,policy:policyFor(row.bucket,overrides)})),bucket:selected,
+    rows:rows.slice(0,50).map(row=>{const value=JSON.parse(row.value) || {};return {id:row.id,bytes:Buffer.byteLength(row.value),at:row.storedAt || valueTime(value),
+      label:String(value.title || value.text || value.repo || value.name || row.id).slice(0,180),pinned:pinned(selected,value)};}),next:rows.length>50?offset+50:null};
+}
+
+export function saveRetention(input) {
+  const {bucket,...policy}=validPolicy(input);
+  if(policyFor(bucket).manualExpiry && policy.ttlDays) throw Error('配置、暂停标记与去重记录使用条数上限，需手工删除，不能按 TTL 自动遗忘');
+  const previous=get('config','retention') || {};
+  return transaction(()=>{put('config','retention',{...previous,policies:{...previous.policies,[bucket]:policy}});enforceRetention(true);});
+}
+export function deleteStorageRecords(input,{busy=[]}={}) {
+  if(!Array.isArray(input.ids) || !input.ids.length || input.ids.length>100 || typeof input.bucket!=='string') throw Error('请选择 1–100 条记录');
+  const items=[...new Set(input.ids)].map(id=>{const stored=getRow.get(input.bucket,id);return {id,value:stored?JSON.parse(stored.value):null,exists:Boolean(stored)};}).filter(row=>row.exists);
+  if(items.some(row=>busy.some(id=>row.id===id || row.value?.pr===id))) throw Error('所选记录对应的任务正在执行，请先等待或取消任务');
+  return transaction(()=>{
+    for(const row of items) {
+      if(/^[\w.-]+\/[\w.-]+#\d+$/.test(row.id)) {
+        put('trackingHold',row.id,{id:row.id,paused:true,at:time()});
+        for(const bucket of ['own','pr']) {const pr=get(bucket,row.id);if(pr) put(bucket,row.id,{...pr,paused:true});}
+      }
+      del(input.bucket,row.id);
+      if(input.bucket==='activity') del('prActivity',row.id);
+      if(input.bucket==='prActivity') del('activity',row.id);
+    }
+    if(input.bucket==='config') put('config','trackingPaused',{paused:true,at:time()});
+    return {deleted:items.length};
+  });
 }
 
 export const settings=()=>{
@@ -151,7 +258,7 @@ export const settings=()=>{
 };
 export const trackingPaused = () => get('config','trackingPaused')?.paused===true;
 export const prTrackingPaused = id => typeof id==='string' &&
-  (get('pr',id)?.paused===true || get('own',id)?.paused===true);
+  (get('trackingHold',id)?.paused===true || get('pr',id)?.paused===true || get('own',id)?.paused===true);
 if (!adminMode && !get('config', 'settings')) {
   transaction(() => {
     if (!get('config','settings')) {

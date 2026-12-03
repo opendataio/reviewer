@@ -25,13 +25,14 @@
     <button data-tab="activity"><span aria-hidden="true">◷</span> 活动记录</button>
     <button data-tab="updates"><span aria-hidden="true">↻</span> 更新记录</button>
     <button data-tab="deployments"><span aria-hidden="true">▣</span> 部署实例 <b id="deployment-count"></b></button>
+    <button data-tab="storage"><span aria-hidden="true">▥</span> 数据管理</button>
     <button data-tab="settings"><span aria-hidden="true">⚙</span> 连接与设置</button>
   </nav>
   <footer class="sidebar-footer"><span></span><div>本机服务<small id="sidebar-account">正在连接 GitHub</small></div></footer>
 </aside>
 <main>
   <header class="top"><div class="breadcrumb">工作台 <span>/</span> <strong id="breadcrumb">PR 队列</strong></div><div class="top-actions"><button class="button icon-toggle" type="button" data-action="theme" aria-label="切换深色主题">◐</button>
-    <button class="button icon-toggle" type="button" data-action="language" data-no-translate aria-label="切换英文">EN</button><span class="mode"  id="mode">草稿模式</span><button class="button" data-action="sync">立即同步</button>
+    <button class="button icon-toggle" type="button" data-action="language" data-no-translate aria-label="切换英文">EN</button><span class="mode"  id="mode">草稿模式</span><button class="button" data-action="open-storage">清理数据</button><button class="button" data-action="sync">立即同步</button>
     <button class="button" id="tracking-toggle" data-action="tracking-toggle" data-no-translate hidden></button></div></header>
   <p class="connection-status notice" id="connection-status" role="status" hidden>连接本机 Reviewer 失败，当前数据可能已过时。正在重试。</p>
   <div class="workspace-meta">

@@ -315,3 +315,9 @@ th[aria-sort] .column-sort span { opacity:1; }
 .codex-chat-message header { display:flex; flex-wrap:wrap; align-items:center; gap:10px; color:var(--muted); }
 .codex-chat-message pre { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; line-height:1.65; margin:8px 0 16px; }
 .codex-chat-message h3 { margin:12px 0 0; font-size:13px; color:var(--muted); }
+
+.storage-manager { padding:18px; }
+.storage-manager progress { width:100%; height:16px; accent-color:#3b816b; }
+.storage-manager label { display:block; margin:12px 0; }
+.storage-manager td { overflow-wrap:anywhere; max-width:480px; }
+.storage-manager input[type=checkbox] { width:auto; }

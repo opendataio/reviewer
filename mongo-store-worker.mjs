@@ -1,3 +1,4 @@
+import {mongoRetention} from './mongo-retention.mjs';
 import { instanceOfflineAfter, instanceRetention, instanceCleanupIDs } from './instance-policy.mjs';
 import { workerData } from 'node:worker_threads';
 import { randomUUID } from 'node:crypto';
@@ -9,12 +10,15 @@ let commands;
 let control;
 let instances;
 let revision=randomUUID();
+let retention;
+let recordSizes=new Map();
 
 async function readRecords() {
-  const snapshot = await records.find({}, {projection:{_id:0, bucket:1, id:1, value:1, sequence:1}}).toArray();
+  const snapshot = await records.find({}, {projection:{_id:0, bucket:1, id:1, value:1,storedAt:1, sequence:1}}).toArray();
   if (snapshot.some(row => typeof row.bucket !== 'string' || typeof row.id !== 'string' ||
       typeof row.value !== 'string' || !Number.isSafeInteger(row.sequence) || row.sequence < 1))
     throw Error('Invalid Reviewer record format');
+  recordSizes=new Map(snapshot.map(row=>[JSON.stringify([row.bucket,row.id]),Buffer.byteLength(row.value)]));
   return snapshot;
 }
 
@@ -29,7 +33,9 @@ async function load() {
   commands=database.collection('admin_commands');
   control=database.collection('runtime');
   instances=database.collection('instances');
+  retention=mongoRetention({database,commands,instances,control});
   if (!admin) {
+    await records.updateMany({storedAt:{$exists:false}},{$set:{storedAt:new Date().getTime()}});
     await records.createIndexes([
       {key:{bucket:1, id:1}, name:'bucket_1_id_1', unique:true},
       {key:{bucket:1, sequence:-1}, name:'bucket_1_sequence_-1'},
@@ -46,6 +52,13 @@ async function load() {
 }
 
 async function commit(changes) {
+  let delta=0;const sizes=new Map();
+  for(const change of changes) {
+    const row=change.record || change,key=JSON.stringify([row.bucket,row.id]);
+    const bytes=change.record?Buffer.byteLength(row.value):0;
+    delta+=bytes-(sizes.has(key)?sizes.get(key):recordSizes.get(key) || 0);sizes.set(key,bytes);
+  }
+  if(delta>0) await retention.admit(delta,{document:false});
   const operations = changes.map(({record, bucket, id}) => record
     ? {replaceOne:{filter:{bucket:record.bucket, id:record.id}, replacement:record, upsert:true}}
     : {deleteOne:{filter:{bucket, id}}});
@@ -54,7 +67,8 @@ async function commit(changes) {
     () => records.bulkWrite(operations, {session}),
     {timeoutMS:8000, writeConcern:{w:'majority'}},
   ));
-  revision=randomUUID();
+  for(const [key,bytes] of sizes) {if(bytes)recordSizes.set(key,bytes);else recordSizes.delete(key);}
+  retention.noteWrite(delta);revision=randomUUID();
   return {};
 }
 
@@ -63,8 +77,19 @@ async function trimChat() {
   if (old.length) await commands.deleteMany({_id:{$in:old.map(row=>row._id)},status:{$in:['done','failed','interrupted','cancelled']}});
 }
 async function controlRequest(action,input) {
+  if(action==='storage-summary') return retention.summary(input.force===true);
+  if(action==='storage-list') return retention.list(input);
+  if(action==='storage-delete') return retention.remove(input);
+  if(action==='storage-sweep') {await retention.sweep();return retention.metrics(true);}
   if (action==='instance-heartbeat') {
     const {id,...identity}=input;
+    if(Buffer.byteLength(JSON.stringify(identity))>8192) throw Error('实例信息超过上限');
+    if(!await instances.findOne({_id:id}) && await instances.countDocuments()>=100) {
+      await retention.sweep();
+      const oldest=await instances.findOne({$expr:{$lt:['$lastHeartbeat',{$subtract:['$$NOW',20000]}]}},{sort:{lastHeartbeat:1}});
+      if(oldest) await instances.deleteOne({_id:oldest._id,$expr:{$lt:['$lastHeartbeat',{$subtract:['$$NOW',20000]}]}});
+      if(await instances.countDocuments()>=100) return {};
+    }
     await instances.updateOne({_id:id},{$set:identity,$currentDate:{lastHeartbeat:true}},{upsert:true});
     return {};
   }
@@ -87,6 +112,7 @@ async function controlRequest(action,input) {
     if (existing && (existing.action!=='codex-chat-run' || existing.input?.text!==input.text || existing.input?.context!==input.context || existing.input?.mode!==input.mode || existing.input?.directory!==input.directory || existing.input?.timeoutMinutes!==input.timeoutMinutes || existing.input?.model!==input.model))
       throw Object.assign(Error('Chat request conflict'),{chatError:'请求编号已被使用'});
     if (!existing) {
+      await retention.admit(Buffer.byteLength(JSON.stringify(input)));
       if (await commands.countDocuments({action:'codex-chat-run',status:{$in:['pending','running']}})>=20)
         throw Object.assign(Error('Chat queue full'),{chatError:'对话队列已满，请等待已有请求完成'});
       try {
@@ -115,6 +141,7 @@ async function controlRequest(action,input) {
     return {cancelled:!row || row.status!=='running' || Boolean(row.cancelRequested)};
   }
   if (!admin && action==='chat-progress') {
+    if(Buffer.byteLength(JSON.stringify(input.progress))>256*1024) throw Error('任务输出超过上限');
     await commands.updateOne({_id:input.id,action:'codex-chat-run',status:'running'},{$set:{progress:input.progress}});
     return {};
   }
@@ -125,7 +152,12 @@ async function controlRequest(action,input) {
       return {runtime,records};
     }
     if (action==='enqueue') {
-      await commands.insertOne({...input,status:'pending',createdAt:new Date()});
+      await retention.sweep();
+      const cleanup=['storage-delete-records','retention-save','storage-sweep-records'].includes(input.action);
+      if(!cleanup) await retention.admit(Buffer.byteLength(JSON.stringify(input)));
+      if(cleanup && await commands.countDocuments({priority:true,status:'pending'})>=10) throw Error('清理指令队列已达 10 条上限，请等待执行器');
+      if(!cleanup && await commands.countDocuments({action:{$ne:'codex-chat-run'},status:{$in:['pending','running']}})>=100) throw Error('管理指令队列已达 100 条上限');
+      await commands.insertOne({...input,status:'pending',createdAt:new Date(),expiresAt:new Date(Date.now()+7*86400000)});
       return {};
     }
     if (action==='command-status') {
@@ -135,6 +167,7 @@ async function controlRequest(action,input) {
     }
   } else {
     if (action==='heartbeat') {
+      if(Buffer.byteLength(JSON.stringify(input))>512*1024) throw Error('运行状态超过上限');
       await control.updateOne({_id:'worker'},{$set:{...input,revision,seenAt:new Date()}},{upsert:true});
       await commands.updateMany({action:'codex-chat-run',status:'running',worker:{$ne:input.worker}},{$set:{status:'interrupted',error:'执行服务已重启，请手动重新发送'},$unset:{expiresAt:''}});
       await trimChat();
@@ -149,11 +182,13 @@ async function controlRequest(action,input) {
       return {command};
     }
     if (action==='finish') {
+      if(Buffer.byteLength(JSON.stringify(input))>512*1024) {input={id:input.id,worker:input.worker,error:'返回结果超过 512 KiB 上限，请缩小查询或输出'};}
       const chat=(await commands.findOne({_id:input.id},{projection:{action:1}}))?.action==='codex-chat-run';
       await commands.updateOne({_id:input.id,status:'running',worker:input.worker},
         {$set:{status:input.error?'failed':input.result?.status || 'done',error:input.error ?? null,result:input.result ?? null},
          $unset:chat?{expiresAt:''}:{input:''}});
       if (chat) await trimChat();
+      await retention.sweep();
       return {};
     }
   }
@@ -161,6 +196,7 @@ async function controlRequest(action,input) {
 }
 
 function messageFor(action, error) {
+  if(/上限|预算|请选择|页码无效/.test(error.message || '')) return error.message;
   if (['请求编号已被使用','对话队列已满，请等待已有请求完成'].includes(error.chatError)) return error.chatError;
   if (error.code === 'ERR_MODULE_NOT_FOUND') return 'Install the MongoDB driver with npm ci before using MongoDB storage.';
   if (action === 'commit') return 'MongoDB state write was not confirmed. Reconnecting automatically.';
@@ -177,7 +213,7 @@ port.on('message', async ({action, changes, signal, reply}) => {
     response = reply ? await controlRequest(action,changes) : action==='load' ? await load() : await commit(changes);
   } catch (error) {
     // Driver messages can contain connection details, so return only known diagnostics.
-    response = {error:messageFor(action, error)};
+    response = {error:messageFor(action,error),...(error.code==='REVIEWER_RETENTION_LIMIT'?{code:error.code}:{})};
   }
   if (reply) {
     reply.postMessage(response);

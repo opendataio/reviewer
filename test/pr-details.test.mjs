@@ -39,7 +39,7 @@ console.log(JSON.stringify({decision:'approve',reason:'The complete patch is con
       for(let i=0;i<180;i++) log('other-event-'+i,'example/project#43');
       assert.equal(list('activity').some(row=>row.pr===id),false);
       const page=prDetails({id});assert.equal(page.activity.length,50);assert.equal(page.next,50);
-      assert.equal(prDetails({id,offset:150}).activity.length,30);
+      assert.equal(prDetails({id,offset:50}).activity.length,50);
       assert.ok(page.activity.every(row=>row.pr===id));
       assert.throws(()=>prDetails({id:'../escape#42'}));
       let snapshot=await refreshPRChecks(id);

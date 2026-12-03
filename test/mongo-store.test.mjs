@@ -293,6 +293,24 @@ process.stdin.once('end',()=>{
     assert.deepEqual(adminState.config.repos,['example/project']);
     assert.ok(adminState.profile.some(item=>item.text==='Use a concise question.'));
     assert.ok((await stateAt(base)).profile.some(item=>item.text==='Use a concise question.'));
+    const usage=await adminRequest('storage-summary',{force:true}).then(response=>response.json());
+    assert.equal(usage.usage.available,true);assert.equal(usage.usage.budgetBytes,500000000);
+    assert.equal(usage.usage.scope,'database');
+    assert.ok(usage.records.buckets.every(row=>row.policy.maxEntries>0));
+    const rulesPage=await adminRequest('storage-list',{collection:'records',bucket:'profile'}).then(response=>response.json());
+    assert.ok(rulesPage.rows.length>0);
+    await completed(await submit('retention-save',{bucket:'feedback',maxEntries:100,ttlDays:14}));
+    assert.equal(JSON.parse((await records.findOne({bucket:'config',id:'retention'})).value).policies.feedback.maxEntries,100);
+    const commandsPage=await adminRequest('storage-list',{collection:'admin_commands'}).then(response=>response.json());
+    assert.ok(commandsPage.rows.some(row=>row.id===chatId));
+    const removedChat=await adminRequest('storage-delete',{collection:'admin_commands',ids:[chatId]}).then(response=>response.json());
+    assert.equal(removedChat.deleted,1);assert.equal(await commands.countDocuments({_id:chatId}),0);
+    await completed(await submit('rule-save',{category:'Style',text:'Storage cleanup fixture'}));
+    const cleanupRules=await adminRequest('storage-list',{collection:'records',bucket:'profile'}).then(response=>response.json());
+    const cleanupRule=cleanupRules.rows.find(row=>row.label==='Storage cleanup fixture');assert.ok(cleanupRule);
+    await completed(await submit('storage-delete-records',{bucket:'profile',ids:[cleanupRule.id]}));
+    assert.equal(await records.countDocuments({bucket:'profile',id:cleanupRule.id}),0);
+
     await commands.insertMany(Array.from({length:25},(_,i)=>({_id:'chat-history-'+i,action:'codex-chat-run',status:'done',priority:false,
       createdAt:new Date(Date.now()+i),input:{text:'history-'+i,context:true},result:{reply:'answer-'+i}})));
     await until(async()=>await commands.countDocuments({action:'codex-chat-run'})===20);
@@ -309,6 +327,9 @@ process.stdin.once('end',()=>{
     assert.equal((await stateAt(base)).config.dailyLimit,6);
     assert.equal((await stateAt(adminBase)).config.dailyLimit,6);
     assert.equal((await commands.findOne({_id:longTask})).status,'running','Control lane must finish while the task is still running');
+    const protectedTask=await adminRequest('storage-delete',{collection:'admin_commands',ids:[longTask]}).then(response=>response.json());
+    assert.equal(protectedTask.deleted,0);assert.equal(protectedTask.blocked,1);
+
     const pendingTask='33333333-3333-3333-3333-333333333333';
     await adminRequest('codex-chat-send',{id:pendingTask,text:'must not execute',context:false,mode:'task'});
     await adminRequest('codex-chat-cancel',{id:pendingTask});

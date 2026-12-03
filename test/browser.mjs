@@ -664,6 +664,35 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   await evaluate("document.querySelector('[data-action=codex-task-cancel]').click()");
   await until(()=>evaluate("document.querySelector('[data-chat-id] .chip').textContent==='Cancelled'"));
 
+
+  await evaluate(`(() => {
+    const previous=window.fetch;window.storageCalls=[];window.fixtureData=[{id:'row-1',label:'GitHub 请求失败 × 100',bytes:200,at:'2026-12-03T00:00:00Z'}];
+    window.confirm=()=>true;
+    window.fetch=async (url,options)=>{
+      if(url==='/api/storage-summary') return Response.json({usage:{available:true,usedBytes:151000000,budgetBytes:500000000,remainingBytes:349000000,ratio:.302,scope:'cluster'},collections:[{collection:'admin_commands',count:1,maxEntries:230}],records:{buckets:[{bucket:'activity',count:window.fixtureData.length,bytes:200,policy:{maxEntries:150,ttlDays:14}}]}});
+      if(url==='/api/storage-list') {window.storageCalls.push({url,input:JSON.parse(options.body)});return Response.json({rows:window.fixtureData,next:null});}
+      if(url==='/api/retention-save') {window.savedRetention=JSON.parse(options.body);return Response.json({ok:true});}
+      if(url==='/api/storage-delete-records') {window.deletedData=JSON.parse(options.body);window.fixtureData=[];return Response.json({deleted:1});}
+      return previous(url,options);
+    };
+    document.querySelector('[data-action=open-storage]').click();
+  })()`);
+  await until(()=>evaluate("document.querySelector('[data-storage-rows]')?.textContent.includes('row-1')"));
+  await evaluate("document.querySelector('[data-storage-source]').value='records:activity';document.querySelector('[data-storage-source]').dispatchEvent(new Event('change',{bubbles:true}))");
+  await until(()=>evaluate("window.storageCalls.at(-1)?.input.collection==='records' && Boolean(document.querySelector('[data-storage-id]'))"));
+  assert.equal(await evaluate("document.querySelector('h1').textContent"),'Data management');
+  assert.match(await evaluate("document.querySelector('[data-storage-usage]').textContent"),/151.00 MB.*500.00 MB/);
+  assert.equal(await evaluate("document.querySelector('[data-form=retention] input[name=maxEntries]').value"),'150');
+  await evaluate("document.querySelector('[data-form=retention] input[name=maxEntries]').value='100';document.querySelector('[data-form=retention]').requestSubmit()");
+  await until(()=>evaluate("Boolean(window.savedRetention)"));
+  assert.deepEqual(await evaluate('window.savedRetention'),{bucket:'activity',maxEntries:100,ttlDays:14});
+  await evaluate("document.querySelector('[data-action=storage-select-page]').click()");
+  await until(()=>evaluate("document.querySelector('[data-storage-id]')?.checked"));
+  await evaluate("document.querySelector('[data-action=storage-delete-selected]').click()");
+  await until(()=>evaluate("Boolean(window.deletedData)"));
+  assert.deepEqual(await evaluate('window.deletedData.ids'),['row-1']);
+  await until(()=>evaluate("document.querySelectorAll('[data-storage-id]').length===0"));
+  assert.equal(await evaluate("document.documentElement.scrollWidth<=innerWidth"),true);
   console.log('PASS: browser filters, PR evidence, review samples, retry queue, Slack request sources, configuration transfer, and update log');
 } finally {
   socket?.close();

@@ -29,6 +29,7 @@ export function openMongoStore(uri, admin) {
     if (Atomics.wait(signal, 0, 0, timeout) === 'timed-out')
       throw fail('MongoDB storage timed out. Reconnecting automatically.');
     const response = receiveMessageOnPort(port1)?.message;
+    if(response?.code==='REVIEWER_RETENTION_LIMIT') throw Object.assign(Error(response.error),{code:response.code});
     if (!response || response.error)
       throw fail(response?.error ?? 'MongoDB storage response was unavailable.');
     return response;
@@ -45,7 +46,7 @@ export function openMongoStore(uri, admin) {
         callback(value);
       }
       result.once('message',response=>response.error
-        ? finish(reject,Error(response.error)) : finish(resolve,response));
+        ? finish(reject,Object.assign(Error(response.error),{code:response.code})) : finish(resolve,response));
       port1.postMessage({action,changes:input,reply},[reply]);
     });
   }
