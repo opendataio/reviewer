@@ -1,6 +1,6 @@
 import {sameChatRequest} from './task-agents.mjs';
 import {mongoRetention} from './mongo-retention.mjs';
-import { instanceOfflineAfter, instanceRetention, instanceCleanupIDs } from './instance-policy.mjs';
+import { instanceOfflineAfter, instanceCleanupIDs } from './instance-policy.mjs';
 import { workerData } from 'node:worker_threads';
 import { randomUUID } from 'node:crypto';
 
@@ -34,13 +34,17 @@ async function load() {
   commands=database.collection('admin_commands');
   control=database.collection('runtime');
   instances=database.collection('instances');
-  retention=mongoRetention({database,commands,instances,control});
+  retention=mongoRetention({database,commands,instances,control,policies:async()=>{
+    const row=await records.findOne({bucket:'config',id:'retention'},{projection:{value:1}});
+    return row?JSON.parse(row.value).collections || {}:{};
+  }});
   if (!admin) {
     await records.updateMany({storedAt:{$exists:false}},{$set:{storedAt:new Date().getTime()}});
     await records.createIndexes([
       {key:{bucket:1, id:1}, name:'bucket_1_id_1', unique:true},
       {key:{bucket:1, sequence:-1}, name:'bucket_1_sequence_-1'},
     ]);
+    await commands.updateMany({status:{$in:['done','failed','interrupted','cancelled']},expiresAt:{$exists:true}},{$unset:{expiresAt:''}});
     await commands.createIndexes([
       {key:{status:1, priority:1, createdAt:1, _id:1}},
       {key:{expiresAt:1}, expireAfterSeconds:0},
@@ -85,11 +89,14 @@ async function controlRequest(action,input) {
   if (action==='instance-heartbeat') {
     const {id,...identity}=input;
     if(Buffer.byteLength(JSON.stringify(identity))>8192) throw Error('实例信息超过上限');
-    if(!await instances.findOne({_id:id}) && await instances.countDocuments()>=100) {
-      await retention.sweep();
-      const oldest=await instances.findOne({$expr:{$lt:['$lastHeartbeat',{$subtract:['$$NOW',20000]}]}},{sort:{lastHeartbeat:1}});
-      if(oldest) await instances.deleteOne({_id:oldest._id,$expr:{$lt:['$lastHeartbeat',{$subtract:['$$NOW',20000]}]}});
-      if(await instances.countDocuments()>=100) return {};
+    const policy=await retention.instancePolicy();
+    if(!await instances.findOne({_id:id}) && await instances.countDocuments()>=policy.maxEntries) {
+      await retention.sweepInstances(policy);
+      if (await instances.countDocuments()>=policy.maxEntries) {
+        const oldest=await instances.findOne({$expr:{$lt:['$lastHeartbeat',{$subtract:['$$NOW',instanceOfflineAfter]}]}},{sort:{lastHeartbeat:1}});
+        if(oldest) await instances.deleteOne({_id:oldest._id,$expr:{$lt:['$lastHeartbeat',{$subtract:['$$NOW',instanceOfflineAfter]}]}});
+        if(await instances.countDocuments()>=policy.maxEntries) return {};
+      }
     }
     await instances.updateOne({_id:id},{$set:identity,$currentDate:{lastHeartbeat:true}},{upsert:true});
     return {};
@@ -100,7 +107,7 @@ async function controlRequest(action,input) {
     return {deleted:result.deletedCount};
   }
   if (action==='list-instances') {
-    await instances.deleteMany({$expr:{$lt:['$lastHeartbeat',{$subtract:['$$NOW',instanceRetention]}]}});
+    await retention.sweepInstances(await retention.instancePolicy());
     const documents=await instances.aggregate([
       {$project:{_id:0,id:'$_id',machineId:1,machine:1,mode:1,port:1,version:1,pid:1,platform:1,
         startedAt:1,lastHeartbeat:1,online:{$gte:['$lastHeartbeat',{$subtract:['$$NOW',instanceOfflineAfter]}]}}},
@@ -186,8 +193,8 @@ async function controlRequest(action,input) {
       if(Buffer.byteLength(JSON.stringify(input))>512*1024) {input={id:input.id,worker:input.worker,error:'返回结果超过 512 KiB 上限，请缩小查询或输出'};}
       const chat=(await commands.findOne({_id:input.id},{projection:{action:1}}))?.action==='codex-chat-run';
       await commands.updateOne({_id:input.id,status:'running',worker:input.worker},
-        {$set:{status:input.error?'failed':input.result?.status || 'done',error:input.error ?? null,result:input.result ?? null},
-         $unset:chat?{expiresAt:''}:{input:''}});
+        {$set:{status:input.error?'failed':input.result?.status || 'done',error:input.error ?? null,result:input.result ?? null,finishedAt:new Date()},
+         $unset:chat?{expiresAt:''}:{input:'',expiresAt:''}});
       if (chat) await trimChat();
       await retention.sweep();
       return {};

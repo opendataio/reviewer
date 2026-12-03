@@ -1,4 +1,5 @@
 export const messages = {
+  "retentionCollectionInvalid": "Choose 1–100 entries and a retention period from 0 to 365 days.",
   "jobs.title": "Periodic jobs",
   "jobs.local": "This instance",
   "jobs.worker": "Shared worker",

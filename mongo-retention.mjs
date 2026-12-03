@@ -1,5 +1,5 @@
-import {recordBytes} from './retention-policy.mjs';
-export function mongoRetention({database,commands,instances,control}) {
+import {recordBytes,collectionPolicy,day} from './retention-policy.mjs';
+export function mongoRetention({database,commands,instances,control,policies=async()=>({})}) {
   let cached,pending,growth=0;
   async function metrics(force=false) {
     if(!force && cached && Date.now()-Date.parse(cached.checkedAt)<30000) return cached;
@@ -23,12 +23,25 @@ export function mongoRetention({database,commands,instances,control}) {
     const usage=await metrics();
     if(usage.available && usage.usedBytes+growth+bytes>=usage.budgetBytes*.95) throw limited('MongoDB 已达到 500 MB 预算的 95%，请先在数据管理中清理');
   }
+  const terminal={action:{$ne:'codex-chat-run'},status:{$in:['done','failed','interrupted','cancelled']}};
+  const offline={$expr:{$lt:['$lastHeartbeat',{$subtract:['$$NOW',20000]}]}};
+  async function instancePolicy() {return collectionPolicy('instances',await policies());}
+  async function sweepInstances(policy) {
+    if (policy.ttlDays) await instances.deleteMany({$expr:{$lt:['$lastHeartbeat',{$subtract:['$$NOW',policy.ttlDays*day]}]}});
+    const stale=await instances.find({},{projection:{_id:1}}).sort({lastHeartbeat:-1,_id:-1}).skip(policy.maxEntries).toArray();
+    if (stale.length) await instances.deleteMany({_id:{$in:stale.map(row=>row._id)},...offline});
+  }
   async function sweep() {
-    const old=await commands.find({action:{$ne:'codex-chat-run'},status:{$in:['done','failed','interrupted','cancelled']}},{projection:{_id:1}}).sort({createdAt:-1,_id:-1}).skip(100).toArray();
-    if(old.length) await commands.deleteMany({_id:{$in:old.map(row=>row._id)},status:{$ne:'running'}});
-    await instances.deleteMany({$expr:{$lt:['$lastHeartbeat',{$subtract:['$$NOW',2*86400000]}]}});
-    const stale=await instances.find({},{projection:{_id:1,lastHeartbeat:1}}).sort({lastHeartbeat:-1,_id:-1}).skip(100).toArray();
-    if(stale.length) await instances.deleteMany({_id:{$in:stale.map(row=>row._id)},$expr:{$lt:['$lastHeartbeat',{$subtract:['$$NOW',20000]}]}});
+    const overrides=await policies();
+    const policy=collectionPolicy('admin_commands',overrides);
+    if (policy.ttlDays) {
+      const cutoff=new Date(Date.now()-policy.ttlDays*day);
+      await commands.deleteMany({...terminal,$or:[{finishedAt:{$lt:cutoff}},
+        {finishedAt:{$exists:false},createdAt:{$lt:cutoff}}]});
+    }
+    const old=await commands.find(terminal,{projection:{_id:1}}).sort({createdAt:-1,_id:-1}).skip(policy.maxEntries).toArray();
+    if(old.length) await commands.deleteMany({_id:{$in:old.map(row=>row._id)},...terminal});
+    await sweepInstances(collectionPolicy('instances',overrides));
   }
   const collection=name=>({admin_commands:commands,instances,runtime:control})[name];
   async function list({collection:name,offset=0}) {
@@ -41,14 +54,19 @@ export function mongoRetention({database,commands,instances,control}) {
   async function remove({collection:name,ids}) {
     const source=collection(name);
     if(!source || !Array.isArray(ids) || !ids.length || ids.length>100 || ids.some(id=>typeof id!=='string')) throw Error('请选择 1–100 条记录');
-    const result=await source.deleteMany({_id:{$in:ids},...(name==='admin_commands'?{status:{$ne:'running'}}:{})});
+    const result=await source.deleteMany({_id:{$in:ids},...(name==='admin_commands'?{status:{$ne:'running'}}:name==='instances'?offline:
+      {$expr:{$lt:['$seenAt',{$subtract:['$$NOW',20000]}]}})});
     cached=undefined;
     return {deleted:result.deletedCount,blocked:ids.length-result.deletedCount};
   }
   async function summary(force=false) {
-    const collections=await Promise.all(['admin_commands','instances','runtime'].map(async name=>({collection:name,count:await collection(name).countDocuments(),
-      maxEntries:name==='runtime'?1:name==='instances'?100:230,ttlDays:name==='runtime'?0:name==='instances'?2:7})));
+    const overrides=await policies();
+    const collections=await Promise.all(['admin_commands','instances','runtime'].map(async name=>{
+      const policy=collectionPolicy(name,overrides);
+      return {collection:name,count:await collection(name).countDocuments(),maxEntries:name==='runtime'?1:policy.maxEntries,
+        ttlDays:policy?.ttlDays ?? 0,policy};
+    }));
     return {usage:await metrics(force),collections};
   }
-  return {metrics,admit,sweep,list,remove,summary,noteWrite:delta=>{growth=Math.max(0,growth+delta);}};
+  return {metrics,admit,sweep,sweepInstances,instancePolicy,list,remove,summary,noteWrite:delta=>{growth=Math.max(0,growth+delta);}};
 }

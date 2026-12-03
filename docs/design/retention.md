@@ -5,3 +5,6 @@ Every persisted record type and table has a finite default. Choose TTL, least re
 Active tasks and durable deduplication state need protection from eviction. Apply a finite cap and refuse further growth when removal would risk duplicate effects or lose active work. Explain how an operator can safely delete eligible records, including what can be rediscovered or requeued afterward.
 
 Account for data outside table rows, such as worktrees, logs, release archives, and in-memory caches. Specify the owning process and lifecycle at the point of introduction. Exercise default limits, config changes, existing records, partial failures and manual cleanup with disposable data.
+
+
+From **Data management**, configure the maximum entries and TTL for application record buckets, MongoDB administrator command history and offline instances. Administrator history defaults to 100 terminal commands and seven days. Offline instances default to 100 entries and two days. The live-instance cap protects admission. Pruning only removes offline instances. The runtime lease is a fixed singleton required by the command protocol. It may be cleared once stale. AI task history keeps the latest 20 entries, with pending and running queue limits enforced independently.

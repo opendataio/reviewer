@@ -314,6 +314,11 @@ process.stdin.once('end',()=>{
     assert.ok(rulesPage.rows.length>0);
     await completed(await submit('retention-save',{bucket:'feedback',maxEntries:100,ttlDays:14}));
     assert.equal(JSON.parse((await records.findOne({bucket:'config',id:'retention'})).value).policies.feedback.maxEntries,100);
+    await completed(await submit('retention-save',{collection:'instances',maxEntries:80,ttlDays:1}));
+    const policies=await adminRequest('storage-summary',{}).then(response=>response.json());
+    assert.deepEqual(policies.collections.find(row=>row.collection==='instances').policy,{maxEntries:80,ttlDays:1});
+    await completed(await submit('retention-save',{collection:'instances',maxEntries:100,ttlDays:2}));
+
     const commandsPage=await adminRequest('storage-list',{collection:'admin_commands'}).then(response=>response.json());
     assert.ok(commandsPage.rows.some(row=>row.id===chatId));
     const removedChat=await adminRequest('storage-delete',{collection:'admin_commands',ids:[chatId]}).then(response=>response.json());

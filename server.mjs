@@ -191,7 +191,7 @@ async function requestReviewDayReport(manual=false) {
 }
 async function route(action, input, fromAdmin=false) {
   if(action==='storage-delete-records') return deleteStorageRecords(input,{busy:[...activeReviews().map(job=>job.id),authorStatus.running,activeCodexChat()].filter(Boolean)});
-  if(action==='retention-save') {saveRetention(input);return {ok:true};}
+  if(action==='retention-save') {saveRetention(input);if (input.collection) await mongoControl('storage-sweep',{});return {ok:true};}
   if(action==='storage-sweep-records') {sweepRetention();if(storage==='mongodb') databaseUsage=await mongoControl('storage-sweep',{});return {ok:true};}
   if (action==='codex-chat-run') {
     if (!fromAdmin) throw Error('请从 Codex 对话窗口发送');

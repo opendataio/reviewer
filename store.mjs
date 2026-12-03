@@ -1,4 +1,4 @@
-import {policyFor,validPolicy,pruneIDs,pinned,valueTime,recordBytes,totalRecordBytes,totalRecords,maxBuckets,transientActivity,activityFingerprint} from './retention-policy.mjs';
+import {policyFor,validPolicy,validCollectionPolicy,pruneIDs,pinned,valueTime,recordBytes,totalRecordBytes,totalRecords,maxBuckets,transientActivity,activityFingerprint} from './retention-policy.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -223,6 +223,12 @@ export function storageRecords(input={}) {
 }
 
 export function saveRetention(input) {
+  if (input.collection!==undefined) {
+    if (storage!=='mongodb') throw Error('retentionCollectionInvalid');
+    const policy=validCollectionPolicy(input);
+    const previous=get('config','retention') || {policies:{}};
+    return put('config','retention',{...previous,collections:{...previous.collections,[input.collection]:policy}});
+  }
   const {bucket,...policy}=validPolicy(input);
   if(policyFor(bucket).manualExpiry && policy.ttlDays) throw Error('配置、暂停标记与去重记录使用条数上限，需手工删除，不能按 TTL 自动遗忘');
   const previous=get('config','retention') || {};

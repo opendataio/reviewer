@@ -19,6 +19,19 @@ export function policyFor(bucket,overrides={}) {
     {maxEntries:500,ttlDays:30};
   return {...base,...overrides[bucket],manualExpiry:durable.has(bucket) || barriers.has(bucket),protected:durable.has(bucket) || barriers.has(bucket) || core.has(bucket)};
 }
+const collectionDefaults={
+  admin_commands:{maxEntries:100,ttlDays:7},
+  instances:{maxEntries:100,ttlDays:2},
+};
+export function collectionPolicy(collection,overrides={}) {
+  if (!Object.hasOwn(collectionDefaults,collection)) return null;
+  return {...collectionDefaults[collection],...overrides[collection]};
+}
+export function validCollectionPolicy({collection,maxEntries,ttlDays}) {
+  if (!collectionPolicy(collection) || !Number.isInteger(maxEntries) || maxEntries<1 || maxEntries>100 ||
+      !Number.isInteger(ttlDays) || ttlDays<0 || ttlDays>365) throw Error('retentionCollectionInvalid');
+  return {maxEntries,ttlDays};
+}
 export function validPolicy(input) {
   if (!input || typeof input.bucket!=='string' || !/^[a-zA-Z][\w-]{0,79}$/.test(input.bucket) ||
     !Number.isInteger(input.maxEntries) || input.maxEntries<1 || input.maxEntries>10000 ||

@@ -946,8 +946,10 @@ async function loadStorage() {
     if(source!==storageSource || bucket!==storageBucket || offset!==storageOffset) {storageLoading=false;void loadStorage();return;}
     if(!section.isConnected) return;
     storageData=page;
-    const policy=groups.find(group=>group.bucket===storageBucket)?.policy;
-    const form=section.querySelector('[data-form=retention]');form.hidden=storageSource!=='records' || !policy;
+    const policy=source==='records'?groups.find(group=>group.bucket===bucket)?.policy:
+      summary.collections.find(group=>group.collection===source)?.policy;
+    const form=section.querySelector('[data-form=retention]');form.hidden=!policy;
+    form.elements.maxEntries.max=source==='records'?10000:100;
     if(policy) {form.elements.maxEntries.value=policy.maxEntries;form.elements.ttlDays.value=policy.ttlDays;form.elements.ttlDays.disabled=policy.manualExpiry;}
     section.querySelector('[data-storage-rows]').innerHTML=page.rows.map(row=>`<tr><td><input type="checkbox" data-storage-id="${escape(row.id)}" aria-label="${escape(row.id)}" ${selectedStorage.has(row.id)?'checked':''}></td>
       <td><code>${escape(row.id)}</code><div data-no-translate>${escape(row.label)}</div>${row.status?`<small>${escape(row.status)}</small>`:''}${row.pinned?`<small>${uiCopy("ui.protected-from-automatic-cleanup")}</small>`:''}</td><td>${mb(row.bytes)}</td><td>${when(row.at)}</td></tr>`).join('');
@@ -2650,7 +2652,7 @@ document.addEventListener('submit',async event => {
   const button = event.submitter || form.querySelector('button[type=submit]') || form.querySelector('button');
   if(form.dataset.form==='retention') {
     button.disabled=true;
-    try {await request('retention-save',{bucket:storageBucket,maxEntries:Number(form.elements.maxEntries.value),ttlDays:Number(form.elements.ttlDays.value)});await loadStorage();toast(uiCopy("ui.retention-policy-saved"));}
+    try {await request('retention-save',{...(storageSource==='records'?{bucket:storageBucket}:{collection:storageSource}),maxEntries:Number(form.elements.maxEntries.value),ttlDays:Number(form.elements.ttlDays.value)});await loadStorage();toast(uiCopy("ui.retention-policy-saved"));}
     catch(error) {toast(error.message);}finally {button.disabled=false;}
     return;
   }

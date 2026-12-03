@@ -1,4 +1,5 @@
 export const messages = {
+  "retentionCollectionInvalid": "条数上限须为 1–100，保留天数须为 0–365。",
   "jobs.title": "周期任务",
   "jobs.local": "当前实例",
   "jobs.worker": "共享执行器",

@@ -1,7 +1,7 @@
 import {doubaoEfforts} from './doubao-review.mjs';
 import {modelIdPattern,cliEfforts} from './provider-models.mjs';
 import {reviewProviderIds} from './model.mjs';
-import {validPolicy,policyFor} from './retention-policy.mjs';
+import {validPolicy,policyFor,validCollectionPolicy} from './retention-policy.mjs';
 import { randomBytes } from 'node:crypto';
 import { cleanVipNames, githubId, normalizeSlack } from './identity.mjs';
 import { codexModels } from './model-options.mjs';
@@ -146,6 +146,10 @@ function checkedConfiguration(file) {
     if(section.bucket==='config' && section.id==='trackingPaused' && typeof section.value.paused!=='boolean') invalid();
     if(section.bucket==='config' && section.id==='retention') {
       if(!object(section.value.policies)) invalid();
+      if (value.collections!==undefined) {
+        if (!object(value.collections)) invalid();
+        for (const [collection,policy] of Object.entries(value.collections)) validCollectionPolicy({...policy,collection});
+      }
       for(const [bucket,policy] of Object.entries(section.value.policies)) {validPolicy({bucket,...policy});if(policyFor(bucket).manualExpiry && policy.ttlDays) invalid();}
     }
   }
