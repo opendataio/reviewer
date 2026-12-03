@@ -295,7 +295,7 @@ th[aria-sort] .column-sort span { opacity:1; }
 .pr-status { display:flex; flex-wrap:wrap; align-items:center; gap:5px; margin-top:5px; }
 .pr-status .pr-meta { flex-basis:100%; overflow-wrap:anywhere; }
 
-.instance-columns { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:16px; align-items:start; }
+.instance-columns { display:grid; grid-template-columns:minmax(0,1fr); gap:16px; align-items:start; }
 .instance-columns .panel { min-width:0; }
 .instance-columns .instance-table { min-width:650px; }
 .instance-columns .check { display:inline-flex; margin-right:8px; }

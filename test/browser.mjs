@@ -557,8 +557,9 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   assert.equal(await evaluate("document.querySelector('#tracking-toggle').getBoundingClientRect().height>=44"),true);
   await send('Emulation.setDeviceMetricsOverride',{width:1600,height:1000,deviceScaleFactor:1,mobile:false});
   await evaluate("document.querySelector('[data-tab=deployments]').click()");
-  assert.equal(await evaluate("getComputedStyle(document.querySelector('.instance-columns')).gridTemplateColumns.split(' ').length"),2);
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('.instance-columns')).gridTemplateColumns.split(' ').length"),1);
   assert.equal(await evaluate("document.querySelectorAll('[data-instance-group=online] tbody tr').length"),1);
+  assert.equal(await evaluate("document.querySelector('[data-instance-group=offline]').getBoundingClientRect().top>=document.querySelector('[data-instance-group=online]').getBoundingClientRect().bottom"),true);
   assert.equal(await evaluate("document.querySelectorAll('[data-instance-group=offline] tbody tr').length"),1);
   assert.equal(await evaluate("document.querySelectorAll('[data-instance-group=online] input[type=checkbox]').length"),0);
   assert.equal(await evaluate("document.querySelector('[data-action=instances-cleanup]').disabled"),true);
