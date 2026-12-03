@@ -620,33 +620,119 @@ function updateControls() {
       ${update.notice.error?escape(text(update.notice.error)):''}</p>`:''}</section>`;
 }
 
-function evolutionPage() {
-  const rows=(state.evolution || []).map(item=>`<li><time>${when(item.at)}</time><div>
-    <strong>${uiCopy('evolution.status.'+item.status)}</strong>
-    ${item.report?`<p data-no-translate>${escape(item.report)}</p>`:''}
+const selectedEvolutionPlans=new Set();
+const evolutionStatus=status=>uiCopy('evolution.status.'+status);
+const evolutionCommit=commit=>external('https://github.com/opendataio/reviewer/commit/'+commit,commit.slice(0,8));
+const evolutionLink=(kind,id,title)=>`<a href="#evolution-${kind}-${escape(id)}">${title}</a>`;
+function evolutionCopy(value) {
+  if (!value) return '';
+  return ['zh','en'].map(lang=>`<span lang="${lang}" data-summary-language="${lang}" data-no-translate
+    ${lang===language?'':'hidden'}>${escape(value[lang])}</span>`).join('');
+}
+function evolutionSources(sources) {
+  return sources.map(source=>{
+    if (/^[a-f0-9-]{36}$/.test(source))
+      return evolutionLink('feedback',source,uiCopy('evolution.feedback')+' #'+source.slice(0,8));
+    if (/^issue:\d+$/.test(source))
+      return external('https://github.com/opendataio/reviewer/issues/'+source.slice(6),'GitHub #'+source.slice(6));
+    if (source==='usage') return uiCopy('evolution.usageSource');
+    return `<code data-no-translate>${escape(source)}</code>`;
+  }).join(' · ');
+}
+function evolutionPlan(item) {
+  const outcome=evolutionStatus(item.status);
+  return `<li id="evolution-plan-${escape(item.id)}" class="evolution-plan">
+    <div class="actions"><strong>${evolutionCopy(item.title)}</strong><span class="chip">${outcome}</span>
+      ${item.url?external(item.url,'PR #'+item.pull):''}
+      ${item.head && item.status==='published'?evolutionCommit(item.head):''}</div>
+    <ul class="evolution-points">
+      <li>${evolutionCopy(item.change)}</li>
+      <li><strong>${uiCopy('evolution.verification')}</strong> · ${evolutionCopy(item.verification)}</li>
+      ${item.sources?.length?`<li><strong>${uiCopy('evolution.evidence')}</strong> · ${evolutionSources(item.sources)}</li>`:''}
+    </ul>
     ${item.error?`<p>${escape(text(item.error))}</p>`:''}
     ${item.followup?`<p>${escape(text(item.followup))}</p>`:''}
     ${item.validation?`<p><code>${escape(item.validation)}</code></p>`:''}
-    ${item.evidence?`<details><summary>${uiCopy('evolution.evidence')}</summary>
-      <ul>${(item.evidence.issues || []).map(issue=>`<li>${external('https://github.com/opendataio/reviewer/issues/'+issue.number,'#'+issue.number+' '+issue.title)}</li>`).join('')}
-      ${(item.evidence.comparisons || []).map(entry=>`<li data-no-translate>${escape(entry.name)} · ${escape(entry.description)}</li>`).join('')}</ul></details>`:''}
+    ${item.ci?`<p>CI · ${item.ci.pass} ${uiCopy('evolution.checkPass')} · ${item.ci.fail} ${uiCopy('evolution.checkFail')} · ${item.ci.pending} ${uiCopy('evolution.checkPending')}</p>`:''}
+    ${item.checked?`<p>${uiCopy('evolution.lastChecked')} · ${when(item.checked)}</p>`:''}
+    ${item.history?.length?`<details><summary>${uiCopy('evolution.stageHistory')}</summary><ol class="evolution-points">
+      ${item.history.map(stage=>`<li>${evolutionStatus(stage.status)} · ${when(stage.at)}</li>`).join('')}
+    </ol></details>`:''}
+  </li>`;
+}
+
+function evolutionFeedbackStatus(item) {
+  if (item.receipt) return 'published';
+  const states=(item.plans || []).map(plan=>plan.status);
+  if (states.includes('needsDecision')) return 'decision';
+  if (states.some(status=>['review','conflict'].includes(status))) return 'pr';
+  if (states.length && states.every(status=>['published','merged'].includes(status)))
+    return states.includes('merged')?'merged':'published';
+  if (states.length) return 'planned';
+  return item.assessment?'assessed':'received';
+}
+
+function evolutionPage() {
+  const {schedule,plans=[],feedback=[]}=state.evolutionWork || {};
+  const deciding=plans.filter(item=>item.status==='needsDecision');
+  const reports=(state.evolution || []).map(item=>({at:item.at,markup:`<li id="evolution-run-${escape(item.id)}"><time>${when(item.at)}</time><div>
+    <div class="actions"><strong>${item.title?evolutionCopy(item.title):uiCopy('evolution.runKind')}</strong>
+      <span class="chip">${evolutionStatus(item.status)}</span></div>
+    ${item.checks?.length?`<ul class="evolution-points">${item.checks.map(check=>
+      `<li><strong>${evolutionCopy(check.name)}</strong> · ${evolutionCopy(check.result)}</li>`).join('')}</ul>`:''}
+    ${item.points?.length?`<ul class="evolution-points">${item.points.map(point=>`<li>${evolutionCopy(point)}</li>`).join('')}</ul>`:
+      item.report?`<ul class="evolution-points" data-no-translate>${[...new Intl.Segmenter(language,{granularity:'sentence'}).segment(item.report)].slice(0,16).map(point=>`<li>${escape(point.segment.trim())}</li>`).join('')}</ul>`:''}
+    ${item.error?`<p>${escape(text(item.error))}</p>`:''}
+    ${item.followup?`<p>${escape(text(item.followup))}</p>`:''}
+    ${item.evidence?`<details><summary>${uiCopy('evolution.evidence')}</summary><ul class="evolution-points">
+      <li>${uiCopy('evolution.usageSource')} · ${escape(Object.values(item.evidence.usage || {}).join(' / '))}</li>
+      ${(item.evidence.issues || []).map(issue=>`<li>${external('https://github.com/opendataio/reviewer/issues/'+issue.number,'#'+issue.number+' '+issue.title)}</li>`).join('')}
+      ${(item.evidence.comparisons || []).map(entry=>`<li data-no-translate>${escape(entry.name)} · ${escape(entry.description)}</li>`).join('')}
+      ${(item.evidence.recentProductFeedback || []).filter(id=>/^[a-f0-9-]{36}$/.test(id)).map(id=>
+        `<li>${evolutionLink('feedback',id,uiCopy('evolution.feedback')+' #'+id.slice(0,8))}</li>`).join('')}</ul></details>`:''}
     ${item.url?external(item.url,'PR #'+item.pull):''}
     ${action(uiCopy('ui.remove'),'evolution-clear',item.id,'ghost')}
-    </div></li>`).join('');
-  const incidents=(state.troubleshooting || []).map(item=>`<li><time>${when(item.at)}</time><div>
-    <strong>${uiCopy('evolution.outcome.'+item.outcome)}</strong> · <code>${escape(item.path)}</code>
-    <p data-no-translate>${escape(item.error)}</p>
-    ${item.recoveryError?`<p data-no-translate>${escape(item.recoveryError)}</p>`:''}
-    ${item.models.map(attempt=>`<p><code>${escape(attempt.provider)}</code> · ${attempt.error?uiCopy('evolution.modelUnavailable'):`<span data-no-translate>${escape(attempt.note)}</span>`}</p>`).join('')}
+    </div></li>`}));
+  const incidents=(state.troubleshooting || []).map(item=>({at:item.at,markup:`<li><time>${when(item.at)}</time><div>
+    <div class="actions"><strong>${uiCopy('evolution.diagnosisKind')}</strong><span class="chip">${uiCopy('evolution.outcome.'+item.outcome)}</span></div>
+    <ul class="evolution-points"><li><code>${escape(item.path)}</code> · <span data-no-translate>${escape(item.error)}</span></li>
+    ${item.recoveryError?`<li data-no-translate>${escape(item.recoveryError)}</li>`:''}
+    ${(item.models || []).map(attempt=>`<li><code>${escape(attempt.provider)}</code>
+      ${attempt.error?uiCopy('evolution.modelUnavailable'):
+        attempt.points?.length?`<ul class="evolution-points">${attempt.points.map(point=>`<li>${evolutionCopy(point)}</li>`).join('')}</ul>`:
+        `<span data-no-translate>${escape(attempt.note)}</span>`}</li>`).join('')}</ul>
     ${action(uiCopy('ui.remove'),'troubleshooting-clear',item.id,'ghost')}
+    </div></li>`}));
+  const checks=[...reports,...incidents].sort((a,b)=>b.at.localeCompare(a.at)).map(row=>row.markup).join('');
+  const feedbackRows=feedback.map(item=>`<li id="evolution-feedback-${escape(item.id)}"><time>${when(item.at)}</time><div>
+    <code>#${escape(item.id.slice(0,8))}</code> · <strong>${uiCopy('evolution.feedbackState.'+evolutionFeedbackStatus(item))}</strong>
+    <p class="evolution-note" data-no-translate>${escape(item.note)}</p>
+    ${item.receipt?evolutionCommit(item.receipt.commit):''}
+    ${item.assessment?.result?`<p>${evolutionCopy(item.assessment.result)}</p>`:''}
+    ${item.assessment?.runId?evolutionLink('run',item.assessment.runId,uiCopy('evolution.runKind')):''}
+    ${item.plans?.length?`<ul class="evolution-points">${item.plans.map(plan=>`<li>
+      ${evolutionLink('plan',plan.id,evolutionCopy(plan.title))} · ${evolutionStatus(plan.status)}
+      ${plan.head?evolutionCommit(plan.head):''} ${plan.url?external(plan.url,'PR #'+plan.pull):''}
+    </li>`).join('')}</ul>`:''}
     </div></li>`).join('');
+  const next=!schedule?.enabled?uiCopy('evolution.scheduleOff'):schedule.paused?uiCopy('evolution.schedulePaused'):
+    schedule.nextAt && schedule.nextAt>Date.now()?escape(commitTime(schedule.nextAt)):uiCopy('evolution.scheduleDue');
   return hero(uiCopy('evolution.title'),uiCopy('evolution.subtitle'),action(uiCopy('evolution.run'),'evolution-run','','primary'))+
-    `<section class="panel"><h2>${uiCopy('evolution.reports')}</h2><ol class="timeline">${rows || `<li>${uiCopy('evolution.empty')}</li>`}</ol></section>
-    <section class="panel"><h2>${uiCopy('evolution.troubleshooting')}</h2><ol class="timeline">${incidents || `<li>${uiCopy('ui.no-incidents')}</li>`}</ol></section>
+    `<section class="panel evolution-schedule"><strong>${uiCopy('evolution.nextAt')}</strong><p>${next}</p></section>
+    <section class="panel"><h2>${uiCopy('evolution.plans')}</h2>
+      ${deciding.length?`<form class="form" data-form="evolution-decide">
+        <fieldset><legend>${uiCopy('evolution.decisions')}</legend>
+        ${deciding.map(item=>`<label class="check"><input type="checkbox" name="plan" value="${escape(item.id)}"
+          ${selectedEvolutionPlans.has(item.id)?'checked':''}> ${evolutionCopy(item.title)}</label>`).join('')}</fieldset>
+        <div class="actions"><button class="button primary" value="approve">${uiCopy('evolution.approve')}</button>
+          <button class="button ghost" value="reject">${uiCopy('evolution.reject')}</button></div></form>`:''}
+      <ol class="evolution-plans">${plans.map(evolutionPlan).join('') || `<li>${uiCopy('evolution.empty')}</li>`}</ol>
+    </section>
+    <section class="panel"><h2>${uiCopy('evolution.reports')}</h2><ol class="timeline">${checks || `<li>${uiCopy('evolution.empty')}</li>`}</ol></section>
     <section class="panel"><h2>${uiCopy('evolution.feedback')}</h2><form class="form" data-form="evolution-feedback">
       <label>${uiCopy('evolution.feedbackLabel')}<textarea name="note" maxlength="1000" required></textarea></label>
       <div class="actions"><button class="button">${uiCopy('evolution.submit')}</button></div>
-    </form></section>`;
+    </form><ol class="timeline">${feedbackRows || `<li>${uiCopy('evolution.noFeedback')}</li>`}</ol></section>`;
 }
 
 function updatesPage() {
@@ -2299,13 +2385,6 @@ function saveSettings(form,names) {
     }
     payload.confirmAuthor=true;
   }
-  if (payload.evolutionMode==='publish' && state.config.evolutionMode!=='publish') {
-    if (!confirmUI(uiCopy('evolutionConfirm'))) {
-      form.elements.evolutionMode.value=state.config.evolutionMode;
-      return Promise.resolve(false);
-    }
-    payload.confirmEvolution=true;
-  }
   if (payload.maintenance==='repair' && payload.maintenance!==state.config.maintenance) {
     if (!confirmUI(uiCopy("ui.allow-the-workspace-to-deploy-verified-repairs-and-restart"))) {
       form.elements.maintenance.value=state.config.maintenance;
@@ -2341,6 +2420,10 @@ function saveSettings(form,names) {
 
 document.addEventListener('change', event => {
   const field=event.target;
+  if (field.name==='plan' && field.form?.dataset.form==='evolution-decide') {
+    if (field.checked) selectedEvolutionPlans.add(field.value);else selectedEvolutionPlans.delete(field.value);
+    return;
+  }
   if (field.dataset.instanceSelect) {
     if (field.checked && selectedInstances.size<200) selectedInstances.add(field.dataset.instanceSelect);else selectedInstances.delete(field.dataset.instanceSelect);
     render();return;
@@ -2661,9 +2744,19 @@ document.addEventListener('submit',async event => {
       return;
     }
     if (kind==='evolution-feedback') {
-      await request(kind,{note:data.get('note')});
+      const saved=await request(kind,{note:data.get('note')});
       form.reset();
-      toast(uiCopy('evolution.feedbackSaved'));
+      await refresh(true);
+      document.getElementById('evolution-feedback-'+saved.id)?.scrollIntoView({block:'nearest'});
+      toast(uiCopy('evolution.feedbackSaved')+(saved.id?' #'+saved.id.slice(0,8):''));
+      return;
+    }
+    if (kind==='evolution-decide') {
+      const ids=data.getAll('plan');
+      if (!ids.length) throw Error(uiCopy('evolution.selectPlan'));
+      await request(kind,{ids,decision:button.value});
+      for (const plan of ids) selectedEvolutionPlans.delete(plan);
+      await refresh(true);
       return;
     }
     if (kind==='settings') {

@@ -330,3 +330,12 @@ th[aria-sort] .column-sort span { opacity:1; }
   box-sizing:border-box;
 }
 #release-update-dialog .actions { justify-content:flex-end; }
+
+.evolution-note { white-space:pre-wrap; overflow-wrap:anywhere; }
+.evolution-points { padding-inline-start:1.2rem; }
+.evolution-points li + li { margin-block-start:.35rem; }
+.evolution-plans { list-style:none; padding:0; }
+.evolution-plan { padding-block:.9rem; border-block-end:1px solid var(--line); }
+.evolution-plan:last-child { border-block-end:0; }
+#content [id^="evolution-"] { scroll-margin-top:5rem; }
+#content [id^="evolution-"]:target { outline:2px solid currentColor; outline-offset:4px; }

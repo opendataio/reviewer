@@ -39,7 +39,7 @@ import { reviewerComments, correctReviewerComment } from './review.mjs';
 import { adminCommandStatus, adminWorkerOnline, startAdminCommands, submitAdminCommand } from './admin-control.mjs';
 import { instancePresence } from './instance-presence.mjs';
 import {releaseUpdater} from './release-update.mjs';
-import {captureTrouble,evolve,evolutionBusy,troubleshoot,troubleshootingBusy} from './evolution.mjs';
+import {captureTrouble,evolve,evolutionBusy,evolutionDashboard,reviewEvolutionPlans,troubleshoot,troubleshootingBusy} from './evolution.mjs';
 
 const host = '127.0.0.1:' + port;
 const release = await deployedRelease();
@@ -155,7 +155,7 @@ function snapshot(deployments,releaseUpdate) {
     taskAgents:tasks.agents,configuredTaskAgent:tasks.configured,
     databaseUsage:adminMode?worker?.databaseUsage || null:databaseUsage,
     workerOnline:adminMode?adminWorkerOnline():true,codexChatRunning:adminMode?worker?.codexChatRunning || null:activeCodexChat(),
-    releaseUpdate,evolution:list('evolution').slice(0,20),troubleshooting:list('troubleshooting').slice(0,20),
+    releaseUpdate,evolutionWork:evolutionDashboard(),evolution:list('evolution').slice(0,20),troubleshooting:list('troubleshooting').slice(0,20),
     updateLog:{history:release?.history || [],repository:release?.repository ?? null}, status:worker?.status ?? status,
     pullRequests, drafts, own, authorStatus:authorView, reviewDay:reviewDaySnapshot(), assigned:assignedPRSnapshot(),
     identities:list('identity'), slackSeen:recentSlackProfiles(),
@@ -371,9 +371,7 @@ async function route(action, input, fromAdmin=false) {
     change.authorMode = ['observe','labels','auto'].includes(input.authorMode) ? input.authorMode : config.authorMode;
     if (change.authorMode !== config.authorMode && change.authorMode !== 'observe' && input.confirmAuthor !== true)
       throw Error('请确认自动维护授权');
-    change.evolutionMode=['off','report','publish'].includes(input.evolutionMode)?input.evolutionMode:'report';
-    if (change.evolutionMode==='publish' && config.evolutionMode!=='publish' && input.confirmEvolution!==true)
-      throw Error('evolutionConfirm');
+    change.evolutionMode=['off','report','publish'].includes(input.evolutionMode)?input.evolutionMode:'publish';
     change.evolutionHours=Number(input.evolutionHours ?? 24);
     if (!Number.isInteger(change.evolutionHours) || change.evolutionHours<1 || change.evolutionHours>168) throw Error('evolutionInterval');
     change.selfTroubleshooting=input.selfTroubleshooting!==false;
@@ -472,9 +470,9 @@ async function route(action, input, fromAdmin=false) {
   if (action==='evolution-feedback') {
     const note=typeof input.note==='string'?input.note.trim():'';
     if (!note || note.length>1000) throw Error('evolutionFeedbackInvalid');
-    record('evolutionFeedback',{note});
-    return;
+    return record('evolutionFeedback',{note});
   }
+  if (action==='evolution-decide') return reviewEvolutionPlans(input);
   if (action==='evolution-run') {
     if (!evolutionBusy()) void evolve(true).catch(error=>console.error('Reviewer evolution:',error.message));
     return;

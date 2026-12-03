@@ -12,6 +12,7 @@ export function policyFor(bucket,overrides={}) {
     bucket==='prActivity'?{maxEntries:3000,ttlDays:30,perPR:100}:
     bucket==='codexChat'?{maxEntries:20,ttlDays:30}:
     ['evolution','troubleshooting','evolutionFeedback'].includes(bucket)?{maxEntries:60,ttlDays:90}:
+    bucket==='evolutionPlan'?{maxEntries:90,ttlDays:90}:
     durable.has(bucket)?{maxEntries:bucket==='config'?64:bucket==='trackingHold'?1000:200,ttlDays:0}:
     barriers.has(bucket)?{maxEntries:2000,ttlDays:0}:
     core.has(bucket)?{maxEntries:1000,ttlDays:90}:

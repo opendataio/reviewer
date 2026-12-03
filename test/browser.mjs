@@ -796,6 +796,31 @@ lines.on('line',line=>{
   await evaluate("document.querySelector('[data-tab=evolution]').click()");
   await until(()=>evaluate("document.querySelector('[data-form=evolution-feedback]')"));
   assert.equal(await evaluate("document.querySelector('h1').textContent"),'Self-improvement');
+  await evaluate(`(() => {
+    const previous=window.fetch;
+    const id='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
+    const bilingual={zh:'检查结果',en:'Verified result'};
+    window.fetch=async (url,options)=>{
+      if(url==='/api/evolution-feedback') {window.feedbackSubmitted=JSON.parse(options.body).note;return Response.json({id});}
+      const response=await previous(url,options);
+      if(url!=='/api/state' || !response.ok) return response;
+      return Response.json({...await response.json(),
+        evolution:[{id,at:new Date().toISOString(),status:'reviewed',title:bilingual,checks:[{name:bilingual,result:bilingual}]}],
+        evolutionWork:{schedule:{enabled:true,paused:false,nextAt:Date.now()+3600000},plans:[],
+          feedback:window.feedbackSubmitted?[{id,note:window.feedbackSubmitted,at:new Date().toISOString(),plans:[]}]:[]},
+      });
+    };
+    window.fixtureRefresh();
+  })()`);
+  await until(()=>evaluate("document.querySelector('.evolution-points')?.innerText.includes('Verified result')"));
+  await evaluate("document.querySelector('[data-action=language]').click()");
+  await until(()=>evaluate("document.querySelector('.evolution-points')?.innerText.includes('检查结果')"));
+  await evaluate(`(() => {
+    const form=document.querySelector('[data-form=evolution-feedback]');
+    form.elements.note.value='Track the next update.';
+    form.requestSubmit(form.querySelector('button'));
+  })()`);
+  await until(()=>evaluate("document.querySelector('[id^=evolution-feedback-]')?.innerText.includes('Track the next update.')"));
   console.log('PASS: browser filters, PR evidence, review samples, retry queue, Slack request sources, configuration transfer, and update log');
 } finally {
   socket?.close();

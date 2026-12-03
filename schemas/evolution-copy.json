@@ -1,0 +1,1 @@
+{"type":"object","additionalProperties":false,"required":["points"],"properties":{"points":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["zh","en"],"properties":{"zh":{"type":"string"},"en":{"type":"string"}}}}}}

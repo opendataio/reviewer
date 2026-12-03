@@ -11,7 +11,7 @@
     "start": "node start.mjs",
     "start:cloud": "node cloud-admin.mjs",
     "cloud:init": "node cloud-init.mjs",
-    "test": "node smoke.mjs && node --test test/cloud-admin.test.mjs test/cloud-mongodb.test.mjs test/conversation-turn.test.mjs test/ci-review.test.mjs test/ci-retry.test.mjs test/service-supervisor.test.mjs test/follow-through.test.mjs test/validation-report.test.mjs test/pytest-environment.test.mjs test/lmcache-test-environment.test.mjs test/pr-details.test.mjs test/codex-chat.test.mjs test/codex-task.test.mjs test/retention.test.mjs test/config-transfer.test.mjs test/ci-good-second.test.mjs test/model-providers.test.mjs test/connection-tools.test.mjs test/release-update.test.mjs",
+    "test": "node smoke.mjs && node --test test/cloud-admin.test.mjs test/cloud-mongodb.test.mjs test/conversation-turn.test.mjs test/ci-review.test.mjs test/ci-retry.test.mjs test/service-supervisor.test.mjs test/follow-through.test.mjs test/validation-report.test.mjs test/pytest-environment.test.mjs test/lmcache-test-environment.test.mjs test/pr-details.test.mjs test/codex-chat.test.mjs test/codex-task.test.mjs test/retention.test.mjs test/config-transfer.test.mjs test/ci-good-second.test.mjs test/model-providers.test.mjs test/connection-tools.test.mjs test/release-update.test.mjs test/evolution.test.mjs",
     "test:browser": "node test/browser.mjs",
     "test:mongodb": "node --test test/mongo-store.test.mjs",
     "test:cloud": "node --test test/cloud-admin.test.mjs test/cloud-mongodb.test.mjs",
