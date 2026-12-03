@@ -1,4 +1,5 @@
 import {selectedFailures} from './pr-ci-policy.mjs';
+import {captureTrouble} from './evolution.mjs';
 import {prepareLMCacheTests,missingNativeTestEnvironment} from './lmcache-test-environment.mjs';
 import {ensurePytest,pytestRequirement} from './pytest-environment.mjs';
 import {ensureRust,rustValidationScope} from './rust-validation.mjs';
@@ -1529,6 +1530,10 @@ export async function runAuthor(id, action, automatic = false, selectedChecks) {
         intervention:retryFetch?null:authorHold(pr,error.authorKind || 'operation',problem),
         fetchRetry:retryFetch?{fingerprint,attempts}:null,
         ...((retryFetch || retryOther)?{checked:'',nextAttempt:Date.now()+5*60000}:{nextAttempt:0})});
+    }
+    if (settings().selfTroubleshooting!==false &&
+        /ENOSPC|本机 Python|本地候选 pre-commit|验证环境|(?:GitHub.*(?:超时|请求失败))/.test(problem)) {
+      try {captureTrouble('author-maintenance',problem);} catch {}
     }
     log('自己的 PR 操作暂未完成 · '+problem,id);
     if (!automatic) throw error;

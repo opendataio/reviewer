@@ -249,7 +249,7 @@ export function deleteStorageRecords(input,{busy=[]}={}) {
 
 export const settings=()=>{
   const defaults=adminMode?(adminRuntime?.defaults ?? localConfig.defaults):localConfig.defaults;
-  const config={autoReviewMaxLines:500,authorAutoPushLimit:10,...defaults,...get('config','settings')};
+  const config={autoReviewMaxLines:500,authorAutoPushLimit:10,evolutionMode:'report',evolutionHours:24,selfTroubleshooting:true,...defaults,...get('config','settings')};
   delete config.reviewTrial;
   delete config.pilot;
   if (config.reviewMode==='trial') config.reviewMode='running';

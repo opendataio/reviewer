@@ -4,7 +4,7 @@ import { mongoControl, sharedRuntime } from './store.mjs';
 const instance=randomUUID();
 const controls=new Set(['storage-delete-records','retention-save','storage-sweep-records','settings','pause','own-pause','tracking-control','review-control','project-save','project-delete']);
 const operations=new Set([
-  'connection-install','connection-check','codex-chat-run','pr-ci-refresh','pr-ci-watch','pr-ci-disposition','pr-ci-repair','own-review','own-run','own-sync','own-labels','ci-incident-scan','ci-incident-action',
+  'evolution-run','evolution-feedback','evolution-clear','troubleshooting-clear','connection-install','connection-check','codex-chat-run','pr-ci-refresh','pr-ci-watch','pr-ci-disposition','pr-ci-repair','own-review','own-run','own-sync','own-labels','ci-incident-scan','ci-incident-action',
   'track','generate','review-day-queue','assigned-queue','draft-save','feedback','review-history',
   'rule-save','rule-delete','proposal','reviewer-comments','reviewer-comment-feedback',
   'human-comment-confirm','human-comment-remove','identity-save','identity-delete',
@@ -32,7 +32,8 @@ export async function adminCommandStatus(id) {
   return {status:command.status,result:command.result,error:command.error};
 }
 
-export function startAdminCommands(execute,runtimeSnapshot,onError) {
+export function startAdminCommands(execute,runtimeSnapshot,onError,canClaim=()=>true) {
+  let active=0;
   let heartbeat=Promise.resolve();
   let periodic=false;
   const publish=()=>{
@@ -49,8 +50,9 @@ export function startAdminCommands(execute,runtimeSnapshot,onError) {
   function startLane(priority,lane) {
     let running=false;
     async function tick() {
-      if (running) return;
+      if (running || !canClaim()) return;
       running=true;
+      active++;
       try {
         const {command}=await mongoControl('claim',{priority,worker:instance,lane});
         if (!command) return;
@@ -66,7 +68,7 @@ export function startAdminCommands(execute,runtimeSnapshot,onError) {
         await publish().catch(onError);
         await mongoControl('finish',{id:command._id,worker:instance,result,error});
       } catch (error) { onError(error); }
-      finally { running=false; }
+      finally { running=false;active--; }
     }
     void tick();
     setInterval(()=>void tick(),800);
@@ -76,4 +78,5 @@ export function startAdminCommands(execute,runtimeSnapshot,onError) {
   startLane(true);
   startLane(false);
   startLane(false,'codex');
+  return ()=>active>0;
 }

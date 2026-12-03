@@ -320,3 +320,13 @@ th[aria-sort] .column-sort span { opacity:1; }
 .storage-manager label { display:block; margin:12px 0; }
 .storage-manager td { overflow-wrap:anywhere; max-width:480px; }
 .storage-manager input[type=checkbox] { width:auto; }
+
+#release-update-dialog {
+  width:min(480px,calc(100vw - 32px));
+  height:auto;
+  margin:auto;
+  padding:24px;
+  border-radius:12px;
+  box-sizing:border-box;
+}
+#release-update-dialog .actions { justify-content:flex-end; }

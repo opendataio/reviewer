@@ -770,6 +770,32 @@ lines.on('line',line=>{
   assert.deepEqual(await evaluate('window.deletedData.ids'),['row-1']);
   await until(()=>evaluate("document.querySelectorAll('[data-storage-id]').length===0"));
   assert.equal(await evaluate("document.documentElement.scrollWidth<=innerWidth"),true);
+  await evaluate(`(() => {
+    const previous=window.fetch;
+    const commit='b'.repeat(40);
+    const notice={commit,status:'scheduled',dueAt:Date.now()+120000};
+    window.fetch=async (url,options)=>{
+      if (url==='/api/update-cancel') {
+        window.cancelledRelease=JSON.parse(options.body).commit;
+        notice.status='cancelled';
+        return Response.json({ok:true});
+      }
+      const response=await previous(url,options);
+      if (url!=='/api/state' || !response.ok) return response;
+      return Response.json({...await response.json(),releaseUpdate:{
+        supported:true,configurable:true,config:{enabled:true,delayMinutes:2},notice,
+      }});
+    };
+    window.fixtureRefresh();
+  })()`);
+  await until(()=>evaluate("document.querySelector('#release-update-dialog').open"));
+  assert.match(await evaluate("document.querySelector('[data-update-countdown]').textContent"),/Update starts in .* seconds/);
+  await evaluate("document.querySelector('[data-action=update-cancel]').click()");
+  await until(()=>evaluate("window.cancelledRelease && !document.querySelector('#release-update-dialog').open"));
+  assert.equal(await evaluate("window.cancelledRelease"),'b'.repeat(40));
+  await evaluate("document.querySelector('[data-tab=evolution]').click()");
+  await until(()=>evaluate("document.querySelector('[data-form=evolution-feedback]')"));
+  assert.equal(await evaluate("document.querySelector('h1').textContent"),'Self-improvement');
   console.log('PASS: browser filters, PR evidence, review samples, retry queue, Slack request sources, configuration transfer, and update log');
 } finally {
   socket?.close();

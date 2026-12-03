@@ -30,7 +30,7 @@ import { actOnCIIncident, actOnOwnCIIncident, ciIncidentSnapshot, jiraConfigFor,
 import { autoReviewRequested, manualPriority, manualQuotaRequired, quotaExempt, reviewPriority, outsideReviewScope } from './review-policy.mjs';
 import { slack, slackStatus, slackConfigured, slackBridgeConfigured, importSlackMentions } from './slack.mjs';
 import { codexModels } from './model-options.mjs';
-import { localConfig, mobileServe, port, reviewDayPolicy, runtime } from './local-config.mjs';
+import { endpoint,launchTarget,localConfig, mobileServe, port, reviewDayPolicy, runtime } from './local-config.mjs';
 import { seriesNames } from './public/review-day-charts.js';
 import { configTransferLimit, exportConfiguration, importConfiguration } from './config-transfer.mjs';
 import { backupSettings, saveBackupSettings, saveGitHubBackup, previewGitHubBackup } from './config-backup.mjs';
@@ -38,6 +38,8 @@ import { deployedRelease } from './version.mjs';
 import { reviewerComments, correctReviewerComment } from './review.mjs';
 import { adminCommandStatus, adminWorkerOnline, startAdminCommands, submitAdminCommand } from './admin-control.mjs';
 import { instancePresence } from './instance-presence.mjs';
+import {releaseUpdater} from './release-update.mjs';
+import {captureTrouble,evolve,evolutionBusy,troubleshoot,troubleshootingBusy} from './evolution.mjs';
 
 const host = '127.0.0.1:' + port;
 const release = await deployedRelease();
@@ -49,14 +51,22 @@ const internalToken=process.env.REVIEWER_INTERNAL_TOKEN;
 delete process.env.REVIEWER_INTERNAL_TOKEN;
 if (internalToken && (!adminMode || !/^[a-f0-9]{64}$/.test(internalToken)))
   throw Error('Invalid private administrator configuration');
+let adminBusy=()=>false,backgroundBusy=0,routeBusy=0;
+const updater=releaseUpdater({directory:stateDir,version:version?.commit,launch:launchTarget(),
+  endpoint,readOnly:Boolean(internalToken),busy:()=>storageFailure() || activeReviews().length ||
+    authorStatus.running || activeCodexChat() || adminBusy() || backgroundBusy || routeBusy || evolutionBusy() || troubleshootingBusy()});
 const presence = instancePresence({mode:serviceMode,port,version});
 let databaseUsage=null;
 const nonce = randomBytes(24).toString('hex');
-const background = (task, ...args) => void runBackground(task.name, () => {
-  if (!adminMode && !storageFailure() && (task===slack || !trackingPaused())) return task(...args);
+const background = (task, ...args) => void runBackground(task.name, async () => {
+  if (adminMode || updater.draining() || storageFailure() || (task!==slack && trackingPaused())) return;
+  backgroundBusy++;
+  try {return await task(...args);}
+  finally {backgroundBusy--;}
 }, (name, error) => {
   const message=String(error?.message || error).split('\n')[0].slice(0,240)
     .replace(/\b(?:gh[pousr]_|github_pat_|xox[abprs]-|sk-)[\w-]+/g,'[redacted]');
+  try {if (settings().selfTroubleshooting!==false) captureTrouble(name,message);} catch {}
   console.error('Reviewer background job failed:',name,message);
 });
 if (!adminMode) addToolPaths(stateDir);
@@ -104,7 +114,7 @@ function taskModelContext(config,worker) {
     defaults:agent.acceptsModel?configuredTaskModel(agent.id,config):{model:'',effort:''},
   }))};
 }
-function snapshot(deployments) {
+function snapshot(deployments,releaseUpdate) {
   const config = settings();
   const worker=adminMode?sharedRuntime():null;
   const authorView=worker?.authorStatus ? {...worker.authorStatus,running:adminWorkerOnline()?worker.authorStatus.running:''} : authorStatus;
@@ -145,6 +155,7 @@ function snapshot(deployments) {
     taskAgents:tasks.agents,configuredTaskAgent:tasks.configured,
     databaseUsage:adminMode?worker?.databaseUsage || null:databaseUsage,
     workerOnline:adminMode?adminWorkerOnline():true,codexChatRunning:adminMode?worker?.codexChatRunning || null:activeCodexChat(),
+    releaseUpdate,evolution:list('evolution').slice(0,20),troubleshooting:list('troubleshooting').slice(0,20),
     updateLog:{history:release?.history || [],repository:release?.repository ?? null}, status:worker?.status ?? status,
     pullRequests, drafts, own, authorStatus:authorView, reviewDay:reviewDaySnapshot(), assigned:assignedPRSnapshot(),
     identities:list('identity'), slackSeen:recentSlackProfiles(),
@@ -360,6 +371,12 @@ async function route(action, input, fromAdmin=false) {
     change.authorMode = ['observe','labels','auto'].includes(input.authorMode) ? input.authorMode : config.authorMode;
     if (change.authorMode !== config.authorMode && change.authorMode !== 'observe' && input.confirmAuthor !== true)
       throw Error('请确认自动维护授权');
+    change.evolutionMode=['off','report','publish'].includes(input.evolutionMode)?input.evolutionMode:'report';
+    if (change.evolutionMode==='publish' && config.evolutionMode!=='publish' && input.confirmEvolution!==true)
+      throw Error('evolutionConfirm');
+    change.evolutionHours=Number(input.evolutionHours ?? 24);
+    if (!Number.isInteger(change.evolutionHours) || change.evolutionHours<1 || change.evolutionHours>168) throw Error('evolutionInterval');
+    change.selfTroubleshooting=input.selfTroubleshooting!==false;
     change.maintenance = ['off','recover','repair'].includes(input.maintenance) ? input.maintenance : config.maintenance;
     if (change.maintenance === 'repair' && config.maintenance !== 'repair' && input.confirmMaintenance !== true)
       throw Error('请确认自动修复和部署授权');
@@ -452,12 +469,31 @@ async function route(action, input, fromAdmin=false) {
     background(syncAssignedPRs);
     return;
   }
+  if (action==='evolution-feedback') {
+    const note=typeof input.note==='string'?input.note.trim():'';
+    if (!note || note.length>1000) throw Error('evolutionFeedbackInvalid');
+    record('evolutionFeedback',{note});
+    return;
+  }
+  if (action==='evolution-run') {
+    if (!evolutionBusy()) void evolve(true).catch(error=>console.error('Reviewer evolution:',error.message));
+    return;
+  }
+  if (action==='troubleshooting-clear' || action==='evolution-clear') {
+    const bucket=action==='evolution-clear'?'evolution':'troubleshooting';
+    if (typeof input.id!=='string') throw Error('evolutionEditStale');
+    del(bucket,input.id);
+    if (bucket==='troubleshooting') del('diagnostic',input.id);
+    return;
+  }
   if (action === 'diagnostic') {
-    if (settings().maintenance==='off') return;
+    if (settings().maintenance==='off' && settings().selfTroubleshooting===false) return;
     const path=input.path==='public/app.js'?'public/app.js':'';
     if (!path) return;
     const text=String(input.error || '').replace(/(?:token|api[_-]?key|password)\s*[:=]\s*[^\s]+/gi,'[redacted]')
       .replace(/\b(?:gh[pousr]_|github_pat_|xox[abprs]-|sk-)[\w-]{10,}\b/g,'[redacted]').slice(0,1000);
+    captureTrouble(path,text);
+    if (settings().maintenance==='off') return;
     const line=Math.min(100000,Math.max(0,Number(input.line)||0));
     const key=createHash('sha256').update(path+'\n'+line+'\n'+text).digest('hex').slice(0,30);
     if (!get('diagnostic',key)) {
@@ -578,8 +614,8 @@ async function handleRequest(req, res, remote) {
   if (req.method === 'GET') {
     if (url.pathname === '/api/state') {
       try {
-        const [,deployments]=await Promise.all([refreshAdminStorage(),presence.snapshot()]);
-        return send(res,200,snapshot(deployments));
+        const [,deployments,releaseUpdate]=await Promise.all([refreshAdminStorage(),presence.snapshot(),updater.snapshot()]);
+        return send(res,200,snapshot(deployments,releaseUpdate));
       } catch (error) { return send(res,503,{error:error.message}); }
     }
     if (adminMode && url.pathname.startsWith('/api/')) return send(res,403,{error:'管理员模式不支持此操作'});
@@ -609,12 +645,15 @@ async function handleRequest(req, res, remote) {
       return send(res,403,{error:'connectionLoginUnavailable'});
     const action=({'ai-task-send':'codex-chat-send','ai-task-history':'codex-chat-history','ai-task-cancel':'codex-chat-cancel'})[requestedAction] || requestedAction;
     const input=await body(req,['config-preview','config-import','config-backup-save'].includes(action)?configTransferLimit:action==='codex-chat-send'?80000:undefined);
+    if (action==='update-settings') return send(res,200,await updater.configure(input));
+    if (action==='update-cancel') return send(res,200,await updater.cancel(input.commit));
     if(action==='storage-summary') {await refreshAdminStorage();return send(res,200,{records:storageRecords(),...(storage==='mongodb'?await mongoControl('storage-summary',{force:input.force===true}):{usage:{available:false,error:'本机 SQLite 使用条数及单条大小限制'},collections:[]})});}
     if(action==='storage-list') {await refreshAdminStorage();return send(res,200,input.collection==='records'?storageRecords(input):await mongoControl('storage-list',input));}
     if(action==='storage-delete' && input.collection!=='records') return send(res,200,await mongoControl('storage-delete',input));
     if (action==='codex-chat-cancel') return send(res,200,await cancelChat(input.id));
     if (action==='codex-chat-history') return send(res,200,{messages:await chatHistory()});
     if (action==='codex-chat-send') {
+      if (!adminMode && updater.draining()) throw Error('update.installing');
       const tasks=taskModelContext(settings(),adminMode?sharedRuntime():null);
       if (adminMode && !tasks.agents.length) throw Error('当前 Worker 版本不支持 AI 任务，请先更新执行器；管理员端无需切换角色');
       const agent=tasks.agents.find(item=>item.id===(input.provider || 'codex'));
@@ -641,8 +680,10 @@ async function handleRequest(req, res, remote) {
       if (action!=='config-export' && action!=='config-preview')
         return send(res,202,await submitAdminCommand(action,input));
     }
-    const output=await route(action,input);
-    return send(res, 200, output ?? { ok: true });
+    if (updater.draining()) throw Error('update.installing');
+    routeBusy++;
+    try {return send(res,200,await route(action,input) ?? {ok:true});}
+    finally {routeBusy--;}
   } catch (error) { return send(res, storageFailure() ? 503 : 400, { error: error.message }); }
 }
 
@@ -660,6 +701,11 @@ if (mobileServe) {
 createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', () => {
   console.log('Reviewer listening http://' + host);
   presence.start();
+  if (!process.env.REVIEWER_NO_BACKGROUND) {
+    const tick=()=>void updater.tick().catch(error=>console.error('Reviewer update:',error.message));
+    tick();
+    setInterval(tick,2000).unref();
+  }
   if (adminMode) return;
   void refreshReviewCatalogs();
   setInterval(refreshReviewCatalogs,300000).unref();
@@ -669,14 +715,45 @@ createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', (
   const maintainStorage=async()=>{sweepRetention();if(storage==='mongodb') databaseUsage=await mongoControl('storage-sweep',{});};
   void maintainStorage().catch(error=>console.error('Reviewer retention:',error.message));
   setInterval(()=>void maintainStorage().catch(error=>console.error('Reviewer retention:',error.message)),60000);
-  setInterval(()=>void nextLocalChat().catch(error=>console.error('AI task:',error.message)),1000);
-  if (storage==='mongodb') startAdminCommands((action,input)=>route(action,input,true),()=>({
+  setInterval(()=>{if (!updater.draining()) void nextLocalChat().catch(error=>console.error('AI task:',error.message));},1000);
+  if (storage==='mongodb') adminBusy=startAdminCommands((action,input)=>route(action,input,true),()=>({
     defaults:localConfig.defaults, status, authorStatus, activeReviews:activeReviews(), codexChatRunning:activeCodexChat(), databaseUsage,reviewProviders:reviewProviderCapabilities(),taskAgents:taskAgentCapabilities(),codexModels, budget:quota(),
     workspaceTitle:runtime.workspaceTitle, quotaTimeZone:runtime.quotaTimeZone, connections:connectionState(),
-  }),error=>console.error('Reviewer database control:',error.message));
+  }),error=>console.error('Reviewer database control:',error.message),()=>!updater.draining());
   if (process.env.REVIEWER_NO_BACKGROUND) return;
   background(checkRate);
   background(slack,onSlack);
+  const recoverIncident=async incident=>{
+    if (/GitHub|ECONNRESET|ETIMEDOUT/.test(incident.error) && ['verifyGitHubLogin','poll','pollAuthor','syncAssignedPRs'].includes(incident.path)) {
+      const account=await viewer();
+      if (account?.login) {
+        await checkRate();
+        // Existing author and review schedulers retry their exact pending operations.
+        if (incident.path==='pollAuthor') {
+          await pollAuthor(true);
+          return authorStatus.error?null:'recovered';
+        }
+        if (incident.path==='syncAssignedPRs') {
+          await syncAssignedPRs(true);
+          return 'recovered';
+        }
+        if (incident.path==='poll') {
+          await poll(true);
+          return status.error?null:'recovered';
+        }
+        return 'recovered';
+      }
+    }
+    return null;
+  };
+  setInterval(()=>background(evolve),60000).unref();
+  const diagnoseService=async()=>{
+    if (settings().selfTroubleshooting===false) return;
+    if (status.error) captureTrouble('poll',status.error);
+    if (authorStatus.error) captureTrouble('pollAuthor',authorStatus.error);
+    await troubleshoot(recoverIncident);
+  };
+  setInterval(()=>background(diagnoseService),30000).unref();
   const scanCI=()=>nextRequiredCIScan(activeReviews().map(job=>job.id));
   const jobs=[
     [verifyGitHubLogin,runtime.intervals.reviewSync,true],

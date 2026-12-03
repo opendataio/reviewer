@@ -1,5 +1,8 @@
 import {addToolPaths} from './connection-tools.mjs';
 import { access } from 'node:fs/promises';
+import {deployedRelease} from './version.mjs';
+import {commitPattern,readUpdateFile} from './release-update.mjs';
+import {pathToFileURL} from 'node:url';
 import { resolve } from 'node:path';
 
 const state=resolve(process.argv[2] || process.env.REVIEWER_STATE || '.reviewer');
@@ -19,7 +22,14 @@ try {
 if(process.env.REVIEWER_MODE!=='admin') addToolPaths(state);
 process.env.REVIEWER_STATE=state;
 process.env.REVIEWER_CONFIG=config;
-if(process.env.REVIEWER_STORAGE==='mongodb') {
+const selected=await readUpdateFile(state,'active-release',null);
+const managed=selected && commitPattern.test(selected.commit)?resolve(state,'managed-releases',selected.commit):null;
+const current=managed?await deployedRelease():null;
+const target=managed && selected.commit!==current?.version.commit?await deployedRelease(managed):null;
+if (target?.version.commit===selected?.commit && target?.version.commit &&
+    (!current || Date.parse(target.version.committedAt)>=Date.parse(current.version.committedAt))) {
+  await import(pathToFileURL(resolve(managed,'start.mjs')).href);
+} else if(process.env.REVIEWER_STORAGE==='mongodb') {
   const {supervise}=await import('./service-supervisor.mjs');
   const service=supervise();
   for(const signal of ['SIGTERM','SIGINT']) process.once(signal,()=>void service.stop());

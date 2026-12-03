@@ -4,7 +4,7 @@ const chartModule=await import('/review-day-charts.js').catch(()=>null);
 const content = document.querySelector('#content');
 const drawer = document.querySelector('#detail');
 const connectionStatus = document.querySelector('#connection-status');
-const navNames = {queue:uiCopy("ui.review-queue"),reviewDay:'Review Day',assigned:uiCopy("ui.assigned-to-me"),approvals:uiCopy("ui.approval-brief"),author:uiCopy("ui.my-prs"),failedCI:'Failed CI',codexChat:uiCopy("ui.ai-tasks"),storage:uiCopy("ui.data-management"),identity:uiCopy("ui.people-identities"),projects:uiCopy("ui.projects"),profile:uiCopy("ui.review-profile"),activity:uiCopy("ui.activity"),updates:uiCopy("ui.update-log"),deployments:uiCopy("ui.deployments"),settings:uiCopy("ui.connections-settings")};
+const navNames = {queue:uiCopy("ui.review-queue"),reviewDay:'Review Day',assigned:uiCopy("ui.assigned-to-me"),approvals:uiCopy("ui.approval-brief"),author:uiCopy("ui.my-prs"),failedCI:'Failed CI',codexChat:uiCopy("ui.ai-tasks"),storage:uiCopy("ui.data-management"),identity:uiCopy("ui.people-identities"),projects:uiCopy("ui.projects"),profile:uiCopy("ui.review-profile"),activity:uiCopy("ui.activity"),updates:uiCopy("ui.update-log"),evolution:uiCopy("evolution.title"),deployments:uiCopy("ui.deployments"),settings:uiCopy("ui.connections-settings")};
 const phases = {checking:uiCopy("ui.loading"),queued:uiCopy("ui.needs-my-review"),ready:uiCopy("ui.draft-ready"),reviewer:uiCopy("ui.needs-my-review"),manualReview:uiCopy("ui.needs-manual-review"),author:uiCopy("ui.waiting-for-author"),quiet:uiCopy("ui.reviewed-without-comment"),
   approved:uiCopy("ui.approved"),approvalDismissed:uiCopy("ui.approval-dismissed-awaiting-review"),merged:uiCopy("ui.merged"),paused:uiCopy("ui.paused"),ignored:uiCopy("ui.ignored"),closed:uiCopy("ui.closed"),draftPR:'Draft PR',private:uiCopy("ui.private-repository"),own:uiCopy("ui.own-pr"),
   old:uiCopy("ui.outside-activity-window"),disabled:uiCopy("ui.project-disabled"),filtered:uiCopy("ui.requester-filtered"),needs:uiCopy("ui.needs-attention"),prepared:uiCopy("ui.candidate-verified"),running:uiCopy("ui.waiting-for-ci"),watching:uiCopy("ui.watching"),
@@ -173,6 +173,7 @@ async function refresh(force = false) {
   }
   updateStorageStatus();
   updateServiceMode();
+  syncUpdateDialog();
 }
 function loadPreferences(prefs) {
   if (!prefs) return;
@@ -265,6 +266,7 @@ function display() {
   themeButton.setAttribute('aria-label',theme==='dark'?uiCopy("ui.switch-to-light-theme"):uiCopy("ui.switch-to-dark-theme"));
   updateStorageStatus();
   updateServiceMode();
+  syncUpdateDialog();
   displayLanguage(document.body);
   if (state && active==='reviewDay') updateReviewDayCharts();
 }
@@ -579,6 +581,74 @@ const commitTime=value=>new Intl.DateTimeFormat('en-CA',{
   hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23',timeZoneName:'shortOffset',
 }).format(new Date(value));
 
+function updateMessage(update) {
+  if (!update.notice?.commit) return '';
+  if (update.notice.status!=='scheduled') return uiCopy('update.'+update.notice.status);
+  if (!update.supported) return uiCopy('update.manual');
+  if (!update.config.enabled) return uiCopy('update.disabled');
+  return update.notice.dueAt>Date.now()?uiCopy('update.countdown'):uiCopy('update.waiting');
+}
+function syncUpdateDialog() {
+  const dialog=document.querySelector('#release-update-dialog');
+  const update=state?.releaseUpdate;
+  const notice=update?.notice;
+  const show=update?.supported && update.config.enabled && notice.commit &&
+    ['scheduled','staging','ready'].includes(notice.status);
+  if (!show) {if (dialog.open) dialog.close();return;}
+  if (dialog.dataset.commit!==notice.commit || !dialog.open) {
+    dialog.dataset.commit=notice.commit;
+    dialog.innerHTML=`<h2 id="release-update-title">${uiCopy('update.title')}</h2>
+      <p><code>${escape(notice.commit.slice(0,12))}</code></p><p data-update-countdown></p>
+      <div class="actions">${action(uiCopy('update.cancel'),'update-cancel',notice.commit)}</div>`;
+    displayLanguage(dialog);
+    if (!dialog.open) dialog.showModal();
+  }
+  dialog.querySelector('[data-update-countdown]').textContent=translate(updateMessage(update)).replace(
+    '{seconds}',String(Math.max(0,Math.ceil((notice.dueAt-Date.now())/1000))));
+}
+function updateControls() {
+  const update=state.releaseUpdate;
+  if (!update?.configurable) return '';
+  return `<section class="panel"><div class="panel-heading"><h2>${uiCopy('update.settings')}</h2></div>
+    ${!update.supported?`<p class="description">${uiCopy('update.manual')}</p>`:''}
+    <form class="form" data-form="update-settings">
+      ${check('enabled',uiCopy('update.enable'),update.config.enabled)}
+      <label>${uiCopy('update.delay')}<input type="number" name="delayMinutes" min="1" max="1440" required value="${escape(update.config.delayMinutes)}"></label>
+      <div class="actions"><button class="button">${uiCopy('ui.save-all')}</button></div>
+    </form>
+    ${update.notice.commit?`<p><code>${escape(update.notice.commit.slice(0,12))}</code> · ${updateMessage(update).replace('{seconds}',String(Math.max(0,Math.ceil((update.notice.dueAt-Date.now())/1000))))}
+      ${update.notice.error?escape(text(update.notice.error)):''}</p>`:''}</section>`;
+}
+
+function evolutionPage() {
+  const rows=(state.evolution || []).map(item=>`<li><time>${when(item.at)}</time><div>
+    <strong>${uiCopy('evolution.status.'+item.status)}</strong>
+    ${item.report?`<p data-no-translate>${escape(item.report)}</p>`:''}
+    ${item.error?`<p>${escape(text(item.error))}</p>`:''}
+    ${item.followup?`<p>${escape(text(item.followup))}</p>`:''}
+    ${item.validation?`<p><code>${escape(item.validation)}</code></p>`:''}
+    ${item.evidence?`<details><summary>${uiCopy('evolution.evidence')}</summary>
+      <ul>${(item.evidence.issues || []).map(issue=>`<li>${external('https://github.com/opendataio/reviewer/issues/'+issue.number,'#'+issue.number+' '+issue.title)}</li>`).join('')}
+      ${(item.evidence.comparisons || []).map(entry=>`<li data-no-translate>${escape(entry.name)} · ${escape(entry.description)}</li>`).join('')}</ul></details>`:''}
+    ${item.url?external(item.url,'PR #'+item.pull):''}
+    ${action(uiCopy('ui.remove'),'evolution-clear',item.id,'ghost')}
+    </div></li>`).join('');
+  const incidents=(state.troubleshooting || []).map(item=>`<li><time>${when(item.at)}</time><div>
+    <strong>${uiCopy('evolution.outcome.'+item.outcome)}</strong> · <code>${escape(item.path)}</code>
+    <p data-no-translate>${escape(item.error)}</p>
+    ${item.recoveryError?`<p data-no-translate>${escape(item.recoveryError)}</p>`:''}
+    ${item.models.map(attempt=>`<p><code>${escape(attempt.provider)}</code> · ${attempt.error?uiCopy('evolution.modelUnavailable'):`<span data-no-translate>${escape(attempt.note)}</span>`}</p>`).join('')}
+    ${action(uiCopy('ui.remove'),'troubleshooting-clear',item.id,'ghost')}
+    </div></li>`).join('');
+  return hero(uiCopy('evolution.title'),uiCopy('evolution.subtitle'),action(uiCopy('evolution.run'),'evolution-run','','primary'))+
+    `<section class="panel"><h2>${uiCopy('evolution.reports')}</h2><ol class="timeline">${rows || `<li>${uiCopy('evolution.empty')}</li>`}</ol></section>
+    <section class="panel"><h2>${uiCopy('evolution.troubleshooting')}</h2><ol class="timeline">${incidents || `<li>${uiCopy('ui.no-incidents')}</li>`}</ol></section>
+    <section class="panel"><h2>${uiCopy('evolution.feedback')}</h2><form class="form" data-form="evolution-feedback">
+      <label>${uiCopy('evolution.feedbackLabel')}<textarea name="note" maxlength="1000" required></textarea></label>
+      <div class="actions"><button class="button">${uiCopy('evolution.submit')}</button></div>
+    </form></section>`;
+}
+
 function updatesPage() {
   const {version,updateLog}=state;
   const repository=updateLog?.repository;
@@ -593,7 +663,7 @@ function updatesPage() {
     <div class="description">${commitLink(entry.commit)}${entry.committer
       ? ` ${uiCopy("ui.committer")} <span data-committer data-no-translate>${escape(entry.committer)}</span>` : ''}</div></div>
   </li>`).join('');
-  return hero(uiCopy("ui.update-log"),uiCopy("ui.see-recent-commits-included-in-this-deployment"))+
+  return hero(uiCopy("ui.update-log"),uiCopy("ui.see-recent-commits-included-in-this-deployment"))+updateControls()+
     `<section class="panel"><div class="panel-heading"><h2>${uiCopy("ui.running-version")}</h2>
     ${version?'<div>'+commitLink(version.commit)+' · <time data-no-translate>'+escape(commitTime(version.committedAt))+'</time></div>':''}</div>
     ${version?'':`<p class="empty">${uiCopy("ui.deployment-version-unverified")}</p>`}</section>
@@ -913,6 +983,11 @@ function settingsPage() {
     <select name="authorMode">${[['observe',uiCopy("ui.observe-and-let-me-choose-actions")],['labels',uiCopy("ui.apply-labels-automatically")],['auto',uiCopy("ui.rebase-fix-label-and-reply-automatically")]].map(([key,label])=>`<option value="${key}" ${config.authorMode===key?'selected':''}>${label}</option>`).join('')}</select></label>
     <label>${uiCopy("ui.automatic-push-limit-per-pr")} <small>${uiCopy("ui.applies-to-your-own-prs-each-successful-automatic-push")}</small>
     <input type="number" name="authorAutoPushLimit" min="1" max="${Number.MAX_SAFE_INTEGER}" required value="${config.authorAutoPushLimit}"></label>
+    <label>${uiCopy('evolution.title')}<select name="evolutionMode">
+      ${['off','report','publish'].map(value=>`<option value="${value}" ${config.evolutionMode===value?'selected':''}>${uiCopy('evolution.mode.'+value)}</option>`).join('')}
+    </select></label>
+    <label>${uiCopy('evolution.intervalLabel')}<input name="evolutionHours" type="number" min="1" max="168" required value="${escape(config.evolutionHours)}"></label>
+    ${check('selfTroubleshooting',uiCopy('evolution.troubleshootingEnabled'),config.selfTroubleshooting)}
     <label>${uiCopy("ui.workspace-maintenance")}
     <select name="maintenance">${[['off',uiCopy("ui.close")],['recover',uiCopy("ui.capture-incidents-and-recover-the-service")],['repair',uiCopy("ui.deploy-supported-repairs-after-validation")]].map(([key,label])=>`<option value="${key}" ${config.maintenance===key?'selected':''}>${label}</option>`).join('')}</select></label>
     <fieldset>${check('authorEnabled',uiCopy("ui.track-my-own-prs"),config.authorEnabled)}${check('scan',uiCopy("ui.receive-github-and-slack-requests-and-update-pr-status"),config.scan)}${check('learn',uiCopy("ui.suggest-rules-from-my-feedback-and-review-history"),config.learn)}
@@ -922,6 +997,8 @@ function settingsPage() {
 const shareableSettings=[
   ['repos',uiCopy("ui.repositories")],
   ['mode',uiCopy("ui.publishing-mode")],['provider',uiCopy("ui.model-provider")],['authorMode',uiCopy("ui.my-prs")],['maintenance',uiCopy("ui.workspace-maintenance")],['reviewMode',uiCopy("ui.review-mode")],
+  ['evolutionMode',uiCopy('evolution.title')],['evolutionHours',uiCopy('evolution.intervalLabel')],
+  ['selfTroubleshooting',uiCopy('evolution.troubleshootingEnabled')],
   ['scan',uiCopy("ui.receive-github-and-slack-requests-and-update-pr-status")],['learn',uiCopy("ui.suggest-rules-from-my-feedback-and-review-history")],['notify',uiCopy("ui.macos-notifications")],['private',uiCopy("ui.allow-the-chosen-model-to-review-private-repositories-in")],['authorEnabled',uiCopy("ui.track-my-own-prs")],['preferences',uiCopy("ui.interface-preferences")],
   ['days',uiCopy("ui.lookback-window")],['dailyLimit',uiCopy("ui.daily-review-limit")],['autoReviewMaxLines',uiCopy("ui.automatic-review-line-limit-2")],
   ['reviewConcurrency',uiCopy("ui.review-concurrency")],['authorAutoPushLimit',uiCopy("ui.automatic-push-limit-per-pr")],
@@ -1663,7 +1740,7 @@ function render() {
   searchRows.clear();
   trackedPRs=new Map(state.pullRequests.map(pr=>[pr.id,pr]));
   searchEvidence=new Map([...state.assigned.rows,...state.reviewDay.rows].map(row=>[row.id,row]));
-  content.innerHTML = ({queue,reviewDay:reviewDayPage,assigned:assignedPage,approvals:approvalsPage,author:authorPage,failedCI:ciIncidentsPage,codexChat:codexChatPage,storage:storagePage,identity:identityPage,projects:projectPage,profile,activity,updates:updatesPage,deployments:deploymentsPage,settings:settingsPage})[active]();
+  content.innerHTML = ({queue,reviewDay:reviewDayPage,assigned:assignedPage,approvals:approvalsPage,author:authorPage,failedCI:ciIncidentsPage,codexChat:codexChatPage,storage:storagePage,identity:identityPage,projects:projectPage,profile,activity,updates:updatesPage,evolution:evolutionPage,deployments:deploymentsPage,settings:settingsPage})[active]();
   if (active==='codexChat') void loadCodexChat();
   if (active==='storage') void loadStorage();
   applyRowSearch();
@@ -2010,6 +2087,17 @@ document.addEventListener('click', async event => {
       else authorDetail(id);
       return;
     }
+    if (name==='update-cancel') {
+      await request('update-cancel',{commit:id});
+      await refresh(true);
+      return;
+    }
+    if (['evolution-run','evolution-clear','troubleshooting-clear'].includes(name)) {
+      await request(name,{id});
+      if (name==='evolution-run') toast(uiCopy('evolution.started'));
+      await refresh(true);
+      return;
+    }
     if (name==='pr-activity-more') {await loadPRContext(id,{offset:contextState.get(id)?.next || 0});return;}
     if (['pr-ci-fix','pr-ci-good-second','pr-ci-ignore','pr-ci-restore'].includes(name)) {
       const pr=drawer.dataset.prContext;
@@ -2169,10 +2257,10 @@ document.addEventListener('click', async event => {
   finally { button.disabled=false; }
 });
 const settingsNames=new Set(['repos','ignore','allowedActors','days','dailyLimit','autoReviewMaxLines','reviewConcurrency','mode','provider','scan','learn','notify',
-  'private','authorEnabled','authorMode','authorAutoPushLimit','maintenance','codexModel','reasoningEffort','reviewModel','reviewEffort']);
+  'private','authorEnabled','authorMode','authorAutoPushLimit','maintenance','evolutionMode','evolutionHours','selfTroubleshooting','codexModel','reasoningEffort','reviewModel','reviewEffort']);
 const listSettings=new Set(['repos','ignore']);
-const booleanSettings=new Set(['scan','learn','notify','private','authorEnabled']);
-const numericSettings=new Set(['days','dailyLimit','autoReviewMaxLines','reviewConcurrency','authorAutoPushLimit']);
+const booleanSettings=new Set(['scan','learn','notify','private','authorEnabled','selfTroubleshooting']);
+const numericSettings=new Set(['days','dailyLimit','autoReviewMaxLines','reviewConcurrency','authorAutoPushLimit','evolutionHours']);
 const pendingFields=new WeakMap();
 const fieldTimers=new WeakMap();
 
@@ -2210,6 +2298,13 @@ function saveSettings(form,names) {
       return Promise.resolve(false);
     }
     payload.confirmAuthor=true;
+  }
+  if (payload.evolutionMode==='publish' && state.config.evolutionMode!=='publish') {
+    if (!confirmUI(uiCopy('evolutionConfirm'))) {
+      form.elements.evolutionMode.value=state.config.evolutionMode;
+      return Promise.resolve(false);
+    }
+    payload.confirmEvolution=true;
   }
   if (payload.maintenance==='repair' && payload.maintenance!==state.config.maintenance) {
     if (!confirmUI(uiCopy("ui.allow-the-workspace-to-deploy-verified-repairs-and-restart"))) {
@@ -2560,6 +2655,17 @@ document.addEventListener('submit',async event => {
       await request('identity-save',{id,github:words('github'),slack:words('slack'),aliases:nameLines(data.get('aliases'))});
       drawer.close(); toast(uiCopy("ui.identity-mapping-saved"));
     }
+    if (kind==='update-settings') {
+      await request(kind,{enabled:data.has('enabled'),delayMinutes:Number(data.get('delayMinutes'))});
+      await refresh(true);
+      return;
+    }
+    if (kind==='evolution-feedback') {
+      await request(kind,{note:data.get('note')});
+      form.reset();
+      toast(uiCopy('evolution.feedbackSaved'));
+      return;
+    }
     if (kind==='settings') {
       await saveSettings(form,[...settingsNames]);
       return;
@@ -2596,3 +2702,6 @@ document.addEventListener('submit',async event => {
 display();
 refresh(true).catch(error=>toast(error.message));
 setInterval(()=>refresh().catch(()=>{}),6500);
+
+document.querySelector('#release-update-dialog').addEventListener('cancel',event=>event.preventDefault());
+setInterval(syncUpdateDialog,1000);

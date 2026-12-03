@@ -1,0 +1,113 @@
+import {execFile,spawn} from 'node:child_process';
+import {readFile,writeFile,rename,rm} from 'node:fs/promises';
+import {join} from 'node:path';
+import {promisify} from 'node:util';
+import {fileURLToPath} from 'node:url';
+
+const run=promisify(execFile);
+export const repository='opendataio/reviewer';
+const source='https://github.com/'+repository+'.git';
+export const commitPattern=/^[a-f0-9]{40}$/;
+const helper=fileURLToPath(new URL('./release-install.mjs',import.meta.url));
+
+export async function mainHead(readOnly=false) {
+  if (readOnly) {
+    const response=await fetch('https://api.github.com/repos/'+repository+'/git/ref/heads/main',{
+      headers:{Accept:'application/vnd.github+json','User-Agent':'Reviewer'},signal:AbortSignal.timeout(15000),
+    });
+    if (!response.ok) throw Error('updateCheckFailed');
+    const sha=(await response.json()).object?.sha;
+    if (!commitPattern.test(sha)) throw Error('updateCheckFailed');
+    return sha;
+  }
+  const {stdout}=await run('git',['ls-remote',source,'refs/heads/main'],{
+    timeout:15000,maxBuffer:16384,env:{...process.env,GIT_TERMINAL_PROMPT:'0'},
+  });
+  const commit=stdout.trim().split('\t')[0];
+  if (!commitPattern.test(commit)) throw Error('updateCheckFailed');
+  return commit;
+}
+
+export async function readUpdateFile(directory,key,fallback={}) {
+  try { return JSON.parse(await readFile(join(directory,key+'.json'),'utf8')); }
+  catch { return fallback; }
+}
+export async function writeUpdateFile(directory,key,value) {
+  const file=join(directory,key+'.json');
+  const temporary=file+'.'+process.pid+'.tmp';
+  try {
+    await writeFile(temporary,JSON.stringify(value),{mode:0o600});
+    await rename(temporary,file);
+  } finally { await rm(temporary,{force:true}).catch(()=>{}); }
+}
+
+export function releaseUpdater({directory,version,launch,endpoint,busy,readOnly=false,clock=Date.now,head=mainHead,
+  start=(...args)=>{
+    const child=spawn(process.execPath,[helper,...args],{detached:true,stdio:'ignore'});
+    child.on('error',()=>{});
+    child.unref();
+  }}={}) {
+  const configurable=Boolean(version);
+  const supported=Boolean(configurable && launch && !readOnly && process.platform==='darwin');
+  const preferences=()=>readUpdateFile(directory,'release-preferences',{enabled:true,delayMinutes:2});
+  const saved=()=>readUpdateFile(directory,'release-notice');
+  let checking=false,draining=false,lastCheck=0,writes=Promise.resolve();
+  const serial=task=>{const pending=writes.then(task);writes=pending.catch(()=>{});return pending;};
+  async function snapshot() {
+    const [config,notice]=await Promise.all([preferences(),saved()]);
+    return {supported,configurable,config,notice:notice.commit!==version?notice:{}};
+  }
+  const configure=input=>serial(async()=>{
+    if (typeof input.enabled!=='boolean' || !Number.isInteger(input.delayMinutes) || input.delayMinutes<1 || input.delayMinutes>1440)
+      throw Error('updateInvalidSettings');
+    const previous=await preferences();
+    await writeUpdateFile(directory,'release-preferences',{enabled:input.enabled,delayMinutes:input.delayMinutes});
+    const notice=await saved();
+    if (!input.enabled && ['staging','ready'].includes(notice.status))
+      await writeUpdateFile(directory,'release-notice',{...notice,status:'cancelled'});
+    if (notice.status==='scheduled' && (previous.enabled!==input.enabled || previous.delayMinutes!==input.delayMinutes))
+      await writeUpdateFile(directory,'release-notice',{...notice,dueAt:clock()+input.delayMinutes*60000});
+    return snapshot();
+  });
+  const cancel=commit=>serial(async()=>{
+    const notice=await saved();
+    if (notice.commit!==commit || !['scheduled','staging','ready'].includes(notice.status)) throw Error('updateCannotCancel');
+    await writeUpdateFile(directory,'release-notice',{...notice,status:'cancelled'});
+    return snapshot();
+  });
+  async function tick() {
+    if (!configurable || checking) return;
+    checking=true;
+    try {
+      const now=clock();
+      if (!lastCheck || now-lastCheck>=(readOnly?300000:60000)) {
+        lastCheck=now;
+        const remote=await head(readOnly);
+        await serial(async()=>{
+          const [config,notice]=await Promise.all([preferences(),saved()]);
+          if (remote!==version && remote!==notice.commit && !['staging','ready','installing'].includes(notice.status))
+            await writeUpdateFile(directory,'release-notice',{commit:remote,status:'scheduled',dueAt:now+config.delayMinutes*60000});
+          if (remote===version && notice.commit && notice.commit!==version)
+            await writeUpdateFile(directory,'release-notice',{});
+        });
+      }
+      await serial(async()=>{
+        const [config,notice]=await Promise.all([preferences(),saved()]);
+        if (supported && config.enabled && notice.commit!==version && notice.status==='scheduled' && notice.dueAt<=now && !busy()) {
+          // The installer stages and tests before requesting an idle handoff.
+          await writeUpdateFile(directory,'release-notice',{...notice,status:'staging'});
+          start(directory,version,notice.commit,launch,endpoint);
+        }
+        draining=notice.status==='installing' && notice.commit!==version;
+        if (notice.status==='ready' && supported && config.enabled && !busy()) {
+          draining=true;
+          try { await writeUpdateFile(directory,'release-notice',{...notice,status:'installing'}); }
+          catch(error) {draining=false;throw error;}
+        }
+        if (['staging','ready','installing'].includes(notice.status) && notice.commit!==version && now-notice.dueAt>20*60000)
+          await writeUpdateFile(directory,'release-notice',{...notice,status:'failed',error:'updateTimedOut'});
+      });
+    } finally { checking=false; }
+  }
+  return {snapshot,configure,cancel,tick,draining:()=>draining};
+}
