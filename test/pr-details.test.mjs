@@ -47,7 +47,11 @@ console.log(JSON.stringify({decision:'approve',reason:'The complete patch is con
       assert.ok(required);assert.equal(optional.required,false);
       await assert.rejects(savePRWatch({id,head:'old',checks:[optional.id]}));
       await assert.rejects(savePRWatch({id,head:'head',checks:[required.id]}));
-      await savePRWatch({id,head:'head',checks:[optional.id]});
+      assert.equal(prDetails({id}).scope,'all');
+      assert.equal(selectedFailures(pr,[required],snapshot.checks,{own:true}).length,2);
+      await savePRWatch({id,head:'head',scope:'required',checks:[]});
+      assert.equal(selectedFailures(pr,[required],snapshot.checks,{own:true}).length,1);
+      await savePRWatch({id,head:'head',scope:'all',checks:[optional.id]});
       assert.deepEqual(get('prCIPolicy',id).checks,[optional.id]);
       assert.equal(selectedFailures(pr,[required],snapshot.checks).length,2);
       assert.equal(selectedFailures(pr,null,snapshot.checks),null);

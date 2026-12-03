@@ -26,7 +26,7 @@ import { analyzeReviewDayCI, askReviewDayRebase, assignedPRSnapshot, importRevie
   reviewDaySlackConfig, reviewDaySlackOutbox, reviewDaySlackReceipt, saveReviewDaySlack, syncAssignedPRs, syncReviewDay } from './review-day.mjs';
 import { pendingReviewDayReport, queueReviewDayReport, reviewDayReportActive, reviewDayWindow, saveReviewDayWindow, updateReviewDayReport } from './review-day-window.mjs';
 import { runBackground } from './background.mjs';
-import { actOnCIIncident, ciIncidentSnapshot, jiraConfigFor, nextRequiredCIScan, pendingCIJira, saveCIJira, scanRequiredCI, updateCIJira } from './ci-incidents.mjs';
+import { actOnCIIncident, actOnOwnCIIncident, ciIncidentSnapshot, jiraConfigFor, nextRequiredCIScan, pendingCIJira, saveCIJira, scanRequiredCI, updateCIJira } from './ci-incidents.mjs';
 import { autoReviewRequested, manualPriority, manualQuotaRequired, quotaExempt, reviewPriority, outsideReviewScope } from './review-policy.mjs';
 import { slack, slackStatus, slackConfigured, slackBridgeConfigured, importSlackMentions } from './slack.mjs';
 import { codexModels } from './model-options.mjs';
@@ -210,8 +210,19 @@ async function route(action, input, fromAdmin=false) {
   if (action==='review-day-window') { saveReviewDayWindow(input); background(syncReviewDay); return; }
   if (action==='review-day-report') { await requestReviewDayReport(true); return; }
   if (action==='review-day-report-receipt') { updateReviewDayReport(input); return; }
-  if (action==='pr-ci-refresh') return refreshPRChecks(input.id);
+  if (action==='pr-ci-refresh') {
+    const snapshot=await refreshPRChecks(input.id);
+    const own=get('own',snapshot.id),previous=get('ciScan',snapshot.id);
+    if (own && !own.paused && (previous?.head!==snapshot.head || Date.now()-Date.parse(previous.attempted)>6*60000))
+      background(scanRequiredCI,{...own,head:snapshot.head},{notify:false});
+    return snapshot;
+  }
   if (action==='pr-ci-watch') return savePRWatch(input);
+  if (action==='pr-ci-disposition') {
+    const {pr,checks}=await repairSelection({...input,checks:[input.check]});
+    if (!get('own',pr.id) || !projectAllowed(pr.repo,'author')) throw Error('ownCIActionUnavailable');
+    return actOnOwnCIIncident(pr,get('prChecks',pr.id),checks[0],input.kind);
+  }
   if (action==='own-review') return reviewOwnPR(input.id);
   if (action==='pr-ci-repair') {
     const {pr,checks}=await repairSelection(input);

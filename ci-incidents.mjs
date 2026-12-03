@@ -1,6 +1,6 @@
 import {goodSecondParent,createGoodSecondIssue} from './ci-good-second.mjs';
 import {knownPR} from './pr-details.mjs';
-import {selectedFailures} from './pr-ci-policy.mjs';
+import {checkKey,failedCheck,selectedFailures} from './pr-ci-policy.mjs';
 import { createHash } from 'node:crypto';
 import { gh, pull } from './github.mjs';
 import { checksFor, requiredFailures } from './approval.mjs';
@@ -62,12 +62,14 @@ export function watchedFailures(checks, names, required) {
 async function reminderChecks(pr) {
   const required=await requiredFailures(pr);
   const names=repositoryPolicy(pr.repo)?.ciTriage?.remindChecks;
+  const own=Boolean(get('own',pr.id));
   const configured=get('prCIPolicy',pr.id)?.checks || [];
-  if (!names?.length && !configured.length) return required;
+  if (!own && !names?.length && !configured.length) return required;
   const all=await checksFor(pr);
   if (!all) return required;
   if (required===null) return null;
-  const selected=selectedFailures(pr,required,all);
+  const selected=selectedFailures(pr,required,all,{own});
+  if (own) return selected;
   return [...selected,...watchedFailures(all,names || [],selected)];
 }
 
@@ -76,7 +78,7 @@ async function context(target,checks) {
   const policyOnly=!get('pr',target.id) && !get('own',target.id) && get('prCIPolicy',target.id)?.checks?.length;
   const first=await pull(repo,number);
   if (!checks && policyOnly) target={...target,head:first.head.sha};
-  if (!available(target) || first.state!=='open' || first.draft || first.head.sha!==target.head ||
+  if (!available(target) || first.state!=='open' || (first.draft && !get('own',target.id)) || first.head.sha!==target.head ||
       (first.base.repo.private && !settings().private)) return null;
   const currentChecks=checks ?? await reminderChecks(target);
   if (!currentChecks) throw Error('无法读取必需 CI 状态');
@@ -114,7 +116,7 @@ export async function scanRequiredCI(target,{notify=true,force=false,selectedChe
       ()=>Boolean(notify && (authorized?authorized():retryAllowed(pr)))),
       ...await reviewRequiredFailures(pr,checks.filter(check=>check.required===false),files,()=>Boolean(notify && (authorized?authorized():retryAllowed(pr))))];
     const current=await pull(pr.repo,pr.number);
-    if (trackingPaused() || prTrackingPaused(pr.id) || current.head.sha!==pr.head || current.state!=='open' || current.draft) return [];
+    if (trackingPaused() || prTrackingPaused(pr.id) || current.head.sha!==pr.head || current.state!=='open' || (current.draft && !get('own',id))) return [];
     const observedAt=time();
     if (selectedChecks) return findings;
     put('ciScan',id,{attempted:observedAt,checked:cached?previous.checked:observedAt,fingerprint,findings,rollup:target.ciRollup,head:pr.head});
@@ -203,13 +205,43 @@ export function ciIncidentSnapshot() {
   const groups=Map.groupBy(rows,row=>row.group);
   return [...groups].map(([id,rows])=>{
     const latest=rows.slice().sort((a,b)=>b.at.localeCompare(a.at))[0];
-    const sharedFix=rows.find(row=>row.check.required!==false && row.active && row.check.conclusion.onCurrentBase && row.check.test && !row.private);
+    const sharedFix=rows.find(row=>row.active && row.check.conclusion.onCurrentBase && row.check.test && !row.private);
     return {id,repo:latest.repo,kind:latest.kind,signature:latest.signature,name:latest.check.name,at:latest.at,rows,
       goodSecond:get('ciTriageReceipt',id+':good-second'),goodSecondParent:goodSecondParent(latest.repo),
       issue:get('ciTriageReceipt',id+':issue'),jira:get('ciTriageReceipt',id+':jira'),fix:get('ciTriageReceipt',id+':fix'),
       canIssue:rows.every(row=>!row.private),canJira:Boolean(jiraConfigFor(latest.repo)),jiraConfig:jiraConfigFor(latest.repo),
       canFix:Boolean(sharedFix && repositoryPolicy(latest.repo)?.ciTriage?.fixHeadRepo)};
   }).sort((a,b)=>b.at.localeCompare(a.at));
+}
+
+export function ownCIIncidentActions(pr,snapshot,groups=ciIncidentSnapshot()) {
+  if (!snapshot || snapshot.head!==pr.head) return {};
+  const result={};
+  for (const group of groups) for (const row of group.rows) {
+    const cause=row.check.conclusion;
+    if (row.pr!==pr.id || row.head!==pr.head || !row.active || !['base','shared'].includes(cause.origin) || cause.action!=='hold') continue;
+    const check=snapshot.checks.find(item=>item.url && item.url===row.check.url && failedCheck(item) && (item.name===row.check.name || item.jobName===row.check.name));
+    if (check) result[check.id]={group:group.id,origin:cause.origin,
+      fix:group.canFix && cause.onCurrentBase && Boolean(row.check.test),goodSecond:Boolean(group.goodSecondParent && group.canIssue),
+      fixURL:group.fix?.url,issueURL:group.goodSecond?.linked?group.goodSecond.url:null};
+  }
+  return result;
+}
+
+export async function actOnOwnCIIncident(pr,snapshot,check,kind) {
+  const action=ownCIIncidentActions(pr,snapshot)[check.id];
+  if (!action || !['fix','good-second','ignore'].includes(kind)) throw Error('ownCIActionUnavailable');
+  if (kind==='ignore') {
+    const previous=get('prCIPolicy',pr.id) || {id:pr.id,checks:[]};
+    const ignored=[...new Set([...(previous.ignored || []),checkKey(check)])];
+    if (ignored.length>200) throw Error('ownCIActionUnavailable');
+    put('prCIPolicy',pr.id,{...previous,ignored,at:time()});
+    const own=get('own',pr.id);
+    if (own) put('own',pr.id,{...own,checked:'',attempt:null});
+    return;
+  }
+  if (!(kind==='fix'?action.fix:action.goodSecond)) throw Error('ownCIActionUnavailable');
+  return actOnCIIncident(action.group,kind,{pr:pr.id,url:check.url});
 }
 
 function ticket(group) {
@@ -223,7 +255,7 @@ function ticket(group) {
   return {summary:summary.slice(0,150),lines};
 }
 
-export async function actOnCIIncident(id,kind) {
+export async function actOnCIIncident(id,kind,target) {
   const group=ciIncidentSnapshot().find(item=>item.id===id);
   if (!group || !['issue','jira','fix','good-second'].includes(kind)) throw Error('CI 记录已变化，请刷新');
   const receipt=id+':'+kind;
@@ -253,8 +285,10 @@ export async function actOnCIIncident(id,kind) {
       put('ciTriageReceipt',receipt,{pending:true});
       return;
     } else if (kind==='fix' && group.canFix) {
-      const row=group.rows.find(row=>row.check.required!==false && row.active && row.check.conclusion.onCurrentBase && row.check.test && !row.private);
-      const current=await context(row);
+      const row=group.rows.find(row=>row.active && row.check.conclusion.onCurrentBase && row.check.test && !row.private &&
+        (!target || (row.pr===target.pr && row.check.url===target.url)));
+      if (!row) throw Error('ownCIActionUnavailable');
+      const current=await context({...row,id:row.pr},target?[row.check]:undefined);
       if (!current?.checks.some(check=>check.url===row.check.url && check.name===row.check.name))
         throw Error('PR 状态已变化，请先同步');
       url=await repairTrackedCI(current.pr,row.check,row.signature,()=>available(row));

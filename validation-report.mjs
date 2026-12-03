@@ -16,3 +16,15 @@ export function ownUnsignedTip(commit,login) {
     !/[\r\n<>]/.test(commit.commit.author.name+commit.commit.author.email) &&
     !/^Signed-off-by: .+ <[^>]+>$/im.test(commit.commit.message || '');
 }
+
+const formattingHooks=new Set(['end-of-file-fixer','trailing-whitespace']);
+export function inheritedFormattingHooks(report) {
+  if (report.exitCode!==1 || report.timedOut) return [];
+  const failed=[...report.details.matchAll(/^.*?\.{3,}\s*(Failed|Error)\s*\n([\s\S]*?)(?=^.*?\.{3,}\s*(?:Passed|Failed|Error|Skipped)\s*$|(?![\s\S]))/gm)];
+  if (!failed.length) return [];
+  const ids=failed.map(([,state,detail])=>{
+    const id=detail.match(/^- hook id: ([\w-]+)\s*$/m)?.[1];
+    return state==='Failed' && formattingHooks.has(id) && /^- files were modified by this hook\s*$/m.test(detail) ? id : null;
+  });
+  return ids.includes(null)?[]:[...new Set(ids)];
+}

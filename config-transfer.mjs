@@ -129,7 +129,10 @@ function checkedConfiguration(file) {
       sectionIDs[section.bucket] && !sectionIDs[section.bucket].includes(section.id) || !object(section.value) || JSON.stringify(section.value).length>64000) invalid();
     const value=section.value;
     if(section.bucket==='config' && section.id==='githubBackup' && (typeof value.repo!=='string' || value.repo && !validRepo.test(value.repo))) invalid();
-    if(section.bucket==='prCIPolicy' && (!/^[\w.-]+\/[\w.-]+#\d+$/.test(section.id) || !Array.isArray(value.checks) || value.checks.length>100 || value.checks.some(check=>!string(check,200)))) invalid();
+    if(section.bucket==='prCIPolicy' && (!/^[\w.-]+\/[\w.-]+#\d+$/.test(section.id) || !Array.isArray(value.checks) || value.checks.length>200 || value.checks.some(check=>!string(check,200)) ||
+        (value.scope!==undefined && !['all','required'].includes(value.scope)) ||
+        (value.ignored!==undefined && (!Array.isArray(value.ignored) || value.ignored.length>200 ||
+          value.ignored.some(id=>typeof id!=='string' || !/^[a-f0-9]{24}$/.test(id)))))) invalid();
     if(section.bucket==='identity' && (!Array.isArray(value.github) || !value.github.length || value.github.some(id=>typeof id!=='string' || !githubId.test(id)) || !Array.isArray(value.slack) || value.slack.some(id=>!normalizeSlack(id)) || value.aliases!==undefined && (!Array.isArray(value.aliases) || value.aliases.some(alias=>!string(alias,200))) || !['manual','email','profile'].includes(value.source))) invalid();
     if(section.bucket==='ciJiraConfig' && (!validRepo.test(section.id) || !/^https:\/\/[\w-]+\.atlassian\.net$/i.test(value.url) || !/^[A-Z][A-Z0-9_]{1,30}$/.test(value.project) || !string(value.issueType,60))) invalid();
     if(section.bucket==='reviewDayBoard' && section.id==='slack' && (typeof value.enabled!=='boolean' || typeof value.workspace!=='string' || value.workspace.length>80 || typeof value.channel!=='string' || value.channel.length>100 || value.startTime!==undefined && !/^([01]\d|2[0-3]):[0-5]\d$/.test(value.startTime) || value.endTime!==undefined && !/^([01]\d|2[0-3]):[0-5]\d$/.test(value.endTime))) invalid();

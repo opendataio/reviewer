@@ -23,7 +23,9 @@ export function concludeCI(log, samples, files, baseSha, introducedBinding, head
   const base=matching.find(sample=>sample.kind==='base');
   const peers=matching.filter(sample=>sample.kind==='peer');
   const flaky=samples.find(sample=>sample.kind==='same-head' && sample.sha===head && sample.success);
-  if (!introducedBinding && flaky) return {origin:'transient',action:'retry',reason:'The same job passed on this PR commit.',
+  if (introducedBinding)
+    return {origin:'pr',action:'repair',reason:introducedBinding.reason.slice(0,320),changedFile:introducedBinding.path,witnesses:[]};
+  if (flaky) return {origin:'transient',action:'retry',reason:'The same job passed on this PR commit.',
     flaky:true,witnesses:[{kind:flaky.kind,url:flaky.url,sha:flaky.sha}]};
   if (base || peers.length) {
     const witness=base || peers[0];
@@ -32,8 +34,6 @@ export function concludeCI(log, samples, files, baseSha, introducedBinding, head
       witnesses:matching.map(({kind,url,sha})=>({kind,url,sha})),
       onCurrentBase:matching.some(sample=>sample.kind==='base' && sample.sha===baseSha)};
   }
-  if (introducedBinding)
-    return {origin:'pr',action:'repair',reason:introducedBinding.reason.slice(0,320),changedFile:introducedBinding.path,witnesses:[]};
   const passing=samples.find(sample=>sample.kind==='base' && sample.sha===baseSha && sample.success);
   const local=String(log.tail || '').split('\n').find(line=>deterministicPattern.test(line) &&
     !/\bCONFLICT \(/i.test(line) && files.some(file=>line.includes(file)));

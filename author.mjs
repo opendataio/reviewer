@@ -3,7 +3,7 @@ import {prepareLMCacheTests,missingNativeTestEnvironment} from './lmcache-test-e
 import {ensurePytest,pytestRequirement} from './pytest-environment.mjs';
 import {ensureRust,rustValidationScope} from './rust-validation.mjs';
 import {verifiedRecoveryLesson} from './recovery-learning.mjs';
-import {preCommitFailure,ownUnsignedTip} from './validation-report.mjs';
+import {preCommitFailure,inheritedFormattingHooks,ownUnsignedTip} from './validation-report.mjs';
 import {followThrough,contextSymbols,awaitingAuthorEvidence,authorCheckEvidence,retainAuthorHold} from './follow-through.mjs';
 import {preCommitCommand,validationPython} from './validation-tools.mjs';
 import { execFile } from 'node:child_process';
@@ -97,7 +97,7 @@ async function authorFailures(pr,checks) {
     throw Error('PR 提交刚刚变更');
   const ignored=repositoryPolicy(pr.repo)?.validation.failureNameIgnorePattern;
   const all=checks.map(item=>({name:[item.workflowName,item.name || item.context].filter(Boolean).join(' / '),jobName:item.name || item.context,result:item.conclusion || item.state || item.status,url:item.detailsUrl || item.targetUrl}));
-  return selectedFailures(pr,required?.filter(check=>!ignored?.test(check.name)) ?? null,all);
+  return selectedFailures(pr,required?.filter(check=>!ignored?.test(check.name)) ?? null,all.filter(check=>!ignored?.test(check.name)),{own:true});
 }
 
 async function fullState(pr) {
@@ -878,11 +878,32 @@ async function validateOwn(pr,directory,changed,base=pr.baseSha) {
   const tests=changed.filter(path=>/^tests\/.+\.py$/.test(path) && /(?:^|\/)test[^/]*\.py$/.test(path)).slice(0,8);
   const options={cwd:directory,env,timeout:360000,maxBuffer:3*1024*1024};
   const [preCommit,prefix]=await preCommitCommand(stateDir,options);
-  await run(preCommit,[...prefix,'run','--all-files'],options).then(x=>snippets.push(readOutput(x.stdout).slice(-4500))).catch(error=>{
+  const hooksArgs=[...prefix,'run'];
+  try {
+    const result=await run(preCommit,[...hooksArgs,'--all-files'],options);
+    snippets.push(readOutput(result.stdout).slice(-4500));
+  } catch(error) {
     const report=preCommitFailure({stdout:readOutput(error.stdout),stderr:readOutput(error.stderr),
       message:readOutput(error.message),code:error.code,killed:error.killed});
-    throw Object.assign(Error(readableNote(report.summary)),{validationReport:report});
-  });
+    const hooks=inheritedFormattingHooks({...report,details:readOutput(error.stdout)+'\n'+readOutput(error.stderr)});
+    const files=hooks.length?(await git(directory,['diff','--name-only','-z','HEAD'])).split('\0').filter(Boolean):[];
+    const paths=['.pre-commit-config.yaml',...files];
+    // Exempt only proven baseline content with identical hook configuration.
+    const unchanged=files.length && files.every(path=>!allPaths.includes(path)) &&
+      !await git(directory,['--literal-pathspecs','diff','--name-only',base,'HEAD','--',...paths]);
+    if (!unchanged || await git(directory,['diff','--cached','--name-only']))
+      throw Object.assign(Error(readableNote(report.summary)),{validationReport:report});
+    await git(directory,['--literal-pathspecs','restore','--worktree','--',...files]);
+    const existing=(await git(directory,['diff','--name-only','--diff-filter=ACMRT','-z',base+'...HEAD'])).split('\0').filter(Boolean);
+    for (const hook of hooks) if (existing.length) {
+      const result=await run(preCommit,[...hooksArgs,hook,'--files',...existing.map(file=>'./'+file)],options);
+      snippets.push(readOutput(result.stdout).slice(-4500));
+    }
+    const skipped=[...new Set([...skip,...hooks])].join(',');
+    const result=await run(preCommit,[...hooksArgs,'--all-files'],{...options,env:{...env,SKIP:skipped}});
+    snippets.push('Baseline formatting debt: '+hooks.join(', ')+' · '+files.length+' unchanged files',
+      readOutput(result.stdout).slice(-4500));
+  }
   let validation={testStatus:'none'};
   if (tests.length) {
     try {
@@ -1040,7 +1061,7 @@ export async function repairTrackedCI(pr,check,signature,authorized) {
     /\btests\/[\w/.-]+\.py::[\w:]+/.test(item.tail));
   if (!hit) throw Error('当前目标分支的失败证据不足，无法自动提交修复 PR');
   await openSharedCIFix({...pr,canPush:true,headRepo},[hit],{login:account.login,authorized,
-    verify:remote=>remote.state==='open' && !remote.draft && remote.head.sha===pr.head && remote.base.ref===pr.baseRef});
+    verify:remote=>remote.state==='open' && remote.head.sha===pr.head && remote.base.ref===pr.baseRef});
   if (!hit.conclusion.fixURL) throw Error('修复未通过验证，未创建 PR');
   return hit.conclusion.fixURL;
 }
@@ -1466,10 +1487,6 @@ export async function runAuthor(id, action, automatic = false, selectedChecks) {
       if (automatic) await retryCI(pr,logs);
       saveCI(pr,logs);
       await diagnoseCI(pr,logs).catch(()=>{});
-      if (automatic) {
-        await openSharedCIFix(pr,logs).catch(error=>log('公共 CI 修复暂未发布 · '+readableNote(error.message),pr.id));
-        saveCI(pr,logs);
-      }
     }
     if (action!=='rebase' && !/^提交缺少 Signed-off-by/.test(pr.intervention?.detail || pr.error || '') && !(hasConflict(pr) || (allowRebase && pr.behind)) && !pr.feedback.length && !actionable.length) {
       set(id,{phase:'watching',fetchRetry:null,lastAction:logs.length?'已完成 CI 归因':'暂无需要处理的改动'});
@@ -1578,8 +1595,6 @@ export async function nextAuthor() {
         await retryCI(diagnostic,logs);
         saveCI(diagnostic,logs);
         await diagnoseCI(diagnostic,logs).catch(()=>{});
-        await openSharedCIFix(diagnostic,logs).catch(error=>log('公共 CI 修复暂未发布 · '+readableNote(error.message),diagnostic.id));
-        saveCI(diagnostic,logs);
         if (get('own',diagnostic.id)?.intervention?.kind==='ci') set(diagnostic.id,{intervention:null});
         if (logs.some(check=>check.conclusion.origin==='pr') && diagnostic.canPush && !authorAttention(get('own',diagnostic.id),mode))
           set(diagnostic.id,{phase:'needs',attempt:null});

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {preCommitFailure,ownUnsignedTip} from '../validation-report.mjs';
+import {preCommitFailure,inheritedFormattingHooks,ownUnsignedTip} from '../validation-report.mjs';
 test('failed hook is preserved after thousands of passing lines and across stderr',()=>{
  const report=preCommitFailure({stdout:'First hook........Passed\n'.repeat(200)+'rust-clippy........Failed\n- hook id: rust-clippy\n- exit code: 101\n',stderr:'error: io-uring is not supported here',code:1});
  assert.match(report.summary,/rust-clippy/);assert.doesNotMatch(report.summary,/First hook/);
@@ -66,4 +66,15 @@ test('missing Rust provisions an isolated toolchain and verifies both hook compo
     assert.ok(calls.some(([tool,args])=>tool==='/bin/sh' && args.includes('rustfmt') && args.includes('clippy')));
     assert.deepEqual(calls.slice(-3),[['cargo',['--version']],['cargo',['fmt','--version']],['cargo',['clippy','--version']]]);
   } finally {await rm(state,{recursive:true,force:true});}
+});
+
+test('detects only completed runs with exclusively inherited formatter failures',()=>{
+  const details=['fix end of files........Failed','- hook id: end-of-file-fixer',
+    '- exit code: 1','- files were modified by this hook','',
+    'trim trailing whitespace........Failed','- hook id: trailing-whitespace',
+    '- files were modified by this hook','','lint........Passed',''].join('\n');
+  const report={details,exitCode:1};
+  assert.deepEqual(inheritedFormattingHooks(report),['end-of-file-fixer','trailing-whitespace']);
+  assert.deepEqual(inheritedFormattingHooks({...report,timedOut:true}),[]);
+  assert.deepEqual(inheritedFormattingHooks({...report,details:details+'lint........Failed\n- hook id: ruff\n'}),[]);
 });

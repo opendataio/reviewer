@@ -39,8 +39,10 @@ export async function checksFor(pr) {
 export async function requiredCheckState(pr) {
   const flags=['pr','checks',String(pr.number),'--repo',pr.repo,'--required','--json','name,bucket,state,workflow,link'];
   const options={timeout:30000,maxBuffer:3*1024*1024,env:{...process.env,GH_HOST:'github.com',GH_PROMPT_DISABLED:'1'}};
-  const stdout=await run('gh',flags,options).then(result=>result.stdout).catch(error=>
-    [1,8].includes(error.code) && error.stdout ? error.stdout : null);
+  const stdout=await run('gh',flags,options).then(result=>result.stdout).catch(error=>{
+    if (error.code===1 && /^no required checks reported on the '.+' branch\s*$/m.test(error.stderr || '')) return '[]';
+    return [1,8].includes(error.code) && error.stdout ? error.stdout : null;
+  });
   if (stdout===null) return null;
   try {
     const checks=JSON.parse(stdout);

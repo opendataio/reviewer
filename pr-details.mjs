@@ -3,6 +3,7 @@ import { pull,pullFiles } from './github.mjs';
 import { checksFor,requiredCheckState } from './approval.mjs';
 import { checkKey,failedCheck,selectCurrentFailures } from './pr-ci-policy.mjs';
 import { projectAllowed } from './projects.mjs';
+import {ownCIIncidentActions} from './ci-incidents.mjs';
 import { model } from './model.mjs';
 
 export function prIdentity(value) {
@@ -25,9 +26,11 @@ export function prDetails(input) {
   const activity=[...new Map([...list('activity'),...list('prActivity')]
     .filter(item=>item.pr?.toLowerCase()===pr.id).map(item=>[item.id,item])).values()]
     .sort((a,b)=>b.at.localeCompare(a.at) || b.id.localeCompare(a.id));
-  const ci=get('prChecks',pr.id),review=get('selfReview',pr.id);
+  const ci=get('prChecks',pr.id),review=get('selfReview',pr.id),policy=get('prCIPolicy',pr.id);
+  const own=Boolean(get('own',pr.id));
   return {id:pr.id,head:pr.head,activity:activity.slice(offset,offset+50),next:offset+50<activity.length?offset+50:null,
-    ci:ci || null,watch:get('prCIPolicy',pr.id)?.checks || [],watchNames:get('prCIPolicy',pr.id)?.names || {},review:review?.head===pr.head?review:null};
+    ci:ci || null,own,scope:policy?.scope || 'all',ignored:policy?.ignored || [],incidentActions:own?ownCIIncidentActions(pr,ci):{},
+    watch:policy?.checks || [],watchNames:policy?.names || {},review:review?.head===pr.head?review:null};
 }
 export async function refreshPRChecks(value) {
   const target=knownPR(value),remote=await pull(target.repo,target.number);
@@ -54,9 +57,12 @@ export async function savePRWatch(input) {
   if (input.head!==snapshot.head || !Array.isArray(input.checks) || input.checks.length>200 ||
       input.checks.some(id=>!snapshot.checks.some(check=>check.id===id && !check.required) && !(previous?.checks.includes(id) && !snapshot.checks.some(check=>check.id===id))))
     throw Error('CI 选择已过期，请刷新后重试');
-  put('prCIPolicy',snapshot.id,{id:snapshot.id,checks:[...new Set(input.checks)],names:{...previous?.names,...Object.fromEntries(snapshot.checks.filter(check=>!check.required).map(check=>[check.id,check.name]))},at:time()});
-  // Re-enter the normal scheduler with the new CI scope.
   const own=get('own',snapshot.id);
+  if (input.scope!==undefined && (!own || !['all','required'].includes(input.scope))) throw Error('CI 选择已过期，请刷新后重试');
+  const ignored=input.restore===undefined?previous?.ignored:(previous?.ignored || []).filter(id=>id!==input.restore);
+  if (input.restore!==undefined && (!own || !previous?.ignored?.includes(input.restore))) throw Error('CI 选择已过期，请刷新后重试');
+  put('prCIPolicy',snapshot.id,{...previous,id:snapshot.id,scope:input.scope ?? previous?.scope,ignored,checks:[...new Set(input.checks)],names:{...previous?.names,...Object.fromEntries(snapshot.checks.filter(check=>!check.required).map(check=>[check.id,check.name]))},at:time()});
+  // Re-enter the normal scheduler with the new CI scope.
   if (own) put('own',own.id,{...own,checked:'',attempt:null,nextAttempt:0});
   const scan=get('ciScan',snapshot.id);
   if (scan) put('ciScan',snapshot.id,{...scan,attempted:'',fingerprint:null});

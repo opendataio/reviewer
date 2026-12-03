@@ -38,7 +38,9 @@ export function followThrough(pr,mode,{fingerprint,now=Date.now(),limit=10}={}) 
   // before the failing checks. Reassess those once without the old backoff.
   const recheckLegacyValidation=!pr.localValidation && /^pre-commit 未通过 · /.test(detail) &&
     /\bPassed\b/.test(detail) && !/\bFailed\b/.test(detail);
-  const retryRevision=recheckLegacyValidation?'legacy-validation-v1':null;
+  const baselineFormatting=/^本地候选 pre-commit 校验受阻/.test(detail) &&
+    /hook id: (?:end-of-file-fixer|trailing-whitespace)/.test(detail);
+  const retryRevision=baselineFormatting?'baseline-formatting-v1':recheckLegacyValidation?'legacy-validation-v1':null;
   const previous=pr.followThrough?.fingerprint===fingerprint?pr.followThrough:null;
   const old=retryRevision && previous?.retryRevision!==retryRevision?null:previous;
   const attempts=old?.attempts || 0;

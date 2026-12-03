@@ -125,7 +125,7 @@ async function request(path, data) {
   }
   if (!response.ok) throw Error(result.error);
   if (response.status===202 && result.commandId) {
-    for (let attempt=0;attempt<(['own-review','pr-ci-repair','connection-install','connection-check'].includes(path)?720:24);attempt++) {
+    for (let attempt=0;attempt<(['own-review','pr-ci-repair','pr-ci-disposition','connection-install','connection-check'].includes(path)?720:24);attempt++) {
       const command=await request('admin-command-status',{id:result.commandId});
       if (command.status==='done') return command.result ?? {ok:true};
       if (command.status==='failed') throw Error(command.error);
@@ -1717,18 +1717,39 @@ async function loadPRContext(id,{offset=0,refreshCI=false}={}) {
   const previous=contextState.get(id);
   if (offset) data.activity=[...(previous?.activity || []),...data.activity];
   contextState.set(id,data);
-  const ci=data.ci,watch=new Set(data.watch),failures=(ci?.checks || []).filter(failureResult);
-  section.innerHTML=`<h3>${uiCopy("ui.current-failing-ci")}</h3>
-    <p class="description">${ci?escape(ci.head.slice(0,8))+' · '+when(ci.at):uiCopy("ui.current-head-ci-has-not-been-loaded")} ${uiCopy("ui.required-ci-is-always-followed-automatically")}</p>
+  const ci=data.ci,watch=new Set(data.watch),ignored=new Set(data.ignored || []);
+  const rows=(ci?.checks || []).filter(check=>data.own
+    ? data.scope!=='required' || check.required || watch.has(check.id) || ignored.has(check.id)
+    : failureResult(check) || !check.required && watch.has(check.id));
+  const failures=rows.filter(check=>failureResult(check) && !ignored.has(check.id));
+  section.innerHTML=`<h3>${uiCopy(data.own?'ownCI.title':'ui.current-failing-ci')}</h3>
+    <p class="description">${ci?escape(ci.head.slice(0,8))+' · '+when(ci.at):uiCopy("ui.current-head-ci-has-not-been-loaded")} ${uiCopy(data.own?'ownCI.description':'ui.required-ci-is-always-followed-automatically')}</p>
     <div class="actions">${action(uiCopy("ui.refresh-ci"),'pr-ci-refresh',id,'ghost')}</div>
     ${ci?`<form class="form" data-pr-ci-form data-head="${escape(ci.head)}">
-      ${failures.length?failures.map(check=>`<div class="pr-ci-check">
-        <label><input type="checkbox" name="repair" value="${escape(check.id)}"> <span data-no-translate>${escape(check.name)}</span> · ${escape(check.result)} ${check.required?'(required)':''}</label>
-        ${external(check.url,uiCopy("ui.ci-logs"))}
-        ${check.required?`<small>${uiCopy("ui.automatically-followed")}</small>`:`<label><input type="checkbox" name="watch" value="${escape(check.id)}" ${watch.has(check.id)?'checked':''}> ${uiCopy("ui.automatically-follow-this-ci")}</label>`}
-      </div>`).join(''):`<p class="description">${uiCopy("ui.no-known-failing-ci-on-this-commit")}</p>`}
-      ${(ci.checks || []).filter(check=>!failureResult(check) && !check.required && watch.has(check.id)).map(check=>`<label><input type="checkbox" name="watch" value="${escape(check.id)}" checked> ${uiCopy("ui.automatic-follow-up")} <span data-no-translate>${escape(check.name)}</span> · ${escape(check.result)}</label>`).join('')}
-      ${data.watch.filter(key=>!ci.checks.some(check=>check.id===key)).map(key=>`<label><input type="checkbox" name="watch" value="${escape(key)}" checked> ${uiCopy("ui.automatic-follow-up")} <span data-no-translate>${escape(data.watchNames[key] || key)}</span> ${uiCopy("ui.not-found-on-the-current-commit-yet")}</label>`).join('')}
+      ${data.own?`<label>${uiCopy('ownCI.scope')}<select name="ciScope">
+        <option value="all" ${data.scope==='all'?'selected':''}>${uiCopy('ownCI.all')}</option>
+        <option value="required" ${data.scope==='required'?'selected':''}>${uiCopy('ownCI.required')}</option>
+      </select></label>`:''}
+      ${rows.length?rows.map(check=>{
+        const failed=failureResult(check),skip=ignored.has(check.id),incident=data.incidentActions?.[check.id];
+        return `<div class="pr-ci-check">
+          <label>${failed && !skip?`<input type="checkbox" name="repair" value="${escape(check.id)}">`:''}
+            <span data-no-translate>${escape(check.name)}</span> · ${escape(check.result)}
+            ${check.required?uiCopy('ownCI.requiredBadge'):''}</label>
+          ${external(check.url,uiCopy("ui.ci-logs"))}
+          ${skip?`<small>${uiCopy('ownCI.ignored')}</small>${action(uiCopy('ownCI.restore'),'pr-ci-restore',check.id,'ghost')}`:
+            check.required || data.own && data.scope==='all'?`<small>${uiCopy("ui.automatically-followed")}</small>`:
+            `<label><input type="checkbox" name="watch" value="${escape(check.id)}" ${watch.has(check.id)?'checked':''}> ${uiCopy("ui.automatically-follow-this-ci")}</label>`}
+          ${incident && !skip?`<small>${uiCopy('ownCI.'+incident.origin)}</small><div class="actions">
+            ${incident.fixURL?external(incident.fixURL,uiCopy('ownCI.openFix')):incident.fix?action(uiCopy('ownCI.fix'),'pr-ci-fix',check.id):''}
+            ${incident.issueURL?external(incident.issueURL,uiCopy('ui.open-issue')):incident.goodSecond?action(uiCopy('ownCI.goodSecond'),'pr-ci-good-second',check.id):''}
+            ${action(uiCopy('ownCI.ignore'),'pr-ci-ignore',check.id,'ghost')}
+          </div>`:''}
+        </div>`;
+      }).join(''):`<p class="description">${uiCopy(data.own?'ownCI.empty':'ui.no-known-failing-ci-on-this-commit')}</p>`}
+      ${data.watch.filter(key=>!rows.some(check=>check.id===key && !ignored.has(key) && !(data.own && data.scope==='all'))).map(key=>
+        data.own && ci.checks.some(check=>check.id===key)?`<input type="hidden" name="watch" value="${escape(key)}">`:
+        `<label><input type="checkbox" name="watch" value="${escape(key)}" checked> ${uiCopy("ui.automatic-follow-up")} <span data-no-translate>${escape(data.watchNames[key] || key)}</span> ${uiCopy("ui.not-found-on-the-current-commit-yet")}</label>`).join('')}
       <div class="actions">${failures.length?action(uiCopy("ui.ask-ai-to-fix-selected-ci"),'pr-ci-repair',id,'primary'):''}${action(uiCopy("ui.save-automatic-follow-up"),'pr-ci-watch',id)}</div>
       <p class="description">${uiCopy("ui.ai-reads-the-logs-and-classifies-the-failure-first")}</p>
     </form>`:''}
@@ -1954,14 +1975,24 @@ document.addEventListener('click', async event => {
       return;
     }
     if (name==='pr-activity-more') {await loadPRContext(id,{offset:contextState.get(id)?.next || 0});return;}
+    if (['pr-ci-fix','pr-ci-good-second','pr-ci-ignore','pr-ci-restore'].includes(name)) {
+      const pr=drawer.dataset.prContext;
+      const current=contextState.get(pr);
+      if (!current?.ci) return;
+      const kind=name.slice('pr-ci-'.length);
+      if (kind==='restore') await request('pr-ci-watch',{id:pr,head:current.ci.head,checks:current.watch,restore:id});
+      else await request('pr-ci-disposition',{id:pr,head:current.ci.head,check:id,kind});
+      if (drawer.dataset.prContext===pr) await loadPRContext(pr);
+      return;
+    }
     if (['pr-ci-refresh','pr-ci-watch','pr-ci-repair'].includes(name)) {
       const section=drawer.querySelector('[data-pr-context]');
       if (section?.dataset.prContext!==id) return;
       const form=section.querySelector('[data-pr-ci-form]');
-      const current=contextState.get(id);
       const input={id,head:form?.dataset.head};
       if (name==='pr-ci-watch') {
-        input.checks=[...section.querySelectorAll('input[name="watch"]:checked')].map(item=>item.value);
+        input.checks=[...section.querySelectorAll('input[name="watch"]:checked,input[type=hidden][name="watch"]')].map(item=>item.value);
+        if (form.elements.ciScope) input.scope=form.elements.ciScope.value;
       }
       if (name==='pr-ci-repair') {
         input.checks=[...section.querySelectorAll('input[name="repair"]:checked')].map(item=>item.value);
