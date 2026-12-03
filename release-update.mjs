@@ -102,12 +102,12 @@ export function releaseUpdater({directory,version,launch,endpoint,busy,readOnly=
       }
       await serial(async()=>{
         const [config,notice]=await Promise.all([preferences(),saved()]);
-        if (supported && config.enabled && notice.commit!==version && notice.status==='scheduled' && notice.dueAt<=now && !busy()) {
+        if (supported && config.enabled && notice.commit!==version && notice.status==='scheduled' && notice.dueAt<=now) {
           // The installer stages and tests before requesting an idle handoff.
           await writeUpdateFile(directory,'release-notice',{...notice,status:'staging'});
           start(directory,version,notice.commit,launch,endpoint);
         }
-        draining=notice.status==='installing' && notice.commit!==version;
+        draining=supported && config.enabled && ['ready','installing'].includes(notice.status) && notice.commit!==version;
         if (notice.status==='ready' && supported && config.enabled && !busy()) {
           draining=true;
           try { await writeUpdateFile(directory,'release-notice',{...notice,status:'installing'}); }

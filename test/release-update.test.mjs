@@ -34,18 +34,19 @@ test('default countdown, cancellation, rescheduling and idle handoff',async()=>{
     now=due+1;
     busy=true;
     await updater.tick();
-    assert.equal(starts.length,0);
-    busy=false;
-    await updater.tick();
     if (result.supported) {
       assert.equal(starts.length,1);
+      assert.equal((await updater.snapshot()).notice.status,'staging');
+      assert.equal(updater.draining(),false);
       await writeUpdateFile(directory,'release-notice',{commit:remote,dueAt:due,status:'ready'});
-      busy=true;
       await updater.tick();
       assert.equal((await updater.snapshot()).notice.status,'ready');
+      assert.equal(updater.draining(),true);
       busy=false;
       await updater.tick();
       assert.equal((await updater.snapshot()).notice.status,'installing');
+    } else {
+      assert.equal(starts.length,0);
     }
   } finally {await rm(directory,{recursive:true,force:true});}
 });
