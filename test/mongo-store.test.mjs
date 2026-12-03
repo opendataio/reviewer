@@ -179,6 +179,15 @@ test('SQLite default and MongoDB persistence, ordering, rollback, and failed wri
     assert.equal((await adminRequest('publish',{})).status,400);
     assert.equal((await adminRequest('connection-save',{app:'slack'})).status,400);
     await adminRequest('diagnostic',{path:'public/app.js',error:'fixture error'});
+    const chatId='12345678-1234-1234-1234-123456789012';
+    const chatPayload={id:chatId,text:'Queued while the worker is offline. 中文',context:true};
+    const chatSubmitted=await adminRequest('codex-chat-send',chatPayload);
+    assert.equal(chatSubmitted.status,202);assert.equal((await chatSubmitted.json()).chatId,chatId);
+    assert.equal((await adminRequest('codex-chat-send',chatPayload)).status,202);
+    assert.equal(await commands.countDocuments({action:'codex-chat-run'}),1);
+    assert.equal((await adminRequest('codex-chat-send',{...chatPayload,text:'different'})).status,400);
+    const queuedChat=await adminRequest('codex-chat-history',{}).then(response=>response.json());
+    assert.equal(queuedChat.messages[0].status,'pending');assert.equal(queuedChat.messages[0].text,chatPayload.text);
     const registry=client.db('reviewer').collection('instances');
     const expiredId='a'.repeat(64),offlineId='b'.repeat(64),revivedId='c'.repeat(64);
     const sample={machine:'Offline fixture',machineId:'fixture-machine',mode:'reviewer',platform:'darwin',port:1234,pid:1};
@@ -234,7 +243,7 @@ else process.exit(1);
 `,{mode:0o700});
     await writeFile(join(state,'review-model'),`#!${process.execPath}
 process.stdin.resume();
-process.stdin.once('end',()=>console.log(JSON.stringify({
+process.stdin.once('end',()=>console.log(JSON.stringify(process.argv.some(arg=>arg.endsWith('/schemas/chat.json'))?{reply:'Worker Codex reply'}:{
   summary:'Could you add a test for the empty input case?',comments:[],decision:'hold',reason:'Missing test coverage.',
 })));
 `,{mode:0o700});
@@ -258,6 +267,17 @@ process.stdin.once('end',()=>console.log(JSON.stringify({
     await completed(rule);
     adminState=await stateAt(adminBase);
     assert.equal(adminState.workerOnline,true);
+    await until(async()=>{
+      const history=await adminRequest('codex-chat-history',{}).then(response=>response.json());
+      return history.messages[0]?.status==='done';
+    });
+    const answeredChat=await adminRequest('codex-chat-history',{}).then(response=>response.json());
+    assert.equal(answeredChat.messages[0].reply,'Worker Codex reply');
+    const storedChat=await commands.findOne({_id:chatId});
+    assert.equal(storedChat.input.text,chatPayload.text);assert.equal(storedChat.expiresAt,undefined);
+    assert.equal((await adminRequest('codex-chat-send',chatPayload)).status,202);
+    assert.equal(await commands.countDocuments({action:'codex-chat-run'}),1);
+
     const presence=await until(async()=>{
       const snapshot=await stateAt(base);
       return snapshot?.deployments.instances.length===2?snapshot.deployments:false;
@@ -270,6 +290,15 @@ process.stdin.once('end',()=>console.log(JSON.stringify({
     assert.deepEqual(adminState.config.repos,['example/project']);
     assert.ok(adminState.profile.some(item=>item.text==='Use a concise question.'));
     assert.ok((await stateAt(base)).profile.some(item=>item.text==='Use a concise question.'));
+    await commands.insertMany(Array.from({length:25},(_,i)=>({_id:'chat-history-'+i,action:'codex-chat-run',status:'done',priority:false,
+      createdAt:new Date(Date.now()+i),input:{text:'history-'+i,context:true},result:{reply:'answer-'+i}})));
+    await until(async()=>await commands.countDocuments({action:'codex-chat-run'})===20);
+    const retainedChats=await adminRequest('codex-chat-history',{}).then(response=>response.json());
+    assert.equal(retainedChats.messages.length,20);assert.equal(retainedChats.messages[0].text,'history-24');
+    await commands.insertOne({_id:'interrupted-chat',action:'codex-chat-run',status:'running',priority:false,worker:'old-worker',
+      createdAt:new Date(Date.now()+100),startedAt:new Date(Date.now()-1000),expiresAt:new Date(Date.now()+86400000),input:{text:'interrupted',context:false}});
+    await until(async()=>((await commands.findOne({_id:'interrupted-chat'}))?.status==='interrupted'));
+    assert.equal((await commands.findOne({_id:'interrupted-chat'})).expiresAt,undefined);
     await completed(await submit('settings',{dailyLimit:6}));
     assert.equal((await stateAt(base)).config.dailyLimit,6);
     assert.equal((await stateAt(adminBase)).config.dailyLimit,6);

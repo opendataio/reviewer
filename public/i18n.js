@@ -1,4 +1,12 @@
 const phrases = {
+  'Codex 对话':'Codex chat','通过 Worker 的 Codex 进行文本对话，保存最近 20 轮请求和回复。':'Chat with the worker’s Codex and keep the latest 20 exchanges.',
+  '发送给 Codex':'Message for Codex','输入问题或文本…':'Enter a question or text…','携带最近对话':'Include recent conversation',
+  '文本对话不会执行本机命令。请求由 Worker 处理，管理员端只读写 MongoDB。':'Text chat does not execute local commands. The worker handles requests; the administrator only reads and writes MongoDB.',
+  'Worker 当前离线，发送后将排队等待。':'The worker is offline. Sent messages will be queued.',
+  '发送到 Worker':'Send to worker','刷新对话':'Refresh chat','最近 20 轮对话':'Latest 20 exchanges','暂无对话，发送第一条消息。':'No conversation yet. Send your first message.',
+  '等待 Worker':'Waiting for worker','Codex 正在回复':'Codex is replying','已完成':'Completed','请求失败':'Request failed','执行已中断':'Interrupted','你':'You',
+  '消息已保存，等待 Worker 回复':'Message saved. Waiting for the worker’s reply.',
+
   '当前失败 CI':'Current failing CI','刷新 CI':'Refresh CI','让 AI 修复所选 CI':'Ask AI to fix selected CI',
   '保存自动跟进范围':'Save automatic follow-up','自动跟进此 CI':'Automatically follow this CI',
   '默认自动跟进':'Automatically followed','Activity 历史':'Activity history','加载更早的活动':'Load earlier activity',

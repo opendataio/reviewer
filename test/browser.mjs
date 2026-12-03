@@ -616,6 +616,46 @@ console.log(JSON.stringify({html_url:'https://github.com/example/project/issues/
   await until(()=>evaluate("Boolean(document.querySelector('[data-action=own-review]'))"));
   await evaluate("document.querySelector('[data-action=own-review]').click()");
   await until(()=>evaluate("window.prContextCalls.some(call=>call.endpoint==='/api/own-review')"));
+
+  await evaluate(`(() => {
+    const original=window.fetch;window.chatCalls=[];window.failChatOnce=true;
+    window.chatFixture=Array.from({length:20},(_,i)=>({id:'chat-'+i,at:'2026-12-03T00:00:00Z',status:'done',
+      text:i?'Question '+i:'<img src=x onerror="window.chatXSS=1">',reply:i?'Answer '+i:'<script>window.chatXSS=1</script>'}));
+    window.fetch=async (endpoint,options)=>{
+      if(endpoint==='/api/codex-chat-history') return Response.json({messages:window.chatFixture});
+      if(endpoint==='/api/codex-chat-send') {
+        const input=JSON.parse(options.body);window.chatCalls.push(input);
+        if(window.failChatOnce) {window.failChatOnce=false;throw Error('Network lost after send');}
+        window.chatFixture=[{...input,at:'2026-12-03T00:01:00Z',status:'pending'},...window.chatFixture].slice(0,20);
+        return Response.json({chatId:input.id},{status:202});
+      }
+      return original(endpoint,options);
+    };
+    document.querySelector('#detail').close();document.querySelector('[data-tab=codexChat]').click();
+  })()`);
+  await until(()=>evaluate("document.querySelectorAll('[data-chat-id]').length===20"));
+  assert.equal(await evaluate("document.querySelector('h1').textContent"),'Codex chat');
+  assert.equal(await evaluate("document.querySelector('[data-chat-id] pre').textContent"),'<img src=x onerror="window.chatXSS=1">');
+  assert.equal(await evaluate("document.querySelectorAll('[data-chat-history] img,[data-chat-history] script').length"),0);
+  assert.equal(await evaluate("Boolean(window.chatXSS)"),false);
+  await evaluate(`(() => {
+    const form=document.querySelector('[data-form=codex-chat]');
+    form.elements.message.value='A multiline message\\n第二行';form.elements.message.dispatchEvent(new Event('input',{bubbles:true}));
+    form.elements.context.checked=false;form.elements.context.dispatchEvent(new Event('input',{bubbles:true}));
+    form.requestSubmit(form.querySelector('[type=submit]'));
+  })()`);
+  await until(()=>evaluate("document.querySelector('[data-chat-notice]').textContent.includes('Network lost')"));
+  await evaluate("document.querySelector('[data-form=codex-chat]').requestSubmit(document.querySelector('[data-form=codex-chat] [type=submit]'))");
+  await until(()=>evaluate("window.chatCalls.length===2 && !document.querySelector('[data-form=codex-chat] [type=submit]').disabled"));
+  assert.equal(await evaluate("window.chatCalls[0].id===window.chatCalls[1].id"),true);
+  assert.equal(await evaluate("window.chatCalls[1].context"),false);
+  assert.equal(await evaluate("document.querySelector('[data-form=codex-chat] textarea').value"),'');
+  await until(()=>evaluate("document.querySelector('[data-chat-id] .chip').textContent==='Waiting for worker'"));
+  await evaluate("window.chatFixture[0].status='running';document.querySelector('[data-action=codex-chat-refresh]').click()");
+  await until(()=>evaluate("document.querySelector('[data-chat-id] .chip').textContent==='Codex is replying'"));
+  await evaluate("window.chatFixture[0].status='done';window.chatFixture[0].reply='Returned from worker Codex';document.querySelector('[data-action=codex-chat-refresh]').click()");
+  await until(()=>evaluate("document.querySelector('[data-chat-id]').textContent.includes('Returned from worker Codex')"));
+  assert.equal(await evaluate("document.documentElement.scrollWidth<=innerWidth"),true);
   console.log('PASS: browser filters, PR evidence, review samples, retry queue, Slack request sources, configuration transfer, and update log');
 } finally {
   socket?.close();

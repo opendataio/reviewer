@@ -1,3 +1,4 @@
+import {chatHistory,submitChat,answerChat,nextLocalChat,recoverLocalChat,activeCodexChat} from './codex-chat.mjs';
 import {knownPR,prDetails,refreshPRChecks,savePRWatch,repairSelection,reviewOwnPR} from './pr-details.mjs';
 import {repairTrackedCI as actOnSelectedCIRepair,authorFollowThrough,authorEvidenceWait} from './author.mjs';
 import { watchStorage } from './storage-recovery.mjs';
@@ -121,7 +122,7 @@ function snapshot(deployments) {
   return { nonce, config, configBackup:backupSettings(), codexModels:worker?.codexModels ?? codexModels,
     workspaceTitle:worker?.workspaceTitle ?? runtime.workspaceTitle, quotaTimeZone:worker?.quotaTimeZone ?? runtime.quotaTimeZone,
     version, storageTarget, mode:serviceMode, trackingPaused:trackingPaused(), deployments,
-    workerOnline:adminMode?adminWorkerOnline():true,
+    workerOnline:adminMode?adminWorkerOnline():true,codexChatRunning:adminMode?worker?.codexChatRunning || null:activeCodexChat(),
     updateLog:{history:release?.history || [],repository:release?.repository ?? null}, status:worker?.status ?? status,
     pullRequests, drafts, own, authorStatus:authorView, reviewDay:reviewDaySnapshot(), assigned:assignedPRSnapshot(),
     identities:list('identity'), slackSeen:recentSlackProfiles(),
@@ -150,6 +151,10 @@ async function requestReviewDayReport(manual=false) {
   if (manual && !task) throw Error('报告窗口尚未开始');
 }
 async function route(action, input, fromAdmin=false) {
+  if (action==='codex-chat-run') {
+    if (!fromAdmin) throw Error('请从 Codex 对话窗口发送');
+    return answerChat(input);
+  }
   if (action==='tracking-control') {
     if (typeof input.paused!=='boolean') throw Error('无效的跟进状态');
     if (trackingPaused()===input.paused) return;
@@ -328,7 +333,7 @@ async function route(action, input, fromAdmin=false) {
     const config=settings();
     const update={...config.preferences};
     for (const [key,values] of Object.entries({language:['zh','en'],theme:['light','dark'],
-      view:['queue','reviewDay','assigned','approvals','author','failedCI','profile','identity','projects','activity','updates','deployments','settings'],
+      view:['queue','reviewDay','assigned','approvals','author','failedCI','profile','identity','projects','activity','updates','deployments','codexChat','settings'],
       filter:['all','automatic','quotaFree','deferred','retrying','manualReview','oversize','reviewed','running','review','author','paused','complete'],
       ownFilter:['all','needs','failedCI','conflict','prepared','paused','history'],reviewedFilter:['all','sent','quiet','removed'],
       reviewDayGroup:['all','small','approved','autoMerge','removed'],reviewDayMerge:['all','ready','clear','conflicting','unknown','ended'],
@@ -523,7 +528,13 @@ async function handleRequest(req, res, remote) {
   try {
     if (remote && ['/api/review-day-report-receipt','/api/ci-jira-receipt','/api/slack-replay'].includes(url.pathname)) return send(res,403,{error:'仅允许本机入口'});
     const action=url.pathname.slice(5);
-    const input=await body(req,['config-preview','config-import','config-backup-save'].includes(action)?configTransferLimit:undefined);
+    const input=await body(req,['config-preview','config-import','config-backup-save'].includes(action)?configTransferLimit:action==='codex-chat-send'?80000:undefined);
+    if (action==='codex-chat-history') return send(res,200,{messages:await chatHistory()});
+    if (action==='codex-chat-send') {
+      const result=await submitChat(input);
+      if (!adminMode) void nextLocalChat().catch(error=>console.error('Codex chat:',error.message));
+      return send(res,202,result);
+    }
     if (action==='pr-details') {await refreshAdminStorage();return send(res,200,prDetails(input));}
     if (action==='instance-cleanup') return send(res,200,await presence.cleanup(input.ids));
     if (adminMode) {
@@ -552,8 +563,10 @@ createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', (
   console.log('Reviewer listening http://' + host);
   presence.start();
   if (adminMode) return;
+  recoverLocalChat();
+  setInterval(()=>void nextLocalChat().catch(error=>console.error('Codex chat:',error.message)),1000);
   if (storage==='mongodb') startAdminCommands((action,input)=>route(action,input,true),()=>({
-    defaults:localConfig.defaults, status, authorStatus, activeReviews:activeReviews(), codexModels, budget:quota(),
+    defaults:localConfig.defaults, status, authorStatus, activeReviews:activeReviews(), codexChatRunning:activeCodexChat(), codexModels, budget:quota(),
     workspaceTitle:runtime.workspaceTitle, quotaTimeZone:runtime.quotaTimeZone, connections:connectionState(),
   }),error=>console.error('Reviewer database control:',error.message));
   if (process.env.REVIEWER_NO_BACKGROUND) return;

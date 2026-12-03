@@ -4,7 +4,7 @@ import { mongoControl, sharedRuntime } from './store.mjs';
 const instance=randomUUID();
 const controls=new Set(['settings','pause','own-pause','tracking-control','review-control','project-save','project-delete']);
 const operations=new Set([
-  'pr-ci-refresh','pr-ci-watch','pr-ci-repair','own-review','own-run','own-sync','own-labels','ci-incident-scan','ci-incident-action',
+  'codex-chat-run','pr-ci-refresh','pr-ci-watch','pr-ci-repair','own-review','own-run','own-sync','own-labels','ci-incident-scan','ci-incident-action',
   'track','generate','review-day-queue','assigned-queue','draft-save','feedback','review-history',
   'rule-save','rule-delete','proposal','reviewer-comments','reviewer-comment-feedback',
   'human-comment-confirm','human-comment-remove','identity-save','identity-delete',
@@ -15,6 +15,7 @@ const workerOnline = runtime => Boolean(runtime && Date.now()-Date.parse(runtime
 export const adminWorkerOnline = () => workerOnline(sharedRuntime());
 
 export async function submitAdminCommand(action,input) {
+  if (action==='codex-chat-run') throw Error('请从 Codex 对话窗口发送');
   if (!allowed(action)) throw Error('管理员模式不支持此操作');
   const id=randomUUID();
   await mongoControl('enqueue',{_id:id,source:instance,action,input,priority:controls.has(action)});

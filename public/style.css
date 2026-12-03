@@ -307,3 +307,11 @@ th[aria-sort] .column-sort span { opacity:1; }
 [data-pr-context] input[type="checkbox"] { width: auto; flex: 0 0 auto; }
 [data-pr-context] .actions { flex-wrap: wrap; }
 [data-pr-context] code, [data-pr-context] li { overflow-wrap: anywhere; }
+
+.codex-chat-form { padding:18px; }
+.codex-chat-form .checkbox-label { display:flex; align-items:center; gap:8px; }
+.codex-chat-form input[type=checkbox] { width:auto; }
+.codex-chat-message { padding:18px; border-bottom:1px solid var(--line); }
+.codex-chat-message header { display:flex; flex-wrap:wrap; align-items:center; gap:10px; color:var(--muted); }
+.codex-chat-message pre { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; line-height:1.65; margin:8px 0 16px; }
+.codex-chat-message h3 { margin:12px 0 0; font-size:13px; color:var(--muted); }

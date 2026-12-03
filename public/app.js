@@ -4,7 +4,7 @@ const chartModule=await import('/review-day-charts.js').catch(()=>null);
 const content = document.querySelector('#content');
 const drawer = document.querySelector('#detail');
 const connectionStatus = document.querySelector('#connection-status');
-const navNames = {queue:'PR 队列',reviewDay:'Review Day',assigned:'分配给我',approvals:'批准总结',author:'我的 PR',failedCI:'Failed CI',identity:'人物与身份',projects:'项目',profile:'审查画像',activity:'活动记录',updates:'更新记录',deployments:'部署实例',settings:'连接与设置'};
+const navNames = {queue:'PR 队列',reviewDay:'Review Day',assigned:'分配给我',approvals:'批准总结',author:'我的 PR',failedCI:'Failed CI',codexChat:'Codex 对话',identity:'人物与身份',projects:'项目',profile:'审查画像',activity:'活动记录',updates:'更新记录',deployments:'部署实例',settings:'连接与设置'};
 const phases = {checking:'读取中',queued:'等我 Review',ready:'草稿待看',reviewer:'等我 Review',manualReview:'待人工审查',author:'等作者',quiet:'已审查，无评论',
   approved:'已批准',merged:'已合并',paused:'已暂停',ignored:'已忽略',closed:'已关闭',draftPR:'Draft PR',private:'私有仓库',own:'自己的 PR',
   old:'超出时间范围',disabled:'项目已停用',filtered:'人物规则未通过',needs:'等我处理',prepared:'候选已验证',running:'等 CI',watching:'跟进中',
@@ -643,6 +643,42 @@ function deploymentsPage() {
     }).join('')}</div>`;
 
 }
+let chatMessages=[],chatDraft='',chatContext=true,chatRequestId,chatLoading=false,chatSending=false;
+const chatStatus={pending:'等待 Worker',running:'Codex 正在回复',done:'已完成',failed:'请求失败',interrupted:'执行已中断'};
+function codexChatPage() {
+  return hero('Codex 对话','通过 Worker 的 Codex 进行文本对话，保存最近 20 轮请求和回复。')+
+    `<section class="panel"><form class="form codex-chat-form" data-form="codex-chat">
+      <label>发送给 Codex<textarea name="message" maxlength="16000" rows="5" required placeholder="输入问题或文本…">${escape(chatDraft)}</textarea></label>
+      <label class="checkbox-label"><input type="checkbox" name="context" ${chatContext?'checked':''}> 携带最近对话</label>
+      <p class="description">文本对话不会执行本机命令。请求由 Worker 处理，管理员端只读写 MongoDB。</p>
+      ${!state.workerOnline?'<p class="notice">Worker 当前离线，发送后将排队等待。</p>':''}
+      <div class="actions"><button type="submit" class="button primary" ${chatSending?'disabled':''}>发送到 Worker</button>${action('刷新对话','codex-chat-refresh','','ghost')}</div>
+      <p role="status" data-chat-notice></p>
+    </form></section><section class="panel"><div class="panel-heading"><h2>最近 20 轮对话</h2></div><div data-chat-history aria-live="polite">${chatHistoryMarkup()}</div></section>`;
+}
+function chatHistoryMarkup() {
+  return chatMessages.length?chatMessages.map(row=>`<article class="codex-chat-message" data-chat-id="${escape(row.id)}">
+    <header><time>${when(row.at)}</time> <span class="chip ${row.status==='failed' || row.status==='interrupted'?'error':row.status==='done'?'approved':'checking'}">${chatStatus[row.status] || '等待 Worker'}</span></header>
+    <h3>你</h3><pre data-no-translate>${escape(row.text)}</pre>
+    ${row.reply?`<h3>Codex</h3><pre data-no-translate>${escape(row.reply)}</pre>`:''}
+    ${row.error?`<p class="notice" data-no-translate>${escape(row.error)}</p>`:''}
+    </article>`).join(''):'<p class="empty">暂无对话，发送第一条消息。</p>';
+}
+async function loadCodexChat() {
+  if (chatLoading) return;
+  chatLoading=true;
+  try {
+    const result=await request('codex-chat-history',{});
+    const changed=JSON.stringify(chatMessages)!==JSON.stringify(result.messages);
+    chatMessages=result.messages;
+    const history=content.querySelector('[data-chat-history]');
+    if (active==='codexChat' && history && changed) {history.innerHTML=chatHistoryMarkup();displayLanguage(history);}
+  } catch(error) {
+    const notice=content.querySelector('[data-chat-notice]');
+    if (notice) notice.textContent=error.message;
+  } finally {chatLoading=false;}
+}
+setInterval(()=>{if (active==='codexChat') void loadCodexChat();},2000);
 function activity() {
   const intake=state.intake.map(item=>`<li><time>${when(item.at)}</time><div>${escape(item.repo+'#'+item.number+' · '+item.label+' · '+item.reason)}${item.actor?' · @'+escape(item.actor):''}</div></li>`).join('');
   const incidents=state.maintenance.map(item=>`<li><time>${when(item.at)}</time><div>${escape(item.text)}${item.detail?'<p>'+escape(item.detail)+'</p>':''}</div></li>`).join('');
@@ -1445,7 +1481,8 @@ function render() {
   searchRows.clear();
   trackedPRs=new Map(state.pullRequests.map(pr=>[pr.id,pr]));
   searchEvidence=new Map([...state.assigned.rows,...state.reviewDay.rows].map(row=>[row.id,row]));
-  content.innerHTML = ({queue,reviewDay:reviewDayPage,assigned:assignedPage,approvals:approvalsPage,author:authorPage,failedCI:ciIncidentsPage,identity:identityPage,projects:projectPage,profile,activity,updates:updatesPage,deployments:deploymentsPage,settings:settingsPage})[active]();
+  content.innerHTML = ({queue,reviewDay:reviewDayPage,assigned:assignedPage,approvals:approvalsPage,author:authorPage,failedCI:ciIncidentsPage,codexChat:codexChatPage,identity:identityPage,projects:projectPage,profile,activity,updates:updatesPage,deployments:deploymentsPage,settings:settingsPage})[active]();
+  if (active==='codexChat') void loadCodexChat();
   applyRowSearch();
   display();
   renderedState=state;
@@ -1644,6 +1681,7 @@ document.addEventListener('click', async event => {
   if (name==='language') { language=language==='en'?'zh':'en';persistPreference({language});display();return; }
   if (name==='project-edit') { editProject(id);return; }
   if (name==='ci-jira-config') { editCIJira();return; }
+  if (name==='codex-chat-refresh') {void loadCodexChat();return;}
   if (name==='close') { drawer.close(); return; }
   if (name==='rule') { editRule(id); return; }
   if (name==='track-open') {
@@ -2082,11 +2120,33 @@ content.addEventListener('focusout',event=>{
   if (field.form?.matches('[data-form=settings]') && settingsNames.has(field.name) && field.form.dataset.dirty)
     saveField(field);
 });
+content.addEventListener('input',event=>{
+  if (!event.target.closest('[data-form=codex-chat]')) return;
+  if (event.target.name==='message') chatDraft=event.target.value;
+  if (event.target.name==='context') chatContext=event.target.checked;
+  chatRequestId=undefined;
+});
 document.addEventListener('submit',async event => {
   const form = event.target;
   if (!form.dataset.form) return;
   event.preventDefault();
   const button = event.submitter || form.querySelector('button[type=submit]') || form.querySelector('button');
+  if (form.dataset.form==='codex-chat') {
+    if (chatSending) return;
+    const text=form.elements.message.value,context=form.elements.context.checked;
+    chatRequestId ??= crypto.randomUUID();
+    chatSending=true;button.disabled=true;
+    try {
+      await request('codex-chat-send',{id:chatRequestId,text,context});
+      if (chatDraft===text) {chatDraft='';form.elements.message.value='';}
+      chatRequestId=undefined;
+      toast('消息已保存，等待 Worker 回复');
+      await loadCodexChat();
+    } catch(error) {
+      const notice=form.querySelector('[data-chat-notice]');if (notice) notice.textContent=error.message;
+    } finally {chatSending=false;button.disabled=false;}
+    return;
+  }
   if (form.dataset.form==='review-day-slack') {
     if (button) button.disabled=true;
     try {

@@ -37,6 +37,7 @@ async function load() {
     await commands.createIndexes([
       {key:{status:1, priority:1, createdAt:1, _id:1}},
       {key:{expiresAt:1}, expireAfterSeconds:0},
+      {key:{action:1,createdAt:-1,_id:-1},name:'command_action_history'},
     ]);
   }
   const runtime=admin?await control.findOne({_id:'worker'},{projection:{_id:0}}):null;
@@ -57,6 +58,10 @@ async function commit(changes) {
   return {};
 }
 
+async function trimChat() {
+  const old=await commands.find({action:'codex-chat-run'},{projection:{_id:1}}).sort({createdAt:-1,_id:-1}).skip(20).toArray();
+  if (old.length) await commands.deleteMany({_id:{$in:old.map(row=>row._id)},status:{$in:['done','failed','interrupted']}});
+}
 async function controlRequest(action,input) {
   if (action==='instance-heartbeat') {
     const {id,...identity}=input;
@@ -77,6 +82,29 @@ async function controlRequest(action,input) {
     ]).toArray();
     return {instances:documents};
   }
+  if (action==='chat-enqueue') {
+    const existing=await commands.findOne({_id:input.id});
+    if (existing && (existing.action!=='codex-chat-run' || existing.input?.text!==input.text || existing.input?.context!==input.context))
+      throw Object.assign(Error('Chat request conflict'),{chatError:'请求编号已被使用'});
+    if (!existing) {
+      if (await commands.countDocuments({action:'codex-chat-run',status:{$in:['pending','running']}})>=20)
+        throw Object.assign(Error('Chat queue full'),{chatError:'对话队列已满，请等待已有请求完成'});
+      try {
+        await commands.updateOne({_id:input.id},{$setOnInsert:{action:'codex-chat-run',input,priority:false,status:'pending',createdAt:new Date()}},{upsert:true});
+      } catch(error) {if(error.code!==11000) throw error;}
+      const admitted=await commands.findOne({_id:input.id});
+      if (admitted.input.text!==input.text || admitted.input.context!==input.context) throw Object.assign(Error('Chat request conflict'),{chatError:'请求编号已被使用'});
+    }
+    await trimChat();
+    return {chatId:input.id};
+  }
+  if (action==='chat-history') {
+    const runtime=await control.findOne({_id:'worker'});
+    const rows=await commands.find({action:'codex-chat-run'}).sort({createdAt:-1,_id:-1}).limit(20).toArray();
+    return {messages:rows.map(row=>({id:row._id,text:row.input?.text || '',context:row.input?.context,at:row.createdAt.toISOString(),
+      status:row.status==='running' && runtime?.worker!==row.worker && runtime?.seenAt>row.startedAt?'interrupted':row.status,
+      reply:row.result?.reply,error:row.error}))};
+  }
   if (admin) {
     if (action==='refresh') {
       const runtime=await control.findOne({_id:'worker'},{projection:{_id:0}});
@@ -95,6 +123,8 @@ async function controlRequest(action,input) {
   } else {
     if (action==='heartbeat') {
       await control.updateOne({_id:'worker'},{$set:{...input,revision,seenAt:new Date()}},{upsert:true});
+      await commands.updateMany({action:'codex-chat-run',status:'running',worker:{$ne:input.worker}},{$set:{status:'interrupted',error:'执行服务已重启，请手动重新发送'},$unset:{expiresAt:''}});
+      await trimChat();
       return {};
     }
     if (action==='claim') {
@@ -102,12 +132,15 @@ async function controlRequest(action,input) {
       const command=await commands.findOneAndUpdate({status:'pending',priority:input.priority},
         {$set:{status:'running',worker:input.worker,startedAt:now,expiresAt:new Date(+now+86_400_000)}},
         {sort:{createdAt:1,_id:1},returnDocument:'after'});
+      if (command?.action==='codex-chat-run') await commands.updateOne({_id:command._id},{$unset:{expiresAt:''}});
       return {command};
     }
     if (action==='finish') {
+      const chat=(await commands.findOne({_id:input.id},{projection:{action:1}}))?.action==='codex-chat-run';
       await commands.updateOne({_id:input.id,status:'running',worker:input.worker},
         {$set:{status:input.error?'failed':'done',error:input.error ?? null,result:input.result ?? null},
-         $unset:{input:''}});
+         $unset:chat?{expiresAt:''}:{input:''}});
+      if (chat) await trimChat();
       return {};
     }
   }
@@ -115,6 +148,7 @@ async function controlRequest(action,input) {
 }
 
 function messageFor(action, error) {
+  if (['请求编号已被使用','对话队列已满，请等待已有请求完成'].includes(error.chatError)) return error.chatError;
   if (error.code === 'ERR_MODULE_NOT_FOUND') return 'Install the MongoDB driver with npm ci before using MongoDB storage.';
   if (action === 'commit') return 'MongoDB state write was not confirmed. Reconnecting automatically.';
   if (error.code === 18 || error.code === 13 || error.code === 8000)
