@@ -168,7 +168,9 @@ export function connectionAuthState() {
 }
 
 export function refreshConnectionAuth() {
-  for(const id of Object.keys(authChecks)) void refreshToolAuth(id).catch(()=>{});
+  return Promise.allSettled(Object.keys(authChecks).map(id=>refreshToolAuth(id))).then(results=>({
+    summary:'connections',count:results.filter(result=>result.status==='fulfilled' && result.value==='ready').length,
+  }));
 }
 const quoteShell = value => "'"+value.replaceAll("'","'\\''")+"'";
 

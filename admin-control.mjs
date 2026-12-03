@@ -32,7 +32,7 @@ export async function adminCommandStatus(id) {
   return {status:command.status,result:command.result,error:command.error};
 }
 
-export function startAdminCommands(execute,runtimeSnapshot,onError,canClaim=()=>true) {
+export function startAdminCommands(execute,runtimeSnapshot,onError,canClaim=()=>true,schedule) {
   let active=0;
   let heartbeat=Promise.resolve();
   let periodic=false;
@@ -44,18 +44,18 @@ export function startAdminCommands(execute,runtimeSnapshot,onError,canClaim=()=>
   async function tickHeartbeat() {
     if (periodic) return;
     periodic=true;
-    try { await publish(); } catch (error) { onError(error); }
+    try { await publish(); } catch (error) { onError(error);return {status:'failed',summary:'failed'}; }
     finally { periodic=false; }
   }
   function startLane(priority,lane) {
     let running=false;
     async function tick() {
-      if (running || !canClaim()) return;
+      if (running || !canClaim()) return {status:'skipped',summary:'unavailable'};
       running=true;
       active++;
       try {
         const {command}=await mongoControl('claim',{priority,worker:instance,lane});
-        if (!command) return;
+        if (!command) return {summary:'idle'};
         let result, error;
         try {
           if (!allowed(command.action) || controls.has(command.action)!==priority || (command.action==='codex-chat-run')!==(lane==='codex'))
@@ -67,14 +67,15 @@ export function startAdminCommands(execute,runtimeSnapshot,onError,canClaim=()=>
         }
         await publish().catch(onError);
         await mongoControl('finish',{id:command._id,worker:instance,result,error});
-      } catch (error) { onError(error); }
+        return {status:error?'failed':'done',summary:error?'failed':'processed',count:1};
+      } catch (error) { onError(error);return {status:'failed',summary:'failed'}; }
       finally { running=false;active--; }
     }
-    void tick();
-    setInterval(()=>void tick(),800);
+    if (schedule) schedule(priority?'adminPriority':lane==='codex'?'sharedTasks':'adminCommands',800,tick);
+    else {void tick();setInterval(()=>void tick(),800);}
   }
-  void tickHeartbeat();
-  setInterval(()=>void tickHeartbeat(),2000);
+  if (schedule) schedule('workerHeartbeat',2000,tickHeartbeat);
+  else {void tickHeartbeat();setInterval(()=>void tickHeartbeat(),2000);}
   startLane(true);
   startLane(false);
   startLane(false,'codex');

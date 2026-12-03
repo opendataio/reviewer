@@ -36,7 +36,7 @@ export function instancePresence({mode,port,version}) {
   let running=false;
   let reportedError=false;
   async function beat() {
-    if (running || storageFailure()) return;
+    if (running || storageFailure()) return {status:'skipped',summary:'unavailable'};
     running=true;
     try {
       await mongoControl('instance-heartbeat',identity);
@@ -44,10 +44,12 @@ export function instancePresence({mode,port,version}) {
     } catch (error) {
       if (!reportedError) console.error('Reviewer instance heartbeat:',error.message);
       reportedError=true;
+      return {status:'failed',summary:'failed'};
     } finally { running=false; }
   }
   return {
-    start() {
+    start(schedule) {
+      if (schedule) {schedule('instanceHeartbeat',heartbeatInterval,beat);return;}
       void beat();
       setInterval(()=>void beat(),heartbeatInterval).unref();
     },

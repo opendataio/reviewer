@@ -70,14 +70,16 @@ export function recoverLocalChat() {
 export async function nextLocalChat() {
   if (storage!=='sqlite' || localBusy) return;
   const row=list('codexChat').filter(row=>row.status==='pending').sort((a,b)=>a.at.localeCompare(b.at) || a.id.localeCompare(b.id))[0];
-  if (!row) return;
+  if (!row) return {summary:'idle'};
   localBusy=true;
   try {
     put('codexChat',row.id,{...row,status:'running'});
     const result=await answerChat(row);
     put('codexChat',row.id,{...get('codexChat',row.id),...result,finishedAt:time()});
+    return {status:result.status==='failed'?'failed':'done',summary:result.status==='failed'?'failed':'processed',count:1};
   } catch(error) {
     put('codexChat',row.id,{...row,status:'failed',error:String(error.message).replace(/mongodb(?:\+srv)?:\/\/\S+/gi,'[redacted]').slice(0,700),finishedAt:time()});
+    return {status:'failed',summary:'failed'};
   } finally {localBusy=false;trimLocal();}
 }
 

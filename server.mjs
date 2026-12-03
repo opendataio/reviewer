@@ -38,13 +38,15 @@ import { deployedRelease } from './version.mjs';
 import { reviewerComments, correctReviewerComment } from './review.mjs';
 import { adminCommandStatus, adminWorkerOnline, startAdminCommands, submitAdminCommand } from './admin-control.mjs';
 import { instancePresence } from './instance-presence.mjs';
+import {periodicJobs} from './periodic-jobs.mjs';
 import {releaseUpdater} from './release-update.mjs';
 import {captureTrouble,evolve,evolutionBusy,evolutionDashboard,reviewEvolutionPlans,troubleshoot,troubleshootingBusy} from './evolution.mjs';
 
 const host = '127.0.0.1:' + port;
 const release = await deployedRelease();
 const version = release?.version ?? null;
-if (storage==='mongodb') watchStorage(storageFailure);
+const scheduler=periodicJobs();
+if (storage==='mongodb') watchStorage(storageFailure,{schedule:scheduler.start});
 const serviceMode = adminMode?'admin':'reviewer';
 // A cloud gateway authenticates its private child even against other local processes.
 const internalToken=process.env.REVIEWER_INTERNAL_TOKEN;
@@ -52,14 +54,16 @@ delete process.env.REVIEWER_INTERNAL_TOKEN;
 if (internalToken && (!adminMode || !/^[a-f0-9]{64}$/.test(internalToken)))
   throw Error('Invalid private administrator configuration');
 let adminBusy=()=>false,backgroundBusy=0,routeBusy=0;
-const updater=releaseUpdater({directory:stateDir,version:version?.commit,launch:launchTarget(),
+const historyInterval=runtime.intervals.releaseHistory ?? 300000;
+const updater=releaseUpdater({historyInterval,directory:stateDir,version:version?.commit,launch:launchTarget(),
   endpoint,readOnly:Boolean(internalToken),busy:()=>storageFailure() || activeReviews().length ||
     authorStatus.running || activeCodexChat() || adminBusy() || backgroundBusy || routeBusy || evolutionBusy() || troubleshootingBusy()});
 const presence = instancePresence({mode:serviceMode,port,version});
 let databaseUsage=null;
 const nonce = randomBytes(24).toString('hex');
-const background = (task, ...args) => void runBackground(task.name, async () => {
-  if (adminMode || updater.draining() || storageFailure() || (task!==slack && trackingPaused())) return;
+const background = (task, ...args) => runBackground(task.name, async () => {
+  if (adminMode || updater.draining() || storageFailure()) return {status:'skipped',summary:'unavailable'};
+  if (task!==slack && trackingPaused()) return {status:'skipped',summary:'paused'};
   backgroundBusy++;
   try {return await task(...args);}
   finally {backgroundBusy--;}
@@ -68,6 +72,7 @@ const background = (task, ...args) => void runBackground(task.name, async () => 
     .replace(/\b(?:gh[pousr]_|github_pat_|xox[abprs]-|sk-)[\w-]+/g,'[redacted]');
   try {if (settings().selfTroubleshooting!==false) captureTrouble(name,message);} catch {}
   console.error('Reviewer background job failed:',name,message);
+  return {status:'failed',summary:'failed'};
 });
 if (!adminMode) addToolPaths(stateDir);
 const assets = { '/': ['index.html','text/html'], '/style.css': ['style.css','text/css'], '/app.js': ['app.js','text/javascript'], '/i18n.js': ['i18n.js','text/javascript'] };
@@ -155,7 +160,7 @@ function snapshot(deployments,releaseUpdate) {
     taskAgents:tasks.agents,configuredTaskAgent:tasks.configured,
     databaseUsage:adminMode?worker?.databaseUsage || null:databaseUsage,
     workerOnline:adminMode?adminWorkerOnline():true,codexChatRunning:adminMode?worker?.codexChatRunning || null:activeCodexChat(),
-    releaseUpdate,evolutionWork:evolutionDashboard(),evolution:list('evolution').slice(0,20),troubleshooting:list('troubleshooting').slice(0,20),
+    releaseUpdate,periodicJobs:{local:scheduler.snapshot(),worker:adminMode?worker?.periodicJobs || []:[]},evolutionWork:evolutionDashboard(),evolution:list('evolution').slice(0,20),troubleshooting:list('troubleshooting').slice(0,20),
     updateLog:{history:release?.history || [],repository:release?.repository ?? null}, status:worker?.status ?? status,
     pullRequests, drafts, own, authorStatus:authorView, reviewDay:reviewDaySnapshot(), assigned:assignedPRSnapshot(),
     identities:list('identity'), slackSeen:recentSlackProfiles(),
@@ -700,28 +705,36 @@ if (mobileServe) {
 
 createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', () => {
   console.log('Reviewer listening http://' + host);
-  presence.start();
+  presence.start(scheduler.start);
   if (!process.env.REVIEWER_NO_BACKGROUND) {
-    const tick=()=>void updater.tick().catch(error=>console.error('Reviewer update:',error.message));
-    tick();
-    setInterval(tick,2000).unref();
-    void updater.refreshHistory();
-    setInterval(updater.refreshHistory,300000).unref();
+    scheduler.start('releaseUpdate',2000,async()=>{
+      await updater.tick();
+      const {supported,notice}=await updater.snapshot();
+      return {summary:notice.status || (supported?'upToDate':'externalDeployment')};
+    });
+    scheduler.start('releaseHistory',historyInterval,async()=>{
+      await updater.refreshHistory();
+      const {upstream}=await updater.snapshot();
+      return {status:upstream.status,summary:upstream.status==='failed'?'failed':'commits',count:upstream.rows.length};
+    });
   }
   if (adminMode) return;
-  void refreshReviewCatalogs();
-  setInterval(refreshReviewCatalogs,300000).unref();
-  refreshConnectionAuth();
-  setInterval(refreshConnectionAuth,60000).unref();
+  scheduler.start('reviewCatalogs',300000,async()=>{
+    await refreshReviewCatalogs();
+    return {summary:'models',count:reviewProviderCapabilities().reduce((total,provider)=>total+provider.models.length,0)};
+  });
+  scheduler.start('connectionAuth',60000,refreshConnectionAuth);
   recoverLocalChat();
   const maintainStorage=async()=>{sweepRetention();if(storage==='mongodb') databaseUsage=await mongoControl('storage-sweep',{});};
-  void maintainStorage().catch(error=>console.error('Reviewer retention:',error.message));
-  setInterval(()=>void maintainStorage().catch(error=>console.error('Reviewer retention:',error.message)),60000);
-  setInterval(()=>{if (!updater.draining()) void nextLocalChat().catch(error=>console.error('AI task:',error.message));},1000);
+  scheduler.start('retentionSweep',60000,maintainStorage);
+  if (storage==='sqlite') scheduler.start('localTasks',1000,()=>{
+    if (updater.draining()) return {status:'skipped',summary:'unavailable'};
+    return nextLocalChat();
+  },{immediate:false});
   if (storage==='mongodb') adminBusy=startAdminCommands((action,input)=>route(action,input,true),()=>({
     defaults:localConfig.defaults, status, authorStatus, activeReviews:activeReviews(), codexChatRunning:activeCodexChat(), databaseUsage,reviewProviders:reviewProviderCapabilities(),taskAgents:taskAgentCapabilities(),codexModels, budget:quota(),
-    workspaceTitle:runtime.workspaceTitle, quotaTimeZone:runtime.quotaTimeZone, connections:connectionState(),
-  }),error=>console.error('Reviewer database control:',error.message),()=>!updater.draining());
+    workspaceTitle:runtime.workspaceTitle, quotaTimeZone:runtime.quotaTimeZone, connections:connectionState(),periodicJobs:scheduler.snapshot(),
+  }),error=>console.error('Reviewer database control:',error.message),()=>!updater.draining(),scheduler.start);
   if (process.env.REVIEWER_NO_BACKGROUND) return;
   background(checkRate);
   background(slack,onSlack);
@@ -748,14 +761,14 @@ createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', (
     }
     return null;
   };
-  setInterval(()=>background(evolve),60000).unref();
+  scheduler.start('evolve',60000,()=>background(evolve),{immediate:false});
   const diagnoseService=async()=>{
     if (settings().selfTroubleshooting===false) return;
     if (status.error) captureTrouble('poll',status.error);
     if (authorStatus.error) captureTrouble('pollAuthor',authorStatus.error);
     await troubleshoot(recoverIncident);
   };
-  setInterval(()=>background(diagnoseService),30000).unref();
+  scheduler.start('diagnoseService',30000,()=>background(diagnoseService),{immediate:false});
   const scanCI=()=>nextRequiredCIScan(activeReviews().map(job=>job.id));
   const jobs=[
     [verifyGitHubLogin,runtime.intervals.reviewSync,true],
@@ -773,7 +786,6 @@ createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', (
     [scanCI,45000,true],
   ];
   for (const [task,interval,immediate,args=[]] of jobs) {
-    if (immediate) background(task,...args);
-    setInterval(()=>background(task,...args),interval);
+    scheduler.start(task.name,interval,()=>background(task,...args),{immediate:Boolean(immediate)});
   }
 });

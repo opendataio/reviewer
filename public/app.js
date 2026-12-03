@@ -754,6 +754,7 @@ function updatesPage() {
   const update=state.releaseUpdate;
   const upstream=update?.upstream;
   const busy=['staging','ready','installing'].includes(update?.notice?.status);
+  const historyJob=state.periodicJobs?.local.find(job=>job.id==='releaseHistory');
   const remote=(upstream?.rows || []).map((entry,index)=>{
     const current=entry.commit===version?.commit;
     return `<li ${current?'class="running-release" aria-current="true"':''}>
@@ -772,7 +773,7 @@ function updatesPage() {
     <section class="panel"><div class="panel-heading"><h2>${uiCopy('update.mainCommits')}</h2>
       ${action(uiCopy('update.refreshHistory'),'update-history-refresh','','ghost')}</div>
       <p class="description">${upstream?.lastAt?uiCopy('update.lastCheck')+' '+escape(when(upstream.lastAt))+' · ':''}
-      ${upstream?.nextAt?uiCopy('update.nextCheck')+' '+escape(when(upstream.nextAt)):''}</p>
+      ${historyJob?.nextAt?uiCopy('update.nextCheck')+' '+escape(when(historyJob.nextAt)):''}</p>
       ${upstream?.status==='failed'?`<p class="notice">${uiCopy('updateHistoryUnavailable')}</p>`:''}
       ${ remote?`<ol class="timeline update-log">${remote}</ol>`:`<p class="empty">${uiCopy('update.noUpstream')}</p>`}</section>
     <section class="panel"><div class="panel-heading"><h2>${uiCopy("ui.recent-commits")}</h2></div>
@@ -956,10 +957,33 @@ async function loadStorage() {
   } catch(error) {const notice=content.querySelector('[data-storage-notice]');if(notice) notice.textContent=error.message;}
   finally {storageLoading=false;}
 }
+function periodicJobsMarkup() {
+  const jobs=state.periodicJobs || {};
+  const stamp=at=>at===null || at===undefined?'—':escape(when(at));
+  const group=(title,items)=>{
+    if (!items?.length) return '';
+    return `<h3>${title}</h3><div class="table-wrap"><table><thead><tr>
+      <th>${uiCopy('jobs.job')}</th><th>${uiCopy('jobs.lastRun')}</th><th>${uiCopy('jobs.finished')}</th>
+      <th>${uiCopy('jobs.nextRun')}</th><th>${uiCopy('ui.status')}</th><th>${uiCopy('jobs.summary')}</th>
+      </tr></thead><tbody>${items.map(job=>`<tr>
+      <td>${uiCopy('jobs.name.'+job.id)}</td><td>${stamp(job.lastAt)}</td><td>${stamp(job.finishedAt)}</td>
+      <td>${stamp(job.nextAt)}</td><td>${uiCopy('jobs.state.'+job.status)}</td>
+      <td>${uiCopy('jobs.result.'+job.summary)}${job.count===undefined?'':' · '+escape(job.count)}
+      ${job.error?`<small data-no-translate>${escape(job.error)}</small>`:''}</td></tr>`).join('')}</tbody></table></div>`;
+  };
+  const evolution=state.evolutionWork?.schedule;
+  return `<section class="panel"><h2>${uiCopy('jobs.title')}</h2>
+    ${group(uiCopy('jobs.local'),jobs.local)}
+    ${state.mode==='admin' && !state.workerOnline?`<p class="description">${uiCopy('jobs.workerStale')}</p>`:''}
+    ${group(uiCopy('jobs.worker'),jobs.worker)}
+    ${evolution?.enabled?`<p class="description">${uiCopy('jobs.evolutionNext')} ${stamp(evolution.nextAt)}</p>`:''}
+  </section>`;
+}
+
 function activity() {
   const intake=state.intake.map(item=>`<li><time>${when(item.at)}</time><div>${escape(item.repo+'#'+item.number+' · '+item.label+' · '+item.reason)}${item.actor?' · @'+escape(item.actor):''}</div></li>`).join('');
   const incidents=state.maintenance.map(item=>`<li><time>${when(item.at)}</time><div>${escape(item.text)}${item.detail?'<p>'+escape(item.detail)+'</p>':''}</div></li>`).join('');
-  return hero(uiCopy("ui.activity"),uiCopy("ui.see-drafts-publishing-feedback-profile-and-maintenance-events")) +
+  return hero(uiCopy("ui.activity"),uiCopy("ui.see-drafts-publishing-feedback-profile-and-maintenance-events")) + periodicJobsMarkup() +
     `<section class="panel"><div class="panel-heading"><h2>${uiCopy("ui.local-maintenance")}</h2></div><ol class="timeline">${incidents || `<li>${uiCopy("ui.no-incidents")}</li>`}</ol></section>
     <section class="panel"><div class="panel-heading"><h2>${uiCopy("ui.filtered-requests")}</h2></div><ol class="timeline">${intake || `<li>${uiCopy("ui.no-filtered-requests")}</li>`}</ol></section>
     <section class="panel"><div class="panel-heading"><h2>${uiCopy("ui.recent-events")}</h2></div><ol class="timeline">
