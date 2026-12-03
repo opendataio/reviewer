@@ -3,7 +3,7 @@ import { canResumeCI, waitingForCI } from './ci-review.mjs';
 import { awaitingReply, withConversationTurn } from './conversation-turn.mjs';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { gh, viewer, search, pull, pullBatch, pullFiles, pullReviews, conversation, recentConversation, reviewThreadsFor, resolveReviewThread,
+import { gh, viewer, search, pull, pullPollingBatch, pullFiles, pullReviews, conversation, recentConversation, reviewThreadsFor, resolveReviewThread,
   latestReviewRequest, restReady, lines, parsePR } from './github.mjs';
 import { noteReview } from './review-history.mjs';
 import { checksFor, requiredFailures, requiredCheckState, nextApproval } from './approval.mjs';

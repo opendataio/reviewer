@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
-import { approvalContext, gh, pull, pullBatch } from './github.mjs';
+import { approvalContext, gh, pull, pullPollingBatch } from './github.mjs';
 import { model } from './model.mjs';
 import { list, put, get, log, settings, time, trackingPaused } from './store.mjs';
 import { projectAllowed } from './projects.mjs';
@@ -42,7 +42,7 @@ export async function refreshApprovalStatuses() {
   if (!due.length) return {summary:'approvalIdle'};
   const repo=due[0].repo;
   const batch=due.filter(item=>item.repo===repo).slice(0,12);
-  const remote=await pullBatch(repo,batch.map(item=>item.number)).catch(()=>null);
+  const remote=await pullPollingBatch(repo,batch.map(item=>item.number)).catch(()=>null);
   if (trackingPaused()) return {status:'skipped',summary:'paused'};
   let updated=0;
   for (const item of batch) {

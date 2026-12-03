@@ -1079,25 +1079,49 @@ async function loadStorage() {
   } catch(error) {const notice=content.querySelector('[data-storage-notice]');if(notice) notice.textContent=error.message;}
   finally {storageLoading=false;}
 }
+function intervalText(ms) {
+  if (!Number.isFinite(ms) || ms<=0) return '—';
+  const unit=ms%3600000===0?'hour':ms%60000===0?'minute':'second';
+  const divisor={hour:3600000,minute:60000,second:1000}[unit];
+  return new Intl.NumberFormat(language,{style:'unit',unit,unitDisplay:'short',maximumFractionDigits:3}).format(ms/divisor);
+}
+function editPeriodicJob(key) {
+  const [role,id]=key.split(':');
+  const group=state.mode==='admin' && role==='reviewer'?'worker':'local';
+  const job=state.periodicJobs?.[group]?.find(item=>item.id===id);
+  if (!job?.minInterval) return;
+  openDrawer(uiCopy('jobs.editInterval'),uiCopy('jobs.name.'+id),`<form class="form" data-form="periodic-interval-save"
+    data-role="${escape(role)}" data-id="${escape(id)}">
+    <label>${uiCopy('jobs.intervalSeconds')}<input type="number" name="seconds" step=".001" required
+      min="${job.minInterval/1000}" max="${job.maxInterval/1000}" value="${job.interval/1000}"></label>
+    <p class="description">${uiCopy('jobs.defaultInterval')} <span data-no-translate>${escape(intervalText(job.defaultInterval))}</span></p>
+    <div class="actions"><button class="button primary" value="save">${uiCopy('ui.save')}</button>
+      <button class="button ghost" value="default" formnovalidate>${uiCopy('jobs.restoreInterval')}</button></div>
+  </form>`);
+}
+
 function periodicJobsMarkup() {
   const jobs=state.periodicJobs || {};
   const stamp=at=>at===null || at===undefined?'—':escape(when(at));
-  const group=(title,items)=>{
+  const group=(title,items,role)=>{
     if (!items?.length) return '';
     return `<h3>${title}</h3><div class="table-wrap"><table><thead><tr>
-      <th>${uiCopy('jobs.job')}</th><th>${uiCopy('jobs.lastRun')}</th><th>${uiCopy('jobs.finished')}</th>
+      <th>${uiCopy('jobs.job')}</th><th>${uiCopy('jobs.interval')}</th><th>${uiCopy('jobs.lastRun')}</th><th>${uiCopy('jobs.finished')}</th>
       <th>${uiCopy('jobs.nextRun')}</th><th>${uiCopy('ui.status')}</th><th>${uiCopy('jobs.summary')}</th>
-      </tr></thead><tbody>${items.map(job=>`<tr>
-      <td>${uiCopy('jobs.name.'+job.id)}</td><td>${stamp(job.lastAt)}</td><td>${stamp(job.finishedAt)}</td>
+      </tr></thead><tbody>${items.map(job=>`<tr data-periodic-job="${escape(role+':'+job.id)}">
+      <td>${uiCopy('jobs.name.'+job.id) || escape(job.id)}</td>
+      <td><span data-no-translate>${escape(intervalText(job.interval))}</span>
+        ${job.minInterval?action(uiCopy('ui.edit'),'periodic-interval-edit',role+':'+job.id,'ghost'):''}</td>
+      <td>${stamp(job.lastAt)}</td><td>${stamp(job.finishedAt)}</td>
       <td>${stamp(job.nextAt)}</td><td>${uiCopy('jobs.state.'+job.status)}</td>
       <td>${uiCopy('jobs.result.'+job.summary)}${job.count===undefined?'':' · '+escape(job.count)}
       ${job.error?`<small data-no-translate>${escape(job.error)}</small>`:''}</td></tr>`).join('')}</tbody></table></div>`;
   };
   const evolution=state.evolutionWork?.schedule;
   return `<section class="panel"><h2>${uiCopy('jobs.title')}</h2>
-    ${group(uiCopy('jobs.local'),jobs.local)}
+    ${group(uiCopy('jobs.local'),jobs.local,state.mode==='admin'?'admin':'reviewer')}
     ${state.mode==='admin' && !state.workerOnline?`<p class="description">${uiCopy('jobs.workerStale')}</p>`:''}
-    ${group(uiCopy('jobs.worker'),jobs.worker)}
+    ${group(uiCopy('jobs.worker'),jobs.worker,'reviewer')}
     ${evolution?.enabled?`<p class="description">${uiCopy('jobs.evolutionNext')} ${stamp(evolution.nextAt)}</p>`:''}
   </section>`;
 }
@@ -1279,7 +1303,8 @@ function configurationChoices(file, importing, fileName='', destination) {
     const detail=key==='reviewModelPreferences'?Object.values(value).map(item=>item.model).filter(Boolean).join(', '):Array.isArray(value)?String(value.length):key==='codexModel'?`${value} · ${file.settings.reasoningEffort}`:String(value);
     return choice('setting',key,`<span>${label} <small data-no-translate>${escape(detail)}</small></span>`);
   });
-  const sections=(file.sections || []).map((row,index)=>choice('section',index,`<span data-no-translate>${escape(row.bucket+' · '+row.id)}</span>`));
+  const sections=(file.sections || []).map((row,index)=>choice('section',index,row.bucket==='config' && row.id==='periodicIntervals'
+    ?uiCopy('jobs.intervalSettings'):`<span data-no-translate>${escape(row.bucket+' · '+row.id)}</span>`));
   const projects=file.projects.map(({repo},index)=>choice('project',index,`<span data-no-translate>${escape(repo)}</span>`));
   const rules=file.rules.map(({category,text},index)=>choice('rule',index,`<span data-no-translate><strong>${escape(category)}</strong> · ${escape(text)}</span>`));
   openDrawer(title,fileName?`<p class="description" data-no-translate>${escape(fileName)}</p>`:'',
@@ -2359,6 +2384,7 @@ document.addEventListener('click', async event => {
   }
   if (chosen) { leaveLinkedSearch();filter=chosen; persistPreference({filter}); render(); return; }
   if (!name) return;
+  if (name==='periodic-interval-edit') {editPeriodicJob(id);return;}
   if (name==='traffic-range') {trafficRange=Number(id);renderTraffic();return;}
   if (name==='traffic-reset') {
     if (!confirmUI(uiCopy('traffic.confirmReset'))) return;
@@ -2987,6 +3013,15 @@ document.addEventListener('submit',async event => {
   const {form:kind,id,version} = form.dataset;
   button.disabled = true;
   try {
+    if (kind==='periodic-interval-save') {
+      const interval=event.submitter?.value==='default'?null:Math.round(Number(data.get('seconds'))*1000);
+      try {await request(kind,{role:form.dataset.role,id:form.dataset.id,interval});}
+      catch(error) {toast(text(error.message));return;}
+      if (drawer.contains(form)) drawer.close();
+      await refresh(true);
+      toast(uiCopy('jobs.intervalSaved'));
+      return;
+    }
     if (kind==='config-backup-settings') {
       const saved=await request(kind,{repo:data.get('repo')});
       form.elements.repo.value=saved.repo;

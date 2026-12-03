@@ -13,6 +13,7 @@
       "refreshMs": 120000
     },
     "traffic": {"enabled": true, "sampleSeconds": 2, "historyMinutes": 1440, "proxyPorts": []},
+    "ciLogs": {"maxEntries": 256, "maxBytes": 2097152, "ttlMs": 21600000},
     "intervals": {
       "reviewSync": 60000,
       "review": 9000,

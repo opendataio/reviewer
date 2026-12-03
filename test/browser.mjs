@@ -922,6 +922,36 @@ lines.on('line',line=>{
   })()`);
   await until(()=>fetch(base+'/api/state').then(r=>r.json()).then(s=>s.authorFollowupPolicies[repo]?.draft==='keepDraft' &&
     s.authorFollowupPolicies[repo]?.reviewRequest==='off'));
+  await until(()=>evaluate("!document.querySelector('#detail').open"));
+  await evaluate(`(async()=>{
+    const previous=window.fetch;
+    window.fetch=async (url,options)=>{
+      const response=await previous(url,options);
+      return url==='/api/state' && response.ok?Response.json({...await response.json(),mode:'reviewer'}):response;
+    };
+    await window.fixtureRefresh();
+    document.querySelector('[data-tab=activity]').click();
+  })()`);
+
+  const jobRow=`document.querySelector('[data-periodic-job="reviewer:connectionAuth"]')`;
+  await until(()=>evaluate(`Boolean(${jobRow})`));
+  await evaluate(`(${jobRow}).querySelector('[data-action=periodic-interval-edit]').click()`);
+  const intervalForm="document.querySelector('[data-form=periodic-interval-save]')";
+  await evaluate(`(() => {
+    const form=${intervalForm};
+    form.elements.seconds.value='120';
+    form.requestSubmit(form.querySelector('button[value=save]'));
+  })()`);
+  const connectionJob=()=>fetch(base+'/api/state').then(r=>r.json()).then(state=>
+    state.periodicJobs.local.find(row=>row.id==='connectionAuth'));
+  await until(async()=>(await connectionJob())?.interval===120000);
+  assert.equal(get('config','periodicIntervals')?.reviewer?.connectionAuth,120000);
+  await until(()=>evaluate(`document.querySelector('#detail').open===false`));
+  await evaluate(`(${jobRow}).querySelector('[data-action=periodic-interval-edit]').click()`);
+  await evaluate(`(${intervalForm}).requestSubmit((${intervalForm}).querySelector('button[value=default]'))`);
+  await until(async()=>(await connectionJob())?.interval===60000);
+  assert.equal(get('config','periodicIntervals')?.reviewer?.connectionAuth,undefined);
+  await until(()=>evaluate(`document.querySelector('#detail').open===false`));
   await evaluate(`(() => {
     const previous=window.fetch;
     const minute=Math.floor(Date.now()/60000)*60000;

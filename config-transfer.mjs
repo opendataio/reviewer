@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { cleanVipNames, githubId, normalizeSlack } from './identity.mjs';
 import { codexModels } from './model-options.mjs';
 import { checkedProject, validRepo } from './projects.mjs';
+import { checkedPeriodicIntervals } from './periodic-job-policy.mjs';
 import { rawRepositoryPolicy, checkedAuthorFollowup } from './repository-policy.mjs';
 import { get, list, put, record, settings, transaction,storageRecords } from './store.mjs';
 
@@ -16,7 +17,7 @@ const booleanSettings=['scan','learn','notify','private','authorEnabled','selfTr
 const enumSettings={mode:['draft','auto'],provider:reviewProviderIds,authorMode:['observe','labels','auto'],maintenance:['off','recover','repair'],evolutionMode:['off','report','publish'],reviewMode:['running','paused']};
 const settingKeys=['repos',...Object.keys(limits),'ignore','allowedActors','restrictActors','codexModel','reasoningEffort','reviewModelPreferences',...booleanSettings,...Object.keys(enumSettings),'preferences'];
 function bucketEntries(bucket) {let offset=0,result=[];do {const page=storageRecords({bucket,offset});result.push(...page.rows.map(({id})=>({bucket,id,value:get(bucket,id)})));if(page.next===null) break;offset=page.next;}while(result.length<10000);return result;}
-const sectionIDs={config:['retention','trackingPaused','githubBackup'],reviewDayBoard:['window','slack'],identity:null,prCIPolicy:null,ciJiraConfig:null};
+const sectionIDs={config:['retention','trackingPaused','githubBackup','periodicIntervals'],reviewDayBoard:['window','slack'],identity:null,prCIPolicy:null,ciJiraConfig:null};
 const paths=['documentationPattern','packagingPattern','focusedPathPattern','reviewSizeExcludePattern'];
 const fullKeys=['label','workflow','jobs','basePattern','sourcePattern'];
 const skipKeys=['label','overrideLabels','smokePattern','smokeBlockPattern'];
@@ -145,6 +146,7 @@ function checkedConfiguration(file) {
       for(const key of ['wiki','destination']) if(value[key] && !/^https:\/\/[\w-]+\.atlassian\.net\/wiki\//.test(value[key])) invalid();
     }
     if(section.bucket==='config' && section.id==='trackingPaused' && typeof section.value.paused!=='boolean') invalid();
+    if(section.bucket==='config' && section.id==='periodicIntervals') checkedPeriodicIntervals(value);
     if(section.bucket==='config' && section.id==='retention') {
       if(!object(section.value.policies)) invalid();
       if (value.collections!==undefined) {

@@ -30,6 +30,13 @@ for (const [key,min,max] of [['days',1,365],['lineLimit',1,100000],['refreshMs',
   const value=reviewDayPolicy[key];
   if (!Number.isInteger(value) || value<min || value>max) throw Error('Invalid Reviewer Review Day setting '+key);
 }
+if (runtime.ciLogs!==undefined && (!runtime.ciLogs || typeof runtime.ciLogs!=='object' || Array.isArray(runtime.ciLogs)))
+  throw Error('Invalid Reviewer CI log configuration');
+for (const [key,min,max] of [['maxEntries',1,1024],['maxBytes',1024,16777216],['ttlMs',60000,172800000]]) {
+  const value=runtime.ciLogs?.[key];
+  if (value!==undefined && (!Number.isInteger(value) || value<min || value>max))
+    throw Error('Invalid Reviewer CI log setting '+key);
+}
 export const trafficPolicy={enabled:true,sampleSeconds:2,historyMinutes:1440,proxyPorts:[],...runtime.traffic};
 if (typeof trafficPolicy.enabled!=='boolean' || !Number.isInteger(trafficPolicy.sampleSeconds) ||
     trafficPolicy.sampleSeconds<1 || trafficPolicy.sampleSeconds>10 ||

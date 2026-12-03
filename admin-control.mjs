@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mongoControl, sharedRuntime } from './store.mjs';
 
 const instance=randomUUID();
-const controls=new Set(['traffic-reset','storage-delete-records','retention-save','storage-sweep-records','settings','pause','own-pause','tracking-control','review-control','project-save','project-delete']);
+const controls=new Set(['periodic-interval-save','traffic-reset','storage-delete-records','retention-save','storage-sweep-records','settings','pause','own-pause','tracking-control','review-control','project-save','project-delete']);
 const operations=new Set([
   'evolution-run','evolution-decide','evolution-retry','evolution-feedback','evolution-clear','troubleshooting-clear','connection-install','connection-check','codex-chat-run','pr-ci-refresh','pr-ci-watch','pr-ci-disposition','pr-ci-repair','own-review','own-run','own-sync','own-labels','ci-incident-scan','ci-incident-action',
   'track','generate','review-day-queue','assigned-queue','draft-save','feedback','review-history',

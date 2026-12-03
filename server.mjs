@@ -16,7 +16,7 @@ import { status, poll, nextReview, startPausedManualReview, nextReviewMaintenanc
 import { actorIgnored, cleanVipNames, saveIdentity, removeIdentity, recentSlackProfiles, refreshSlackProfiles } from './identity.mjs';
 import { checkedProject, projectAllowed, validRepo } from './projects.mjs';
 import { authorFollowupPolicy, checkedAuthorFollowup } from './repository-policy.mjs';
-import { authorStatus, authorAttention, authorFetchRetry, authorPatchStatus, authorPublishRetry, authorValidationStatus, pollAuthor, nextAuthor, pauseOwn, applyLabels, runAuthor } from './author.mjs';
+import { authorStatus, authorAttention, authorFetchRetry, authorPatchStatus, authorPublishRetry, authorValidationStatus, sweepCILogs, pollAuthor, nextAuthor, pauseOwn, applyLabels, runAuthor } from './author.mjs';
 import { activityFloor, newestTrigger, trackingTrigger, quota, inRange, reviewQueue, setReviewMode } from './review.mjs';
 import { backfillReviewHistory, reviewedRows, changeReviewHistory } from './review-history.mjs';
 import { checkRate, viewer } from './github.mjs';
@@ -39,6 +39,7 @@ import { deployedRelease } from './version.mjs';
 import { reviewerComments, correctReviewerComment } from './review.mjs';
 import { adminCommandStatus, adminWorkerOnline, startAdminCommands, submitAdminCommand } from './admin-control.mjs';
 import { instancePresence } from './instance-presence.mjs';
+import {checkedPeriodicInterval} from './periodic-job-policy.mjs';
 import {periodicJobs} from './periodic-jobs.mjs';
 import {trafficMonitor,trafficCutoff} from './traffic-monitor.mjs';
 import {releaseUpdater} from './release-update.mjs';
@@ -48,8 +49,10 @@ const host = '127.0.0.1:' + port;
 const release = await deployedRelease();
 const version = release?.version ?? null;
 const scheduler=periodicJobs();
-if (storage==='mongodb') watchStorage(storageFailure,{schedule:scheduler.start});
 const serviceMode = adminMode?'admin':'reviewer';
+const applyPeriodicIntervals=()=>scheduler.configure(get('config','periodicIntervals')?.[serviceMode] || {});
+applyPeriodicIntervals();
+if (storage==='mongodb') watchStorage(storageFailure,{schedule:scheduler.start});
 // A cloud gateway authenticates its private child even against other local processes.
 const internalToken=process.env.REVIEWER_INTERNAL_TOKEN;
 delete process.env.REVIEWER_INTERNAL_TOKEN;
@@ -231,6 +234,17 @@ async function requestReviewDayReport(manual=false) {
   if (manual && !task) throw Error('报告窗口尚未开始');
 }
 async function route(action, input, fromAdmin=false) {
+  if (action==='periodic-interval-save') {
+    const {role,id}=input;
+    if (role!==serviceMode && !(fromAdmin && role==='admin')) throw Error('jobs.invalidInterval');
+    const interval=checkedPeriodicInterval(id,input.interval);
+    const saved=get('config','periodicIntervals') || {};
+    const values={...saved[role]};
+    if (interval===null) delete values[id]; else values[id]=interval;
+    put('config','periodicIntervals',{...saved,[role]:values});
+    applyPeriodicIntervals();
+    return {ok:true};
+  }
   if (action==='traffic-reset' && traffic) {
     if (input.source!==traffic.source) throw Error('traffic.sourceChanged');
     traffic.reset();
@@ -268,6 +282,7 @@ async function route(action, input, fromAdmin=false) {
   if (action==='config-preview') return importConfiguration(input);
   if (action==='config-import') {
     const result=importConfiguration(input,true);
+    applyPeriodicIntervals();
     log('已导入共享配置');
     return result;
   }
@@ -682,6 +697,7 @@ async function handleRequest(req, res, remote) {
     if (url.pathname === '/api/state') {
       try {
         const [,deployments,releaseUpdate]=await Promise.all([refreshAdminStorage(),presence.snapshot(),updater.snapshot()]);
+        applyPeriodicIntervals();
         return send(res,200,snapshot(deployments,releaseUpdate));
       } catch (error) { return send(res,503,{error:error.message}); }
     }
@@ -805,7 +821,7 @@ createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', (
   });
   scheduler.start('connectionAuth',60000,refreshConnectionAuth);
   recoverLocalChat();
-  const maintainStorage=async()=>{sweepRetention();if(storage==='mongodb') databaseUsage=await mongoControl('storage-sweep',{});};
+  const maintainStorage=async()=>{sweepCILogs();sweepRetention();if(storage==='mongodb') databaseUsage=await mongoControl('storage-sweep',{});};
   scheduler.start('retentionSweep',60000,maintainStorage);
   if (storage==='sqlite') scheduler.start('localTasks',1000,()=>{
     if (updater.draining()) return {status:'skipped',summary:'unavailable'};

@@ -1,4 +1,5 @@
 import { requiredReviewDayCI } from './pr-status.mjs';
+import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 const env = { ...process.env, GH_PROMPT_DISABLED: '1', GH_HOST: 'github.com' };
 export function parsePR(value) {
@@ -91,14 +92,16 @@ export function lines(files) {
   return result;
 }
 
-export async function pullBatch(repo, numbers) {
+async function queryPRBatch(repo, numbers, details) {
   const [owner, name] = repo.split('/');
-  const fields = number => `number title url state isDraft createdAt updatedAt headRefOid body additions deletions changedFiles mergeable mergeStateStatus reviewDecision baseRefName baseRefOid headRefName
+  const fields = number => `number title url state isDraft createdAt updatedAt headRefOid
+    ${details?'body':''} additions deletions changedFiles mergeable mergeStateStatus reviewDecision baseRefName baseRefOid headRefName
     baseRef { target { oid } }
     autoMergeRequest{enabledAt}
-    commits(last:1){nodes{commit{oid statusCheckRollup{state contexts(first:100){pageInfo{hasNextPage} nodes{
-      ... on CheckRun{name conclusion isRequired(pullRequestNumber:${number})}
-      ... on StatusContext{context state isRequired(pullRequestNumber:${number})}
+    comments(last:1){totalCount nodes{id updatedAt}} reviews(last:1){totalCount nodes{id state submittedAt}}
+    commits(last:1){nodes{commit{oid statusCheckRollup{state contexts(first:100){pageInfo{hasNextPage} totalCount nodes{
+      ... on CheckRun{databaseId status conclusion isRequired(pullRequestNumber:${number}) ${details?'name':''}}
+      ... on StatusContext{id state isRequired(pullRequestNumber:${number}) ${details?'context':''}}
     }}}}}}
     headRepository { nameWithOwner defaultBranchRef { name } owner { login } }
     author { login } assignees(first: 30) { nodes { login } }
@@ -107,19 +110,91 @@ export async function pullBatch(repo, numbers) {
   const aliases = numbers.map(number => `p${number}:pullRequest(number:${number}){${fields(number)}}`).join('\n');
   const query = `query { repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){${aliases}} }`;
   const result = await gh('graphql', { query });
-  return new Map(Object.values(result.data.repository || {}).filter(Boolean).map(pr => [pr.number, {
-    number: pr.number, title: pr.title, body: pr.body, html_url: pr.url, state: pr.state === 'OPEN' ? 'open' : 'closed', merged:pr.state==='MERGED',
-    draft: pr.isDraft, created_at:pr.createdAt, updated_at: pr.updatedAt, additions:pr.additions,deletions:pr.deletions,changed_files:pr.changedFiles,
-    merge:pr.mergeStateStatus, mergeable:pr.mergeable, decision:pr.reviewDecision,
-    ciRollup:pr.commits?.nodes[0]?.commit?.statusCheckRollup?.state,
-    requiredCI:requiredReviewDayCI(pr.commits?.nodes[0]?.commit?.statusCheckRollup),
-    autoMergeEnabled:Boolean(pr.autoMergeRequest),
-    head: { sha:pr.headRefOid, ref:pr.headRefName, repo:pr.headRepository }, baseRef:pr.baseRefName, baseSha:pr.baseRefOid,
-    baseTip:pr.baseRef?.target?.oid, user: pr.author || { login: 'ghost' },
-    assignees: pr.assignees.nodes, requested_reviewers: pr.reviewRequests.nodes.map(x => x.requestedReviewer).filter(x => x?.login),
-    base: { repo: { full_name: pr.baseRepository?.nameWithOwner || repo, private: pr.baseRepository?.isPrivate } },
-  }]));
+  const rows=result.data?.repository;
+  if (!rows) throw Error('GitHub PR metadata unavailable');
+  return new Map(Object.values(rows).filter(Boolean).map(pr=>[pr.number,pr]));
 }
+
+const headCommit=pr=>pr.commits?.nodes?.[0]?.commit;
+const ciSnapshot=pr=>headCommit(pr)?.statusCheckRollup;
+function ciFingerprint(pr) {
+  const rollup=ciSnapshot(pr);
+  const checks=(rollup?.contexts?.nodes || []).filter(Boolean).map(item=>
+    JSON.stringify([item.databaseId ?? item.id ?? null,item.conclusion,item.status,item.state,item.isRequired])).sort();
+  return createHash('sha256').update(JSON.stringify([headCommit(pr)?.oid,rollup?.state,rollup?.contexts?.totalCount,checks])).digest('hex');
+}
+function reusablePRSummary(pr) {
+  const commit=headCommit(pr);
+  if (!commit || commit.oid!==pr.headRefOid) return false;
+  const contexts=commit.statusCheckRollup?.contexts;
+  if (!commit.statusCheckRollup) return true;
+  return contexts && !contexts.pageInfo?.hasNextPage && contexts.totalCount===contexts.nodes?.length &&
+    contexts.nodes.every(item=>item && (item.databaseId || item.id));
+}
+function summaryFingerprint(pr) {
+  const {body,commits,...metadata}=pr;
+  return JSON.stringify([metadata,ciFingerprint(pr)]);
+}
+function mappedPR(pr) {
+  const rollup=headCommit(pr)?.oid===pr.headRefOid?ciSnapshot(pr):undefined;
+  return {
+    number:pr.number,title:pr.title,body:pr.body,html_url:pr.url,state:pr.state==='OPEN'?'open':'closed',merged:pr.state==='MERGED',
+    draft:pr.isDraft,created_at:pr.createdAt,updated_at:pr.updatedAt,additions:pr.additions,deletions:pr.deletions,changed_files:pr.changedFiles,
+    merge:pr.mergeStateStatus,mergeable:pr.mergeable,decision:pr.reviewDecision,
+    ciRollup:rollup?.state,requiredCI:requiredReviewDayCI(rollup),ciFingerprint:ciFingerprint(pr),
+    autoMergeEnabled:Boolean(pr.autoMergeRequest),
+    head:{sha:pr.headRefOid,ref:pr.headRefName,repo:pr.headRepository},baseRef:pr.baseRefName,baseSha:pr.baseRefOid,
+    baseTip:pr.baseRef?.target?.oid,user:pr.author || {login:'ghost'},
+    assignees:pr.assignees?.nodes || [],requested_reviewers:(pr.reviewRequests?.nodes || []).map(item=>item.requestedReviewer).filter(item=>item?.login),
+    base:{repo:{full_name:pr.baseRepository?.nameWithOwner || '',private:pr.baseRepository?.isPrivate}},
+  };
+}
+function mappedBatch(repo, rows) {
+  return new Map([...rows].map(([number,row])=>{
+    const pr=mappedPR(row);
+    pr.base.repo.full_name ||= repo;
+    return [number,pr];
+  }));
+}
+export async function pullBatch(repo,numbers) {
+  return mappedBatch(repo,await queryPRBatch(repo,numbers,true));
+}
+
+export function createPRPoller({query=queryPRBatch,clock=Date.now,maxEntries=128,ttlMs=10*60000}={}) {
+  const cache=new Map();
+  return async function pollBatch(repo,numbers,{force=false,forced=[]}={}) {
+    if (!numbers.length) return new Map();
+    const key=number=>repo.toLowerCase()+'#'+number;
+    const now=clock();
+    for (const [id,entry] of cache) if (entry.expires<=now) cache.delete(id);
+    const summary=force?null:await query(repo,numbers,false).catch(()=>null);
+    const result=new Map();
+    const fetchDetails=[];
+    const forcedNumbers=new Set(forced);
+    for (const number of numbers) {
+      const row=summary?.get(number);
+      const cached=cache.get(key(number));
+      if (row && cached && !forcedNumbers.has(number) && reusablePRSummary(row) &&
+          cached.fingerprint===summaryFingerprint(row)) {
+        cache.delete(key(number));
+        cache.set(key(number),cached);
+        result.set(number,cached.row);
+      } else if (!summary || row || forcedNumbers.has(number)) fetchDetails.push(number);
+      else cache.delete(key(number));
+    }
+    if (fetchDetails.length) {
+      for (const number of fetchDetails) cache.delete(key(number));
+      const details=await query(repo,fetchDetails,true);
+      for (const [number,row] of details) {
+        result.set(number,row);
+        if (reusablePRSummary(row)) cache.set(key(number),{fingerprint:summaryFingerprint(row),row,expires:clock()+ttlMs});
+      }
+    }
+    while (cache.size>maxEntries) cache.delete(cache.keys().next().value);
+    return mappedBatch(repo,result);
+  };
+}
+export const pullPollingBatch=createPRPoller();
 
 export async function viewer() {
   const response = await gh('graphql',{query:'query{viewer{login}}'});

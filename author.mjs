@@ -1,3 +1,4 @@
+import {ciLogCache} from './ci-log-cache.mjs';
 import {seedAuthorGitObjects} from './author-git-cache.mjs';
 import {currentCheckRuns,selectedFailures} from './pr-ci-policy.mjs';
 import {captureTrouble} from './evolution.mjs';
@@ -15,7 +16,7 @@ import { getCACertificates } from 'node:tls';
 import { promisify } from 'node:util';
 import { mkdtemp, mkdir, readFile, writeFile, stat, realpath, rmdir } from 'node:fs/promises';
 import { join, isAbsolute } from 'node:path';
-import { gh, restReady, viewer, pull, search, pullBatch, pullReviews, conversation } from './github.mjs';
+import { gh, restReady, viewer, pull, search, pullBatch, pullPollingBatch, pullReviews, conversation } from './github.mjs';
 import { model } from './model.mjs';
 import { labelPlan, fullConclusion, protectedAuthorTitle, authorReviewHandoff, authorHandoffStep, pendingHandoffReviewers } from './author-policy.mjs';
 import { requiredFailures, requiredCheckState } from './approval.mjs';
@@ -154,7 +155,7 @@ async function inspect(target, data, force = false) {
     if (previous) set(id,{...fields,phase:fields.private && !settings().private?'private':'old'});
     return;
   }
-  const changed = !previous || previous.head !== fields.head || previous.baseSha !== fields.baseSha ||
+  const changed = !previous || previous.ciFingerprint !== data.ciFingerprint || previous.head !== fields.head || previous.baseSha !== fields.baseSha ||
     previous.remoteUpdated !== fields.remoteUpdated || previous.decision !== fields.decision || previous.merge !== fields.merge ||
     previous.conflict !== fields.conflict || previous.draft !== fields.draft || previous.protectedIntent !== fields.protectedIntent;
   if (jobs.has(id)) return;
@@ -206,7 +207,7 @@ async function inspect(target, data, force = false) {
     checksFailed.length || feedback.length || behind || remotePush?'needs':
     labels.add.length || labels.remove.length?'labels':fields.draft?'draftPR':full?.state==='running'?'running':'watching';
   if (!permission(fields)) return;
-  const latest={...fields,behind,feedback:feedback.slice(-30),checks:checksFailed};
+  const latest={...fields,ciFingerprint:data.ciFingerprint,behind,feedback:feedback.slice(-30),checks:checksFailed};
   const checkEvidence=authorCheckEvidence(checks,full);
   const intervention=retainAuthorHold(previous?.intervention,actionFingerprint(latest),checkEvidence);
   const outdatedNoFix=previous?.intervention?.kind==='noFix' && !intervention;
@@ -238,7 +239,7 @@ export async function pollAuthor(force = false) {
       for (let offset=0;offset<group.length;offset+=15) {
         if (trackingPaused()) return;
         const chunk=group.slice(offset,offset+15);
-        const items=await pullBatch(group[0].repo,chunk.map(x=>x.number));
+        const items=await pullPollingBatch(group[0].repo,chunk.map(item=>item.number),{force});
         for (let i=0;i<chunk.length;i+=3) await Promise.all(chunk.slice(i,i+3).map(async target=>{
           try { await inspect(target,items.get(target.number),force); }
           catch(error) {
@@ -472,7 +473,13 @@ const logExcerpt = raw => {
   const important=lines.filter(line=>/##\[error\]|\b(?:error|exception|failed|fatal|traceback|panic|assertion)\b/i.test(line));
   return [...new Set([...important.slice(-30),...lines.slice(-45)])].join('\n').slice(-7300).trim();
 };
-async function githubEvidence(pr, job) {
+const completedLogs=ciLogCache(runtime.ciLogs);
+export const sweepCILogs=completedLogs.sweep;
+function githubEvidence(pr,job) {
+  // The provider assigns each job execution its own ID, including reruns.
+  return completedLogs.read(JSON.stringify(['github',pr.repo.toLowerCase(),String(job)]),()=>readGitHubLog(pr,job));
+}
+async function readGitHubLog(pr, job) {
   try {
     const {stdout}=await run('gh',['api','--hostname','github.com','--allow-escape-sequences',
       `repos/${pr.repo}/actions/jobs/${job}/logs`],{env:ghEnv,timeout:30000,maxBuffer:12*1024*1024});
@@ -529,15 +536,15 @@ async function buildkiteEvidence(match, token, jobKeys) {
     let logError;
     const selected=failed.slice(0,2);
     for (const job of selected) {
-      const result=await buildkiteGet(root+'/jobs/'+job.id+'/log.txt',token,signal);
-      if (result.statusCode!==200) {
-        result.resume();
-        logError=ciRequestError(result.statusCode);
-        continue;
-      }
-      const tail=logExcerpt(await bkBody(result,65000,true));
-      if (tail) tails.push({id:job.id,key:job.step_key || job.name,name:readOutput(job.name || job.step_key).slice(0,150),
-        state:job.state,tail:readOutput(job.name || job.step_key).slice(0,150)+'\n'+tail});
+      const log=await completedLogs.read(JSON.stringify(['buildkite',root,job.id]),async()=>{
+        const result=await buildkiteGet(root+'/jobs/'+job.id+'/log.txt',token,signal);
+        if (result.statusCode!==200) {result.resume();return ciRequestError(result.statusCode);}
+        const tail=logExcerpt(await bkBody(result,65000,true));
+        return {state:tail?'read':'retry',tail};
+      });
+      if (log.state!=='read') {logError=log;continue;}
+      tails.push({id:job.id,key:job.step_key || job.name,name:readOutput(job.name || job.step_key).slice(0,150),
+        state:job.state,tail:readOutput(job.name || job.step_key).slice(0,150)+'\n'+log.tail});
     }
     if (!tails.length) return logError || {state:failed.length?'retry':'unavailable'};
     return {state:'read',tail:tails.map(x=>x.tail).join('\n').slice(0,12000),jobs:tails};

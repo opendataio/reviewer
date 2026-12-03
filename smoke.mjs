@@ -124,6 +124,71 @@ const reset=monitor.reset();
 assert.equal(trafficMonitor(trafficState,{enabled:true,sampleSeconds:2,historyMinutes:15},{platform:'linux'}).snapshot().source,reset.source);
 assert.deepEqual(reset.totals,{down:0,up:0});
 checks.push('traffic excludes unrelated and local UI sockets, includes proxy traffic, and bounds history');
+const {ciLogCache}=await import('./ci-log-cache.mjs');
+let logTime=0,downloads=0;
+const logCache=ciLogCache({maxEntries:2,maxBytes:150,ttlMs:50,clock:()=>logTime});
+const fetchLog=async()=>({state:'read',tail:'log '+(++downloads)});
+const parallelLogs=await Promise.all([logCache.read('job:11',fetchLog),logCache.read('job:11',fetchLog)]);
+assert.deepEqual(parallelLogs,[{state:'read',tail:'log 1'},{state:'read',tail:'log 1'}]);
+await logCache.read('job:12',fetchLog);
+await logCache.read('job:11',fetchLog);
+await logCache.read('job:13',fetchLog);
+assert.equal(downloads,3);
+await logCache.read('job:12',fetchLog);
+assert.equal(downloads,4);
+logTime=50;
+await logCache.read('job:12',fetchLog);
+assert.equal(downloads,5);
+const transientLog=async()=>({state:'retry',attempt:++downloads});
+await logCache.read('job:15',transientLog);
+await logCache.read('job:15',transientLog);
+assert.equal(downloads,7);
+const byteCache=ciLogCache({maxBytes:70});
+const oversizedLog=async()=>({state:'read',tail:String(++downloads).repeat(80)});
+await byteCache.read('large',oversizedLog);
+await byteCache.read('large',oversizedLog);
+assert.equal(downloads,9);
+checks.push('CI logs coalesce one job execution, separate reruns, expire, and obey both cache bounds');
+
+const {createPRPoller}=await import('./github.mjs');
+let summaryClock=0;
+let checksNode={databaseId:11,status:'COMPLETED',conclusion:'FAILURE',isRequired:true};
+let remoteHead='fixture';
+let partialChecks=false;
+const prQueryCalls=[];
+const loadPRFixture=async (_repo,numbers,details)=>{
+  prQueryCalls.push({numbers,details});
+  return new Map(numbers.map(number=>[number,{number,title:'Fixture PR',...details?{body:'original body'}:{},
+    headRefOid:remoteHead,commits:{nodes:[{commit:{oid:remoteHead,statusCheckRollup:{state:'FAILURE',contexts:{
+      totalCount:partialChecks?101:1,pageInfo:{hasNextPage:partialChecks},
+      nodes:[details?{...checksNode,name:'Required'}:checksNode],
+    }}}}]}}]));
+};
+const pollFixture=createPRPoller({query:loadPRFixture,clock:()=>summaryClock,ttlMs:100,maxEntries:2});
+const prFixture=async (numbers=[1],options)=>pollFixture(repo,numbers,options);
+assert.equal((await prFixture()).get(1).body,'original body');
+const beforeRerun=(await prFixture()).get(1);
+assert.deepEqual(prQueryCalls.map(call=>call.details),[false,true,false]);
+checksNode={...checksNode,databaseId:12};
+const afterRerun=(await prFixture()).get(1);
+assert.notEqual(afterRerun.ciFingerprint,beforeRerun.ciFingerprint);
+assert.equal(prQueryCalls.at(-1).details,true);
+await prFixture([1,2]);
+assert.deepEqual(prQueryCalls.at(-1),{numbers:[2],details:true});
+await prFixture([1,2],{forced:[2]});
+assert.deepEqual(prQueryCalls.at(-1),{numbers:[2],details:true});
+remoteHead='new-head';
+assert.equal((await prFixture()).get(1).head.sha,'new-head');
+partialChecks=true;
+await prFixture();
+await prFixture();
+assert.equal(prQueryCalls.at(-1).details,true);
+partialChecks=false;
+await prFixture();
+summaryClock=100;
+await prFixture();
+assert.equal(prQueryCalls.at(-1).details,true);
+checks.push('GitHub polling uses summary-only for unchanged complete checks and refreshes new attempts, notifications and commits');
 
 const {localWindowInstant,pendingReviewDayReport,queueReviewDayReport,reviewDayReportActive,reviewDayWindow,
   saveReviewDayWindow,updateReviewDayReport}=await import('./review-day-window.mjs');
