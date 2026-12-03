@@ -90,7 +90,7 @@ export const list = bucket => {
 export const put = (bucket,id,value)=>{
   if(Buffer.byteLength(String(bucket))>80 || Buffer.byteLength(String(id))>4096) throw Error('记录类型或编号超过存储上限');
   if(['own','pr'].includes(bucket) && get('trackingHold',id)?.paused) value={...value,paused:true};
-  const row=bucket==='config' && id==='settings'
+  const row=!mongo && bucket==='config' && id==='settings'
     ? Object.fromEntries(Object.entries(value).filter(([key,entry])=>!isDeepStrictEqual(entry,localConfig.defaults[key])))
     : value;
   if (Buffer.byteLength(JSON.stringify(row))>recordBytes) throw Error('单条数据超过 512 KiB 存储上限，请缩减输出或记录');
@@ -267,3 +267,13 @@ if (!adminMode && !get('config', 'settings')) {
     }
   });
 }
+
+// MongoDB owns shared settings after a one-time migration of legacy default-relative rows.
+// Host runtime configuration and credentials remain local.
+if(!adminMode && mongo && !get('config','settings-snapshot-v1')) transaction(()=>{
+  put('config','settings',settings());
+  for(const [repo,policy] of Object.entries(localConfig.repositoryPolicies || {})) {
+    const key=repo.toLowerCase();put('repositoryPolicy',key,{...policy,...get('repositoryPolicy',key)});
+  }
+  put('config','settings-snapshot-v1',{at:time()});
+});

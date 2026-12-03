@@ -95,6 +95,13 @@ test('SQLite default and MongoDB persistence, ordering, rollback, and failed wri
       assert.equal(get('fixture','rolled-back'),null);
       assert.equal(get('fixture','first').n,3);
     `, atlas);
+    // Values equal to old file defaults must remain explicit shared MongoDB settings.
+    await inspect("const {settings}=await import('./store.mjs');put('config','settings',{...settings(),mode:'draft',dailyLimit:10});",atlas);
+    const originalConfig=await readFile(config,'utf8');
+    const differentDefaults=JSON.parse(originalConfig);differentDefaults.defaults.mode='auto';differentDefaults.defaults.dailyLimit=77;
+    await writeFile(config,JSON.stringify(differentDefaults));
+    await inspect("const {settings}=await import('./store.mjs');assert.equal(settings().mode,'draft');assert.equal(settings().dailyLimit,10);",atlas);
+    await writeFile(config,originalConfig);
     const indexes = await records.indexes();
     assert.ok(indexes.some(index => index.name==='bucket_1_id_1' && index.unique));
     assert.ok(indexes.some(index => index.name==='bucket_1_sequence_-1'));
@@ -216,6 +223,7 @@ test('SQLite default and MongoDB persistence, ordering, rollback, and failed wri
     assert.deepEqual(await records.find().sort({sequence:1}).toArray(),beforeAdmin);
     const workerConfig=JSON.parse(await readFile(config,'utf8'));
     workerConfig.defaults.repos=['example/project'];
+    await inspect("const {settings}=await import('./store.mjs');put('config','settings',{...settings(),repos:['example/project']});",atlas);
     await writeFile(config,JSON.stringify(workerConfig));
     await writeFile(join(state,'gh'),`#!${process.execPath}
 const args=process.argv.slice(2);
