@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {promisify} from 'node:util';
+import {fileURLToPath} from 'node:url';
 
 const run=promisify(execFile);
 test('evolution preserves feedback, bilingual sources and plan decisions',async()=>{
@@ -37,6 +38,6 @@ test('evolution preserves feedback, bilingual sources and plan decisions',async(
       put('config','evolution-schedule',{at:'2026-12-03T00:00:00Z'});
       assert.equal(evolutionDashboard().schedule.nextAt,Date.parse('2026-12-04T00:00:00Z'));
     `],{cwd:new URL('..',import.meta.url),env:{...process.env,REVIEWER_STORAGE:'sqlite',REVIEWER_MODE:'reviewer',
-      REVIEWER_STATE:directory,REVIEWER_CONFIG:new URL('../config.example.json',import.meta.url).pathname}});
+      REVIEWER_STATE:directory,REVIEWER_CONFIG:fileURLToPath(new URL('../config.example.json',import.meta.url))}});
   } finally {await rm(directory,{recursive:true,force:true});}
 });

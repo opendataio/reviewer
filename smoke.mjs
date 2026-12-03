@@ -1,3 +1,4 @@
+import {fileURLToPath} from 'node:url';
 import { strict as assert } from 'node:assert';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
@@ -5,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createServer } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
-const root=resolve(process.argv[2] || new URL('.', import.meta.url).pathname);
+const root=resolve(process.argv[2] || fileURLToPath(new URL('.', import.meta.url)));
 const temporary=await mkdtemp(join(tmpdir(),'reviewer-smoke-'));
 process.env.REVIEWER_STATE=temporary;
 process.env.REVIEWER_CONFIG=join(temporary,'config.json');
