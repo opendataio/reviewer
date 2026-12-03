@@ -175,8 +175,8 @@ lines.on('line',line=>{
   await until(()=>evaluate("document.querySelector('.running-release')?.textContent.includes('Running fixture')"));
   assert.match(await evaluate("document.querySelector('.running-release').textContent"),/Running version/i);
   await evaluate("document.querySelector('[data-action=update-deploy]').click()");
-  await until(()=>evaluate("window.fixtureSelectedCommit==='b'.repeat(40)"));
-  await evaluate("window.fetch=window.beforeReleaseFixture;window.fixtureRefresh();document.querySelector('[data-tab=activity]').click()");
+  await until(()=>evaluate("window.fixtureSelectedCommit==='b'.repeat(40) && !document.querySelector('[data-action=update-deploy]')?.disabled"));
+  await evaluate("(async()=>{window.fetch=window.beforeReleaseFixture;await window.fixtureRefresh();document.querySelector('[data-tab=activity]').click();})()");
   assert.match(await evaluate("document.querySelector('#content').textContent"),/Periodic jobs/);
   await evaluate("document.querySelector('[data-tab=assigned]').click()");
   await until(()=>evaluate("document.querySelector('.assigned-table .pr-title')?.textContent"));
