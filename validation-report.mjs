@@ -7,7 +7,12 @@ export function preCommitFailure(error) {
   const summary=failures.length ? failures.map(line=>line.replace(/\.{3,}\s*(Failed|Error)\s*$/, ' $1')).join(' · ') :
     lines.filter(line=>/error:|fatal:|Traceback|Error|ENOENT|not found/i.test(line)).slice(-4).join(' · ') ||
     (output.trim()?output.trim().slice(-250):error.message);
-  return {summary:'本地候选 pre-commit 校验受阻 · '+summary.slice(0,300),
+  const diagnostic=failures.length
+    ? lines.find(line=>/^\s*error(?:\[[^\]\r\n]+\])?:/i.test(line) && !failures.includes(line))?.trim().slice(0,120)
+    : undefined;
+  const suffix=diagnostic ? ' · '+diagnostic : '';
+  const summaryBody=summary.slice(0,300-suffix.length)+suffix;
+  return {summary:'本地候选 pre-commit 校验受阻 · '+summaryBody,
     details:output.slice(-24000),exitCode:error.code ?? null,timedOut:Boolean(error.killed)};
 }
 export function ownUnsignedTip(commit,login) {
