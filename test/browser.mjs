@@ -551,7 +551,7 @@ lines.on('line',line=>{
   assert.match(await evaluate("document.querySelector('#detail').textContent"),/Author reply · Handled/);
   assert.ok(await evaluate("Boolean(document.querySelector('#detail a[href$=discussion_r99]'))"));
   await evaluate("document.querySelector('#detail').close()");
-  put('pr',handledId,{...get('pr',handledId),phase:'author',
+  put('pr',handledId,{...get('pr',handledId),phase:'quiet',
     pendingAuthorReply:{at,url:'https://github.com/'+repo+'/pull/29#discussion_r100'}});
   await evaluate("fixtureRefresh()");
   await until(()=>evaluate("Boolean(document.querySelector('tbody a[href$=discussion_r100]'))"));
