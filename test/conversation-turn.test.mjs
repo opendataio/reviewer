@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {awaitingReply,latestOtherReviewerThread,repliesToReviewer,withConversationTurn} from '../conversation-turn.mjs';
+import {awaitingReply,latestOtherReviewerThread,repliesToReviewer,unansweredReviewerThread,withConversationTurn} from '../conversation-turn.mjs';
 import {approvalAfterRequest} from '../review-origin.mjs';
 const item=(id,login,body='A substantive comment.',extra={})=>({id,user:{login},body,created_at:`2026-12-01T00:00:${String(id).padStart(2,'0')}Z`,...extra});
 
@@ -44,6 +44,17 @@ test('author replies follow the owner of the discussion and an active third-part
     {at:other.created_at,reviewer:'other',url:other.html_url});
   assert.equal(latestOtherReviewerThread(parts,'reviewer','author',reply.created_at),null);
   assert.equal(latestOtherReviewerThread([[],[own,{...other,threadResolved:true}],[]],'reviewer','author',own.created_at),null);
+});
+
+test('an open unanswered thread stays visible even after a later quiet review',()=>{
+  const thread={threadResolved:false,threadAuthor:'reviewer',path:'code.py'};
+  const root=item(1,'reviewer','Can you cover this case?',{...thread,html_url:'https://github.com/org/repo/pull/42#discussion_r1'});
+  const reply=item(2,'author','Updated.',{...thread,in_reply_to_id:1});
+  const quiet=item(3,'reviewer','<!-- local marker -->',{state:'COMMENTED'});
+  assert.deepEqual(unansweredReviewerThread([[],[root],[quiet]],'reviewer'),{at:root.created_at,url:root.html_url});
+  assert.equal(unansweredReviewerThread([[],[root,reply],[quiet]],'reviewer'),null);
+  assert.equal(unansweredReviewerThread([[],[{...root,threadResolved:true}],[quiet]],'reviewer'),null);
+  assert.equal(unansweredReviewerThread([[],[{...root,threadOutdated:true}],[quiet]],'reviewer'),null);
 });
 
 test('review and CI publication share a per-PR turn lock and release it on failure',async()=>{

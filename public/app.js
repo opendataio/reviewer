@@ -536,6 +536,7 @@ function queue() {
   const queueFocus=pr=>{
     if (pr.paused) return phases.paused;
     if (hasCurrentConflict(pr)) return uiCopy('queue.waitAuthorConflict');
+    if (pr.phase==='author' && pr.pendingAuthorReply) return uiCopy('queue.waitAuthorReply');
     if (pr.otherReview) return uiCopy('reviewFollowup.otherReviewer');
     const ci=currentRequiredCI(pr);
     if (ci==='failed') return uiCopy('queue.waitCIFix');
@@ -566,7 +567,8 @@ function queue() {
       <div class="pr-meta">${escape(label(pr))}${pr.author ? ' · @'+escape(pr.author):''} · ${changedLinesMarkup(pr.changedLines)}</div></td>
       <td>${retryAt || deferred.has(pr.id) || positions.has(pr.id)?`<span class="chip queued">${retryAt?filters.retrying:deferred.has(pr.id)?filters.deferred:uiCopy("ui.queued-for-automatic-review")}</span>`:chip(job?job.stage==='publish'?'publishing':'reviewing':pr.phase)}${manualReviewExplanation(pr)}${prStatusMarkup(pr)}
       ${job?`<div class="pr-meta">${uiCopy("ui.started-at")} ${when(job.startedAt)}</div>`:retryAt?`<div class="description">${uiCopy("ui.earliest-retry")} ${when(retryAt)}</div>`:pr.phase==='oversize'?`<div class="pr-meta">${pr.reviewScope?.lines ?? pr.changedLines} / ${state.config.autoReviewMaxLines} ${uiCopy("ui.label")}</div>`:''}</td>
-      <td>${escape(queueFocus(pr))}${pr.otherReview?`<div class="pr-meta">${external(pr.otherReview.url,'@'+pr.otherReview.reviewer)}</div>`:''}
+      <td>${pr.phase==='author' && pr.pendingAuthorReply && !pr.paused && !hasCurrentConflict(pr)
+        ?external(pr.pendingAuthorReply.url,queueFocus(pr)):escape(queueFocus(pr))}${pr.otherReview?`<div class="pr-meta">${external(pr.otherReview.url,'@'+pr.otherReview.reviewer)}</div>`:''}
       ${activeRequest && signal?.label?`<div class="description">${escape(signal.label)}</div>`:''}${activeRequest && slackSignal && slackSignal!==signal?`<div class="description">${escape(slackSignal.label)}</div>`:''}${activeRequest?slackRequestSource(slackSignal):''}${activeRequest && quotaFree.has(pr.id)?`<div class="description">${priority}</div>`:''}</td><td>${when(pr.checked)}</td>
       <td><div class="row-actions">${action(hasDraft ? uiCopy("ui.view-draft"):uiCopy("ui.details"),'detail',pr.id,'ghost')}${!job && pr.phase==='approvalDismissed'?action(uiCopy("ui.review-again"),'generate-urgent',pr.id,'ghost'):''}${!job && (pr.otherReview || ['queued','oversize','manualReview'].includes(pr.phase)) && (state.trackingPaused || !state.manualPriority.includes(pr.id))?action(uiCopy("ui.review-now"),'generate-urgent',pr.id,'ghost'):''}${!['closed','merged','ignored','own','filtered','old'].includes(pr.phase) ? action(pr.paused?uiCopy("ui.resume"):uiCopy("ui.pause"),'pause',pr.id) : ''}</div></td></tr>`;
   }).join('');

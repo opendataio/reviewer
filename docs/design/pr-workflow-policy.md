@@ -35,6 +35,8 @@ When a tracked request needs manual review, the API reports a reason from the sa
 
 Author replies count as new review work when they address the connected reviewer and follow the last handled turn. A handled reply remains visible in PR details as a historical trigger and loses its priority. The queue shows the current focus and the last status sync. A current merge conflict takes priority over a passed required CI check or an earlier approval. When another reviewer opens a newer unresolved thread after the connected reviewer's own review, automatic follow-up yields to that thread until a fresh author mention or direct response requests this reviewer's attention, or the user starts a manual review. The PR remains visible in the tracked list.
 
+An open, current inline thread still awaits the author if the connected reviewer started it and has the latest substantive turn. A later quiet review or an approval does not close that thread. The queue links to the unanswered comment. An author reply, resolved or outdated thread, or a new actionable review request updates the current focus.
+
 Approval, required CI and merge conflicts are independent facts on tracked PRs. The worker refreshes conflicts even when only the base branch advances. The queue displays a known conflict alongside approval and CI badges. Approval publication is tied to the reviewed head. The worker rechecks the head and mergeability before publishing, and reuses an approval already recorded by the connected account for that head. When an older approval already answered the current request, a new head can be reviewed automatically but its approval stays a draft until the user publishes it or a new request arrives.
 
 ## Self-improvement publication

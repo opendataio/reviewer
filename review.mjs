@@ -1,6 +1,6 @@
 import {transientPublicationFailure} from './follow-through.mjs';
 import { canResumeCI, waitingForCI } from './ci-review.mjs';
-import { awaitingReply, latestOtherReviewerThread, repliesToReviewer, withConversationTurn } from './conversation-turn.mjs';
+import { awaitingReply, latestOtherReviewerThread, repliesToReviewer, unansweredReviewerThread, withConversationTurn } from './conversation-turn.mjs';
 import { execFile,jobSignal,requestSiblingJob } from './job-context.mjs';
 import { createHash } from 'node:crypto';
 import { gh, viewer, search, pull, pullPollingBatch, pullFiles, pullReviews, conversation, recentConversation, reviewThreadsFor, resolveReviewThread,
@@ -175,7 +175,7 @@ export const activeReviews=()=>[...runningReviews.values()];
 let pollRunning = false;
 let pollRequested = false;
 const mentionScanVersion = 2;
-const conversationVersion = 1;
+const conversationVersion = 2;
 const groupedMentionWindow = (runtime.groupMentionReviewDays ?? 7)*86400000;
 
 export function trigger(target, event) {
@@ -377,7 +377,8 @@ async function refresh(target, notices = [], discover = false, metadata) {
   if (!phase && data.updated_at < activityFloor(target.repo) && !notices.length && old() &&
       !inRange({...old(), remoteUpdated:data.updated_at})) phase = 'old';
   if (phase) {
-    if (old()) put('pr', key, { ...old(), ...info, phase, approved:!old().approvalDismissed && (data.decision==='APPROVED' || (old().head===info.head && old().approved)), checked: time(), remoteUpdated:data.updated_at });
+    if (old()) put('pr', key, { ...old(), ...info, phase, pendingAuthorReply:null,
+      approved:!old().approvalDismissed && (data.decision==='APPROVED' || (old().head===info.head && old().approved)), checked: time(), remoteUpdated:data.updated_at });
     for (const notice of notices) put('notice', notice.id, { updated_at: notice.updated_at });
     if (['closed','merged'].includes(phase)) del('groupMentionWait',key);
     return;
@@ -413,8 +414,10 @@ async function refresh(target, notices = [], discover = false, metadata) {
   const freshRequest=requestId && !get('event',requestId) && same(request.actor?.login,author);
   const needsGroupedBackfill=!trackingTrigger(source) && seen?.version!==mentionScanVersion &&
     Date.parse(data.updated_at)>=Date.now()-groupedMentionWindow;
+  const recheckPendingReply=source?.pendingAuthorReply &&
+    Date.now()-Date.parse(source.checked)>=runtime.intervals.reviewSync;
   if (!source?.approved && !freshRequest && !notices.length && !needsGroupedBackfill && seen?.conversationVersion===conversationVersion &&
-      seen.remoteUpdated===data.updated_at && seen.head===data.head.sha && seen.decision===data.decision &&
+      !recheckPendingReply && seen.remoteUpdated===data.updated_at && seen.head===data.head.sha && seen.decision===data.decision &&
       (!trackingTrigger(source) || (source.checked && source.lastSignal===newestTrigger(source)?.id))) return;
   const parts = await recentConversation(target.repo, target.number);
   if (old()?.paused || !allowed(target.repo) || blocked(author)) return;
@@ -488,6 +491,7 @@ async function refresh(target, notices = [], discover = false, metadata) {
   const signal = newestTrigger(next);
   const handledFollowup=signal?.kind==='followup' && signal.at<=respondedAt ? signal.id : null;
   const handled=handledAuthorReply({...next,handledFollowup},ownDraft);
+  const pendingAuthorReply=unansweredReviewerThread(parts,status.login);
   const otherReview=(priorReview && latestOtherReviewerThread(parts,status.login,author,
     [priorReview.submitted_at,signal?.at || ''].sort().at(-1))) || next.otherReview || null;
   const onHold=otherReviewHold({...next,otherReview});
@@ -499,7 +503,8 @@ async function refresh(target, notices = [], discover = false, metadata) {
     (!liveDraft || ['draft','sending','uncertain'].includes(ownDraft.state));
   const approved=versionReviews.findLast(item=>['APPROVED','CHANGES_REQUESTED'].includes(item.state))?.state==='APPROVED' || (data.decision==='APPROVED' &&
     parts[2].some(review=>review.state==='APPROVED' && review.commit_id===info.head));
-  if (approved && !followupPending) phase='approved';
+  if (pendingAuthorReply && !newSignal && !followupPending) phase='author';
+  else if (approved && !followupPending) phase='approved';
   else if (authorWaiting && !newSignal && !followupPending) phase='author';
   else if (liveDraft && (ownDraft.state === 'sent' || ownDraft.state === 'approved')) phase = 'author';
   else if (liveDraft && ['draft','sending','uncertain'].includes(ownDraft.state)) phase = 'ready';
@@ -512,7 +517,7 @@ async function refresh(target, notices = [], discover = false, metadata) {
     Object.assign(info,measurement.size);
   }
   if (trackingPaused() || old()?.paused) return;
-  put('pr', key, { ...old(), ...info, phase, checked: time(), remoteUpdated: data.updated_at, approved, handledFollowup,otherReview,
+  put('pr', key, { ...old(), ...info, phase, checked: time(), remoteUpdated: data.updated_at, approved, handledFollowup,otherReview,pendingAuthorReply,
     actorConfig:JSON.stringify(settings().allowedActors), lastSignal: signal?.id });
   if (!onHold && phase==='queued' && followupPending && autoReviewRequested(next)) advanceReviewQueue();
 }

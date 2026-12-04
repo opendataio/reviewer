@@ -551,6 +551,11 @@ lines.on('line',line=>{
   assert.match(await evaluate("document.querySelector('#detail').textContent"),/Author reply · Handled/);
   assert.ok(await evaluate("Boolean(document.querySelector('#detail a[href$=discussion_r99]'))"));
   await evaluate("document.querySelector('#detail').close()");
+  put('pr',handledId,{...get('pr',handledId),phase:'author',
+    pendingAuthorReply:{at,url:'https://github.com/'+repo+'/pull/29#discussion_r100'}});
+  await evaluate("fixtureRefresh()");
+  await until(()=>evaluate("Boolean(document.querySelector('tbody a[href$=discussion_r100]'))"));
+  assert.match((await boardRows()).find(row=>row.includes('Handled author reply')),/Waiting for the author to reply/);
   await evaluate("document.querySelector('[data-filter=all]').click()");
   assert.ok((await boardRows()).some(row=>/Another reviewer owns the discussion.*Waiting for the author to mention you again/s.test(row)));
   const renewed={...direct,id:'renewed',actor:'contributor',at:new Date(Date.parse(at)+1000).toISOString()};

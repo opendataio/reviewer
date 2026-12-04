@@ -1320,6 +1320,7 @@ export const messages = {
   "reviewFollowup.replyHandled": "Author reply · Handled",
   "queue.currentFocus": "Current focus",
   "queue.waitAuthorConflict": "Waiting for the author to resolve merge conflicts",
+  "queue.waitAuthorReply": "Waiting for the author to reply",
   "queue.waitCIFix": "Waiting for required CI to be fixed",
   "queue.checkMerge": "Check merge conditions",
   "queue.noReviewAction": "No review action needed",

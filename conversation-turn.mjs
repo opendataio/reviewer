@@ -25,6 +25,19 @@ export function latestOtherReviewerThread(parts,reviewer,author,since) {
   return root ? {at:at(root),reviewer:login(root),url:root.html_url} : null;
 }
 
+export function unansweredReviewerThread(parts,reviewer) {
+  const latestByThread=new Map();
+  for (const item of parts[1]) {
+    if (item.threadResolved!==false || item.threadOutdated===true || !feedback(item) ||
+        !same(item.threadAuthor || (!item.in_reply_to_id && login(item)),reviewer)) continue;
+    const root=item.in_reply_to_id || item.id;
+    if (at(item)>at(latestByThread.get(root) || {})) latestByThread.set(root,item);
+  }
+  const latest=[...latestByThread.values()].filter(item=>same(login(item),reviewer) && item.html_url)
+    .sort((a,b)=>at(a).localeCompare(at(b))).at(-1);
+  return latest ? {at:at(latest),url:latest.html_url} : null;
+}
+
 export function awaitingReply(parts, reviewer, replyTo=null) {
   const [comments=[],inline=[],reviews=[]]=parts;
   const root=replyTo && (inline.find(item=>String(item.id)===String(replyTo))?.in_reply_to_id || replyTo);

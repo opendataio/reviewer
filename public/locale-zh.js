@@ -1320,6 +1320,7 @@ export const messages = {
   "reviewFollowup.replyHandled": "作者回复 · 已处理",
   "queue.currentFocus": "当前关注",
   "queue.waitAuthorConflict": "等作者解决合并冲突",
+  "queue.waitAuthorReply": "等作者回复",
   "queue.waitCIFix": "等必需 CI 修复",
   "queue.checkMerge": "查看合并条件",
   "queue.noReviewAction": "暂无审查待办",
