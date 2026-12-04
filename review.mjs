@@ -9,7 +9,7 @@ import { noteReview } from './review-history.mjs';
 import { checksFor, requiredFailures, requiredCheckState, nextApproval } from './approval.mjs';
 import { reviewRequiredFailures } from './author.mjs';
 import { ciPlan, fullLabelFor } from './author-policy.mjs';
-import { automatedReviewIds, dismissedApprovalIds, publicReviewText, reviewMarkers, reviewOrigin } from './review-origin.mjs';
+import { approvalAfterRequest, automatedReviewIds, dismissedApprovalIds, publicReviewText, reviewMarkers, reviewOrigin } from './review-origin.mjs';
 import { approveWaitingWorkflows } from './review-workflows.mjs';
 import { model, reviewModelInfo } from './model.mjs';
 import { autoReviewRequested, newestTrigger, reviewRequest, trackingTrigger, manualPriority, manualQuotaRequired, holdOverQuotaMention, githubMentions, mentionsMe,
@@ -361,7 +361,7 @@ async function refresh(target, notices = [], discover = false, metadata) {
   const info = { title: data.title, author, repo: data.base.repo.full_name, number: data.number,
     url: data.html_url, head: data.head.sha, private: data.base.repo.private, githubState:data.state,merged:data.merged===true,
     changedLines:changedLines(data),reviewScope:null,baseTip:data.baseTip,ciRollup:data.ciRollup,
-    requiredCI:data.requiredCI,ciStatusHead:data.head.sha,
+    requiredCI:data.requiredCI,ciStatusHead:data.head.sha,mergeConflict:hasMergeConflict(data),mergeStatusHead:data.head.sha,
     autoMergeEnabled:data.autoMergeEnabled ?? (Object.hasOwn(data,'auto_merge')?Boolean(data.auto_merge):undefined) };
   if (!info.requiredCI && data.state==='open' && trackingTrigger(before)) {
     const required=await requiredCheckState({...target,head:info.head});
@@ -391,11 +391,13 @@ async function refresh(target, notices = [], discover = false, metadata) {
   }
   if (source?.head===info.head && (source.changedLines!==info.changedLines || source.baseTip!==info.baseTip ||
       source.ciRollup!==info.ciRollup || source.autoMergeEnabled!==info.autoMergeEnabled ||
+      source.mergeConflict!==info.mergeConflict || source.mergeStatusHead!==info.mergeStatusHead ||
       JSON.stringify(source.requiredCI)!==JSON.stringify(info.requiredCI) || source.ciStatusHead!==info.ciStatusHead ||
       JSON.stringify(source.reviewScope ?? null)!==JSON.stringify(info.reviewScope))) {
     put('pr',key,{...source,changedLines:info.changedLines ?? source.changedLines,reviewScope:info.reviewScope,
       baseTip:info.baseTip ?? source.baseTip,ciRollup:info.ciRollup,requiredCI:info.requiredCI,
-      ciStatusHead:info.ciStatusHead,autoMergeEnabled:info.autoMergeEnabled});
+      ciStatusHead:info.ciStatusHead,autoMergeEnabled:info.autoMergeEnabled,
+      mergeConflict:info.mergeConflict,mergeStatusHead:info.mergeStatusHead});
   }
   if (await resumeCIReview(source,info)) {advanceReviewQueue();return;}
   const externalMention = discover || notices.length > 0 || get('groupMentionWait',key);
@@ -686,7 +688,8 @@ function validate(result, fileLines) {
   return { summary: substantive(summary) ? summary : '', comments: comments.filter(comment => substantive(comment.body)) };
 }
 
-const hasMergeConflict = head => head.mergeable===false || head.mergeable_state==='dirty';
+const hasMergeConflict = head => head.mergeable===false || head.mergeable==='CONFLICTING' ||
+  head.mergeable_state==='dirty' || head.merge==='DIRTY';
 function blockerSummary(conflict, findings) {
   const sentences=[];
   if (conflict) sentences.push('This PR has merge conflicts. Could you rebase it?');
@@ -1100,10 +1103,12 @@ async function publishTurn(key, version, edited, autoSince) {
     draft = put('draft', key, { ...draft, ...text, approve, state: 'sending' });
     const mine = allItems(parts).filter(item => same(item.user?.login, user.login));
     const reviewIds=automatedReviewIds(parts[2],user.login);
+    const approvalOnHead=reviews=>reviews.findLast(item=>same(item.user?.login,user.login) &&
+      item.state==='APPROVED' && item.commit_id===draft.head);
     const inlineReply = draft.replyTo && text.summary;
     const review = approve || text.comments.length || (text.summary && !inlineReply);
     let reviewReceipt=approve
-      ? parts[2].find(item=>same(item.user?.login,user.login) && item.state==='APPROVED' && item.commit_id===draft.head)
+      ? approvalOnHead(parts[2])
       : mine.find(item=>item.body?.includes(marker(draft,'review')));
     let replyReceipt=mine.find(item=>item.body?.includes(marker(draft,'reply')));
     let submittedApproval=false;
@@ -1121,11 +1126,20 @@ async function publishTurn(key, version, edited, autoSince) {
         return;
       }
     }
-    if (review && !reviewReceipt) {
-      if (approve) {
-        const latestReviews=await pullReviews(pr.repo,pr.number);
-        if (!fresh() || holdDismissedApproval(key,latestReviews,user.login)) throw Error('GitHub 上的审查状态已变化');
+    if (approve && !reviewReceipt) {
+      const [latestReviews,latest]=await Promise.all([pullReviews(pr.repo,pr.number),pull(pr.repo,pr.number)]);
+      if (!fresh() || holdDismissedApproval(key,latestReviews,user.login) || latest.head.sha!==draft.head ||
+          latest.state!=='open' || latest.draft) throw Error('GitHub 上的审查状态已变化');
+      if (hasMergeConflict(latest)) throw Error('PR 存在合并冲突，暂不批准');
+      reviewReceipt=approvalOnHead(latestReviews);
+      for (const id of automatedReviewIds(latestReviews,user.login)) reviewIds.add(id);
+      if (!reviewReceipt && autoSince && approvalAfterRequest(latestReviews,user.login,newestTrigger(pr)?.at)) {
+        put('draft',key,{...draft,state:'draft',autoBlocked:true});
+        log('该审查请求已批准过，新提交的批准建议保留为草稿',key);
+        return;
       }
+    }
+    if (review && !reviewReceipt) {
       if (!fresh()) throw Error('发布已暂停');
       attempted = true;
       reviewReceipt=await gh(`repos/${pr.repo}/pulls/${pr.number}/reviews`,{
@@ -1188,7 +1202,7 @@ async function publishTurn(key, version, edited, autoSince) {
     put('pr', key, { ...after, phase: approve || after.approved?'approved':outcome==='sent'?'author':'quiet', approved:approve || after.approved===true,
       urgentReview:false });
     if (approve || outcome==='sent') log(approve
-      ? (sent.approvalOrigin==='reviewer'?'已在 GitHub 批准':'已核对账号已有的批准')
+      ? (submittedApproval?'已在 GitHub 批准':'已核对账号已有的批准')
       : '评论已发到 GitHub',key);
     if (approve) void nextApproval(key);
   } catch (error) {

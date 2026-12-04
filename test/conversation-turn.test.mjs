@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {awaitingReply,withConversationTurn} from '../conversation-turn.mjs';
+import {approvalAfterRequest} from '../review-origin.mjs';
 const item=(id,login,body='A substantive comment.',extra={})=>({id,user:{login},body,created_at:`2026-12-01T00:00:${String(id).padStart(2,'0')}Z`,...extra});
+
+test('a new head does not reuse the request that already received an approval',()=>{
+  const oldApproval=item(1,'reviewer','',{state:'APPROVED',commit_id:'old',submitted_at:'2026-12-01T00:02:00Z'});
+  assert.equal(approvalAfterRequest([oldApproval],'reviewer','2026-12-01T00:01:00Z'),true);
+  assert.equal(approvalAfterRequest([oldApproval],'reviewer','2026-12-01T00:03:00Z'),false);
+  assert.equal(approvalAfterRequest([oldApproval],'other','2026-12-01T00:01:00Z'),false);
+});
 
 test('a new head, bots, edits, and empty approvals do not grant another PR conversation turn',()=>{
   const own=item(1,'Reviewer',undefined,{commit_id:'old-head',updated_at:'2027-01-01'});

@@ -642,13 +642,16 @@ lines.on('line',line=>{
   await evaluate("document.querySelector('#detail').close(); document.querySelector('nav [data-action=show-reviewed]').click()");
   await until(()=>statusRow().then(text=>text?.includes('Required CI failed')));
   assert.match(await statusRow(),/Auto-merge enabled/);
-  put('pr',statusId,{...get('pr',statusId),requiredCI:{ci:'passed',ciFailures:[]},autoMergeEnabled:false});
+  put('pr',statusId,{...get('pr',statusId),requiredCI:{ci:'passed',ciFailures:[]},autoMergeEnabled:false,
+    mergeConflict:true,mergeStatusHead:'current-head'});
   await evaluate('fixtureRefresh()');
   await until(()=>statusRow().then(text=>text?.includes('Required CI passed')));
   assert.doesNotMatch(await statusRow(),/Required CI failed|Auto-merge enabled/);
+  assert.match(await statusRow(),/Approved[\s\S]*Conflicts[\s\S]*Required CI passed/);
   put('pr',statusId,{...get('pr',statusId),head:'new-head'});
   await evaluate('fixtureRefresh()');
   await until(()=>statusRow().then(text=>text?.includes('Required CI unknown')));
+  assert.doesNotMatch(await statusRow(),/Conflicts/);
   assert.doesNotMatch(await statusRow(),/Required CI passed/);
   await evaluate(`(() => {
     const original=window.fetch;

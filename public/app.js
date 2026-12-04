@@ -93,7 +93,8 @@ function prStatusMarkup(pr) {
     none:['watching',uiCopy("ui.no-required-ci")],unknown:['checking',uiCopy("ui.required-ci-unknown")]};
   const [kind,text]=labels[ci] || labels.unknown;
   const failures=ci==='failed'?(pr.requiredCI?.ciFailures || []):[];
-  return `<div class="pr-status"><span class="chip ${kind}">${text}</span>${pr.autoMergeEnabled===true?
+  const conflict=pr.mergeStatusHead===pr.head && pr.mergeConflict===true;
+  return `<div class="pr-status">${conflict?`<span class="chip error">${uiCopy("ui.conflicts")}</span>`:''}<span class="chip ${kind}">${text}</span>${pr.autoMergeEnabled===true?
     `<span class="chip watching">${uiCopy("ui.auto-merge-enabled")}</span>`:''}${failures.length?`<div class="pr-meta">${failures.map(escape).join(' · ')}</div>`:''}</div>`;
 }
 

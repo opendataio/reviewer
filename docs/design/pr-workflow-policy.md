@@ -33,6 +33,8 @@ The tracked list includes PRs admitted into the review queue. The Automatic foll
 
 When a tracked request needs manual review, the API reports a reason from the same initiating request and quota policy used for admission. An ordinary GitHub mention addressed to several people and an ordinary Slack request remain available for optional manual review. A VIP request can qualify for automatic follow-up. Oversized PRs keep their size status as the primary explanation.
 
+Approval, required CI and merge conflicts are independent facts on tracked PRs. The worker refreshes conflicts even when only the base branch advances. The queue displays a known conflict alongside approval and CI badges. Approval publication is tied to the reviewed head. The worker rechecks the head and mergeability before publishing, and reuses an approval already recorded by the connected account for that head. When an older approval already answered the current request, a new head can be reviewed automatically but its approval stays a draft until the user publishes it or a new request arrives.
+
 ## Self-improvement publication
 
 In publish mode, the worker checks the current main branch and open PRs before

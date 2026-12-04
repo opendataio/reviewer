@@ -36,6 +36,11 @@ else if(args.includes('user')) console.log(JSON.stringify({login:'reviewer'}));
 else if(args.includes('repos/example/project/pulls/42')) console.log(JSON.stringify({state:'open',draft:false,head:{sha:'head'},
   user:{login:'author'},base:{ref:'main'},changed_files:1,additions:1,deletions:0,labels:[]}));
 else if(args.includes('repos/example/project/pulls/42/files?per_page=100')) console.log(JSON.stringify([[{filename:'change.js',patch:'@@ -0,0 +1 @@\\n+newCode();'}]]));
+else if(args.includes('repos/example/project/pulls/42/reviews?per_page=100') && fs.existsSync(process.env.REVIEWER_STATE+'/late-approval')) {
+ const count=fs.readFileSync(process.env.REVIEWER_STATE+'/late-approval','utf8');
+ fs.writeFileSync(process.env.REVIEWER_STATE+'/late-approval','1');
+ console.log(JSON.stringify([count?[{id:2,state:'APPROVED',commit_id:'head',user:{login:'reviewer'},html_url:'https://github.com/example/project/pull/42#pullrequestreview-2'}]:[]]));
+}
 else if(args.includes('--paginate')) console.log('[[]]');
 else if(args.includes('repos/example/project/pulls/42/reviews')) {
  fs.appendFileSync(${JSON.stringify(join(state,'writes'))},'review\\n');
@@ -86,6 +91,13 @@ process.stdin.on('end',()=>console.log(JSON.stringify({decision:'hold',reason:'C
       put('draft',id,{...draft,state:'draft',approve:true,summary:'',version:'approval-ready'});
       await publish(id,'approval-ready',null);
       assert.equal(get('draft',id).state,'approved');
+      assert.equal(readFileSync(process.env.REVIEWER_STATE+'/writes','utf8').trim(),'review');
+      // An approval that appears only in the last read must be reused.
+      put('pr',id,pr);
+      writeFileSync(process.env.REVIEWER_STATE+'/late-approval','');
+      put('draft',id,{...draft,state:'draft',approve:true,summary:'',version:'late-approval'});
+      await publish(id,'late-approval',null);
+      assert.match(get('draft',id).approvalUrl,/pullrequestreview-2$/);
       assert.equal(readFileSync(process.env.REVIEWER_STATE+'/writes','utf8').trim(),'review');
       const selected={...pr,phase:'queued',urgentReview:true,remoteUpdated:new Date().toISOString(),
         triggers:[{id:'manual-now',kind:'manual',urgent:true,head:'head'}]};
