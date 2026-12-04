@@ -388,6 +388,8 @@ lines.on('line',line=>{
   const readyId=queuePR(21,'Ready review',-2000);
   const deferredId=queuePR(22,'Quota wait',-4000);
   const priorityId=queuePR(23,'Priority review',-6000,true);
+  put('pr',readyId,{...get('pr',readyId),changedLines:0});
+  put('pr',priorityId,{...get('pr',priorityId),changedLines:1234});
   const retryAt=Date.now()+600000;
   put('retry',retryId,{count:1,after:retryAt});
   const readQueue=()=>fetch(base+'/api/state').then(r=>r.json());
@@ -400,8 +402,11 @@ lines.on('line',line=>{
   await evaluate("document.querySelector('[data-action=show-automatic]').click()");
   const queueTitles=()=>evaluate("Array.from(document.querySelectorAll('tbody tr .pr-title'), title=>title.textContent)");
   assert.deepEqual(await queueTitles(),['Priority review','Ready review']);
+  const queueSizes=()=>evaluate("Array.from(document.querySelectorAll('tbody .pr-changed-lines'), size=>size.textContent)");
+  assert.deepEqual(await queueSizes(),['Changed lines 1,234','Changed lines 0']);
   await evaluate("document.querySelector('[data-action=show-retrying]').click()");
   assert.equal((await boardRows()).length,1);
+  assert.deepEqual(await queueSizes(),['Changed lines —']);
   assert.match((await boardRows())[0],/Delayed review.*Waiting to retry.*Earliest retry/s);
   await until(()=>readQueue().then(state=>state.config.preferences.filter==='retrying'));
   put('retry',retryId,{count:1,after:Date.now()-1});
@@ -443,6 +448,7 @@ lines.on('line',line=>{
   put('reviewHistory',readyId,{id:readyId,repo,number:21,title:'Ready review',reviewedAt:at,result:'sent',sentAt:at});
   await evaluate("fixtureRefresh()");
   await evaluate("document.querySelector('nav [data-action=show-reviewed]').click()");
+  assert.ok((await queueSizes()).includes('Changed lines 0'));
   await sortByTitle();
   assert.equal(await sortDirection(),'ascending');
   await evaluate("document.querySelector('[data-action=table-sort-reset][data-id=reviewed]').click()");
@@ -505,7 +511,7 @@ lines.on('line',line=>{
   const manualId=queuePR(26,'Ordinary Slack DM',-10000);
   const ordinary={kind:'slack',id:'ordinary',label:'Slack 私聊',explicit:true,slackId:'T1234:U7777',
     slackSource:{direct:true,workspaceName:'Fixture workspace'}};
-  put('pr',manualId,{...get('pr',manualId),intake:ordinary,triggers:[ordinary]});
+  put('pr',manualId,{...get('pr',manualId),changedLines:296,intake:ordinary,triggers:[ordinary]});
   put('approval',manualId,{id:manualId,repo,number:26,title:'Ordinary Slack DM',checked:at});
   const manualQueue=await readQueue();
   assert.equal(manualQueue.pullRequests.find(pr=>pr.id===manualId).phase,'manualReview');
@@ -513,6 +519,7 @@ lines.on('line',line=>{
   await evaluate("document.querySelector('#detail').close(); fixtureRefresh()");
   await evaluate("document.querySelector('[data-tab=queue]').click(); document.querySelector('[data-filter=manualReview]').click()");
   assert.ok((await boardRows()).some(row=>/Ordinary Slack DM.*Needs manual review.*Slack direct message.*Fixture workspace/s.test(row)));
+  assert.ok((await queueSizes()).includes('Changed lines 296'));
   await evaluate("document.querySelector('[data-tab=approvals]').click()");
   const approvalRows=await evaluate("Array.from(document.querySelectorAll('tbody tr'), row=>row.textContent)");
   assert.ok(approvalRows.some(row=>/Ordinary Slack DM.*Slack direct message.*Fixture workspace/s.test(row)),JSON.stringify(approvalRows));
