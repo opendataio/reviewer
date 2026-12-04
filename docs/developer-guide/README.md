@@ -4,6 +4,8 @@
 
 Use Node.js 24 or later. Install dependencies with `npm ci` and run `npm test`. Run `npm run test:browser` for workspace UI changes and `npm run test:cloud:browser` for the cloud sign-in or setup UI. Set `REVIEWER_TEST_CHROME` to an installed Chrome or Chromium executable. Use a disposable database for `npm run test:mongodb` and optional cloud MongoDB tests. Follow the prerequisites in the [README](../../README.md#configuration-updates-and-verification).
 
+On macOS, self-evolution validates candidate JavaScript in a sandbox using Node.js 24 or later from a system or Homebrew path. A worker launched by a desktop app can use a separate Node installation for validation, such as Homebrew’s `node@24`. A sandbox startup failure is retried with the saved candidate and the normal bounded backoff.
+
 Develop with a temporary state directory, a separate port, and SQLite by default. Exercise MongoDB when changing its queue, persistence, or worker/admin coordination. Keep secrets in the host connection environment. When changing the service, verify `/health`, the running commit, storage engine and role after restart.
 
 ## Find the normal entry points

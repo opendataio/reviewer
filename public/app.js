@@ -734,10 +734,12 @@ function evolutionCopy(value,block=false) {
 const evolutionStamp=value=>value && Number.isFinite(new Date(value).getTime())
   ? `<time datetime="${escape(new Date(value).toISOString())}" data-no-translate>${escape(commitTime(value))}</time>`:'';
 const evolutionCategory=item=>uiCopy('evolution.category.'+(item.category || 'unknown'));
+const evolutionPlanStatus=plan=>plan.status==='failed' && plan.failureKind==='environment'
+  ? uiCopy('evolution.failure.environment'):evolutionStatus(plan.status);
 function evolutionPlanLinks(plans,empty='evolution.noPlan') {
   return plans.length?`<ul class="evolution-points evolution-links">${plans.map(plan=>`<li>
     ${evolutionLink('plan',plan.id,evolutionCopy(plan.title))} · ${evolutionCategory(plan)}
-    <span class="chip">${evolutionStatus(plan.status)}</span>
+    <span class="chip">${evolutionPlanStatus(plan)}</span>
     ${plan.mainCommit?evolutionCommit(plan.mainCommit):''}
   </li>`).join('')}</ul>`:`<p class="description">${uiCopy(empty)}</p>`;
 }
@@ -761,7 +763,7 @@ function evolutionSources(sources) {
 function evolutionPlan(item) {
   return `<li id="evolution-plan-${escape(item.id)}" class="evolution-plan">
     <div class="actions"><strong>${evolutionCopy(item.title)}</strong><span class="chip">${evolutionCategory(item)}</span>
-      <span class="chip ${['merged','published'].includes(item.status)?'approved':item.status==='failed'?'running':'checking'}">${evolutionStatus(item.status)}</span>
+      <span class="chip ${['merged','published'].includes(item.status)?'approved':item.status==='failed'?'running':'checking'}">${evolutionPlanStatus(item)}</span>
       ${item.mainCommit?evolutionCommit(item.mainCommit):item.head && item.status==='published'?evolutionCommit(item.head):''}
       ${item.checkedMain?evolutionCommit(item.checkedMain):''}
       ${item.url?external(item.url,'PR #'+item.pull):''}</div>
@@ -869,7 +871,7 @@ function evolutionPage() {
     ${item.assessment?.result?evolutionCopy(item.assessment.result,true):''}
     ${item.assessment?.runId?evolutionLink('run',item.assessment.runId,uiCopy('evolution.runKind')):''}
     ${item.plans?.length?`<ul class="evolution-points">${item.plans.map(plan=>`<li>
-      ${evolutionLink('plan',plan.id,evolutionCopy(plan.title))} · ${evolutionStatus(plan.status)}
+      ${evolutionLink('plan',plan.id,evolutionCopy(plan.title))} · ${evolutionPlanStatus(plan)}
       ${plan.head?evolutionCommit(plan.head):''} ${plan.url?external(plan.url,'PR #'+plan.pull):''}
     </li>`).join('')}</ul>`:''}
     </div></li>`).join('');

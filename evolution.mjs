@@ -1,6 +1,6 @@
-import {execFile} from './job-context.mjs';
+import {checkJobCancellation,execFile} from './job-context.mjs';
 import {mkdtemp,mkdir,readFile,realpath,writeFile,rm} from 'node:fs/promises';
-import {join} from 'node:path';
+import {delimiter,join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createHash,randomUUID} from 'node:crypto';
 import {promisify} from 'node:util';
@@ -52,11 +52,27 @@ async function checkout(callback) {
     return await callback(directory);
   } finally {await rm(directory,{recursive:true,force:true});}
 }
-async function validate(directory) {
+async function isolatedValidationNode(test,paths) {
+  const roots=['/opt/homebrew/','/usr/'];
+  const candidates=[process.execPath,...(paths || '').split(delimiter).filter(path=>path.startsWith('/'))
+    .map(path=>join(path,'node')),'/opt/homebrew/bin/node','/opt/homebrew/opt/node@24/bin/node','/usr/local/bin/node'];
+  const checked=new Set();
+  for (const candidate of candidates) {
+    const bin=await realpath(candidate).catch(()=>null);
+    if (!bin || !roots.some(root=>bin.startsWith(root)) || checked.has(bin)) continue;
+    checked.add(bin);
+    try {
+      const {stdout}=await test(bin,['--version'],{},5000);
+      if (Number(stdout.trim().match(/^v(\d+)\./)?.[1])>=24) return bin;
+    } catch {checkJobCancellation();}
+  }
+  throw Error('evolutionValidationNodeUnavailable');
+}
+
+export async function validateEvolution(directory) {
   await git(directory,['diff','--check']);
   const files=(await git(directory,['diff','--name-only','origin/main'])).split('\n');
   const env=releaseCommandEnv();
-  await run('npm',['ci','--ignore-scripts','--prefer-offline','--no-audit','--no-fund','--fetch-retries=1'],{cwd:directory,env,timeout:120000,maxBuffer:512*1024});
   const protectedTests=files.some(path=>path.endsWith('.js') || path.endsWith('.mjs'));
   const home=join(directory,'.git','reviewer-test');
   await mkdir(home,{recursive:true});
@@ -70,11 +86,13 @@ async function validate(directory) {
     (allow network-inbound network-outbound (local ip "localhost:*") (remote ip "localhost:*"))
     (allow network-bind (local ip "localhost:*"))`;
   if (protectedTests && process.platform!=='darwin') throw Error('evolutionIsolatedTestUnavailable');
-  const test=async(bin,args,extra={})=>run(protectedTests?'/usr/bin/sandbox-exec':bin,
+  const test=(bin,args,extra={},timeout=180000)=>run(protectedTests?'/usr/bin/sandbox-exec':bin,
     protectedTests?['-p',profile,bin,...args]:args,{cwd:directory,
       env:{...env,...extra,...(protectedTests?{HOME:home,TMPDIR:home}:{}),
-        ...(protectedTests?{REVIEWER_TEST_TMP:home}:{})},timeout:180000,maxBuffer:2*1024*1024});
-  if (protectedTests) await test(process.execPath,['smoke.mjs']);
+        ...(protectedTests?{REVIEWER_TEST_TMP:home}:{})},timeout,maxBuffer:2*1024*1024});
+  const node=protectedTests?await isolatedValidationNode(test,env.PATH):null;
+  await run('npm',['ci','--ignore-scripts','--prefer-offline','--no-audit','--no-fund','--fetch-retries=1'],{cwd:directory,env,timeout:120000,maxBuffer:512*1024});
+  if (node) await test(node,['smoke.mjs']);
   else await test('npm',['test']);
   const chart='public/review-day-charts.js';
   const chartRendererChanged=files.includes(chart) &&
@@ -85,7 +103,7 @@ async function validate(directory) {
     const browser=process.env.REVIEWER_TEST_CHROME || (process.platform==='darwin'
       ?'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome':'');
     if (!browser) throw Error('evolutionBrowserMissing');
-    await test('npm',['run','test:browser'],{REVIEWER_TEST_CHROME:browser});
+    await test(node || 'npm',node?['test/browser.mjs']:['run','test:browser'],{REVIEWER_TEST_CHROME:browser});
   }
   return (protectedTests?'Isolated smoke checks':'npm test')+(browserRequired?' · Browser checks':'');
 }
@@ -304,6 +322,8 @@ export function evolutionFailure(error) {
   const text=String(error || '');
   if (['evolutionMainMoved','evolutionPRSnapshotUnavailable'].includes(text)) return 'network';
   if (/Could not resolve host|Could not resolve proxy|Failed to connect|SSL_ERROR_SYSCALL|Connection (?:reset|timed out)|ECONNRESET|ETIMEDOUT|EAI_AGAIN|HTTP (?:429|50[0234])|GitHub (?:429|50[0234]|请求失败|超时|暂时限制请求频率|REST 配额)|non-fast-forward|\((?:fetch first|stale info)\)/i.test(text)) return 'network';
+  if (['evolutionValidationNodeUnavailable','evolutionIsolatedTestUnavailable'].includes(text) ||
+      /sandbox-exec: execvp\(\).*failed: Operation not permitted/.test(text)) return 'environment';
   if (/test\/browser\.mjs[\s\S]*Timed out waiting for fixture/.test(text)) return 'fixture';
   if (text==='evolutionEditStale') return 'staleEdit';
   return 'validation';
@@ -326,7 +346,7 @@ export function retryEvolutionPlan(input) {
     throw Error('evolutionEditStale');
   return savePlan(row,'queued',{error:null,nextRetryAt:null,retryAttempts:0,
     edits:['staleEdit','validation'].includes(row.failureKind)?[]:row.edits,
-    retryHint:row.error || row.retryHint,regenerated:false});
+    retryHint:row.failureKind==='environment'?null:row.error || row.retryHint,regenerated:false});
 }
 export function evolutionMainReceipt(plan,commits) {
   return commits.find(({sha,commit})=>{
@@ -572,8 +592,8 @@ async function executePlan(initial) {
       await git(directory,['diff','--no-ext-diff','--no-textconv','--binary','--output='+patch,base,'--',...Object.keys(changes)]);
       const existing=await publicationSnapshot(directory,base,patch,files,changes);
       if (existing) {publicationDecision(row,existing);return;}
-      row=savePlan(row,'validating',{base,paths});
-      const validation=await validate(directory);
+      row=savePlan(row,'validating',{base,paths,edits});
+      const validation=await validateEvolution(directory);
       const duplicate=await publicationSnapshot(directory,base,patch,files,changes);
       if (duplicate) {publicationDecision(row,duplicate);return;}
       if (settings().evolutionMode!=='publish' || trackingPaused()) throw Error('evolutionDisabled');
@@ -647,7 +667,10 @@ export async function evolve(force=false) {
     }
     if (config.evolutionMode==='publish') {
       for (const item of list('evolutionPlan').filter(canRetryPlan)) {
-        if (item.status==='retrying' && item.nextRetryAt<=Date.now()) savePlan(item,'queued',{nextRetryAt:null});
+        if (item.failureKind!=='environment' && evolutionFailure(item.error)==='environment') {
+          const retry=planRetry({...item,retryAttempts:0},'environment');
+          savePlan(item,'retrying',{failureKind:'environment',retryAttempts:retry.attempts,nextRetryAt:retry.at,retryHint:null});
+        } else if (item.status==='retrying' && item.nextRetryAt<=Date.now()) savePlan(item,'queued',{nextRetryAt:null});
         else if (item.status==='failed' && !item.failureKind) {
           const failureKind=evolutionFailure(item.error);
           const retry=planRetry(item,failureKind);
