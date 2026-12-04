@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
-import {mkdtemp,rm,writeFile} from 'node:fs/promises';
+import {mkdir,mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
@@ -22,7 +22,7 @@ else process.exit(1);
       import assert from 'node:assert/strict';
       import {get,list,record,put} from './store.mjs';
       import {readFileSync} from 'node:fs';
-      import {captureTrouble,checkedEvolution,directEvolutionFix,evolve,evolutionDashboard,evolutionFailure,evolutionMainReceipt,retryEvolutionPlan,reviewEvolutionPlans,troubleshoot,troubleshootingInterval} from './evolution.mjs';
+      import {captureTrouble,checkedEvolution,directEvolutionFix,editsPresent,evolve,evolutionDashboard,evolutionFailure,evolutionMainReceipt,retryEvolutionPlan,reviewEvolutionPlans,troubleshoot,troubleshootingInterval} from './evolution.mjs';
       const filter='public/pr-filter.js';
       const source=readFileSync(filter,'utf8');
       const anchor='      .map(value=>({value:sign+key+';
@@ -32,6 +32,24 @@ else process.exit(1);
       assert.equal(direct({category:'bugfix'},changed),true);
       assert.equal(direct({category:'bugfix',uncertain:true},changed),false);
       assert.equal(direct({category:'bugfix'},source.replace('row.text.includes(value)','row.text.startsWith(value)')),false);
+      const line=source.split('\\n').find(line=>line.startsWith('const commonlyUsed'));
+      const oldLine=line.replace(",'ready-for-review','paused','queued'",'');
+      const differentOrder=line.replace("'ready-for-review','paused','queued'","'paused','queued','ready-for-review'");
+      const before=source.replace(line,oldLine);
+      const edit={path:filter,old:oldLine,replacement:differentOrder};
+      assert.equal(directEvolutionFix({category:'usability'},{[filter]:before},{[filter]:source},[edit]),true);
+      assert.equal(editsPresent({[filter]:source},[edit]),true);
+      assert.equal(editsPresent({[filter]:before},[edit]),false);
+      assert.equal(directEvolutionFix({category:'usability'},{[filter]:before},{[filter]:source.replace("'queued'],","'invented'],")},[edit]),false);
+      const chart='public/review-day-charts.js',chartFix=readFileSync(chart,'utf8');
+      const chartOld=chartFix.replace("      const reviewer=typeof review.login==='string'?review.login.toLowerCase():'';\\n",'')
+        .replace("reviewer && reviewer===row.author?.toLowerCase()","review.login.toLowerCase()===row.author?.toLowerCase()")
+        .replace("!review.automated && reviewer===mine","!review.automated && review.login.toLowerCase()===mine");
+      assert.equal(directEvolutionFix({category:'bugfix'},{[chart]:chartOld},{[chart]:chartFix},[edit]),true);
+      assert.equal(directEvolutionFix({category:'bugfix'},{[chart]:chartOld},{[chart]:chartFix.replace("add('approved',at)","add('reviewed',at)")},[edit]),false);
+      const validator='validation-report.mjs',report=readFileSync(validator,'utf8');
+      assert.equal(directEvolutionFix({category:'bugfix'},{[validator]:report.replaceAll('failures.unshift','failures.push')},{[validator]:report},[edit]),true);
+
       const feedback=record('evolutionFeedback',{note:'Break the report into paragraphs'});
       const body={zh:'改进报告',en:'Improve reports'};
       const evidence={recentProductFeedback:[feedback],comparisons:[],issues:[],incidents:[]};
@@ -85,5 +103,60 @@ else process.exit(1);
       assert.ok(get('evolutionPlan',failed).nextRetryAt>Date.now());
     `],{cwd:new URL('..',import.meta.url),env:{...process.env,REVIEWER_STORAGE:'sqlite',REVIEWER_MODE:'reviewer',
       REVIEWER_STATE:directory,PATH:directory+':'+process.env.PATH,REVIEWER_CONFIG:fileURLToPath(new URL('../config.example.json',import.meta.url))}});
+  } finally {await rm(directory,{recursive:true,force:true});}
+});
+
+test('publication checks main and open pull contents before releasing a candidate',async()=>{
+  const directory=await mkdtemp(join(tmpdir(),'reviewer-evolution-publication-'));
+  try {
+    const origin=join(directory,'origin'),work=join(directory,'work'),worker=join(directory,'worker');
+    await mkdir(origin);
+    const git=async(cwd,...args)=>(await run('git',['-c','user.name=Reviewer Test','-c','user.email=test@example.invalid',
+      '-c','commit.gpgsign=false',...args],{cwd})).stdout.trim();
+    await git(origin,'init','--bare','--initial-branch=main');
+    await git(directory,'clone','file://'+origin,work);
+    const old='context above\ncheck before\ncontext below\n';
+    const fixed=old.replace('check before','check after');
+    await writeFile(join(work,'behavior.txt'),old);
+    await git(work,'add','behavior.txt');
+    await git(work,'commit','-m','Baseline');
+    await git(work,'push','origin','main');
+    const base=await git(work,'rev-parse','HEAD');
+    await git(directory,'clone','--depth=1','file://'+origin,worker);
+    await writeFile(join(worker,'behavior.txt'),fixed);
+    const patch=join(worker,'.git','candidate.patch');
+    await git(worker,'diff','--binary','--output='+patch,base);
+
+    // A fork PR may contain the same fix alongside an unrelated change.
+    await writeFile(join(work,'behavior.txt'),fixed);
+    await writeFile(join(work,'unrelated.txt'),'Different change\n');
+    await git(work,'add','.');
+    await git(work,'commit','-m','Different PR title');
+    const head=await git(work,'rev-parse','HEAD');
+    await git(work,'push','origin','HEAD:refs/pull/17/head');
+    await writeFile(join(directory,'gh'),`#!${process.execPath}
+if (process.argv[5]==='repos/opendataio/reviewer/pulls?state=open&base=main&per_page=100')
+  console.log(JSON.stringify([[{number:17,head:{sha:${JSON.stringify(head)}}}]]));
+else process.exit(1);
+`,{mode:0o700});
+
+    const inspect=()=>run(process.execPath,['--input-type=module','-e',
+      "import {publicationSnapshot} from './evolution.mjs'; console.log(JSON.stringify(await publicationSnapshot(...process.argv.slice(1))));",
+      worker,base,patch],{cwd:new URL('..',import.meta.url),env:{...process.env,REVIEWER_STATE:directory,REVIEWER_MODE:'reviewer',
+        REVIEWER_STORAGE:'sqlite',REVIEWER_CONFIG:fileURLToPath(new URL('../config.example.json',import.meta.url)),
+        PATH:directory+':'+process.env.PATH}}).then(({stdout})=>JSON.parse(stdout));
+    assert.deepEqual(await inspect(),{status:'existingPR',fields:{pull:17,
+      url:'https://github.com/opendataio/reviewer/pull/17',linkedPull:true,linkedHead:head}});
+    await git(work,'checkout','--detach',base);
+    await writeFile(join(work,'main-only.txt'),'Main advanced without the fix\n');
+    await git(work,'add','main-only.txt');
+    await git(work,'commit','-m','Unrelated main update');
+    await git(work,'push','origin','HEAD:main');
+    await assert.rejects(inspect,/evolutionMainMoved/);
+    await writeFile(join(work,'behavior.txt'),fixed);
+    await git(work,'commit','-am','Land the fix separately');
+    await git(work,'push','origin','HEAD:main');
+    assert.deepEqual(await inspect(),{status:'alreadyOnMain',fields:{checkedMain:await git(work,'rev-parse','HEAD')}});
+    assert.equal(await git(worker,'rev-parse','HEAD'),base);
   } finally {await rm(directory,{recursive:true,force:true});}
 });

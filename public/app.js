@@ -727,6 +727,7 @@ function evolutionPlan(item) {
     <div class="actions"><strong>${evolutionCopy(item.title)}</strong><span class="chip">${evolutionCategory(item)}</span>
       <span class="chip ${['merged','published'].includes(item.status)?'approved':item.status==='failed'?'running':'checking'}">${evolutionStatus(item.status)}</span>
       ${item.mainCommit?evolutionCommit(item.mainCommit):item.head && item.status==='published'?evolutionCommit(item.head):''}
+      ${item.checkedMain?evolutionCommit(item.checkedMain):''}
       ${item.url?external(item.url,'PR #'+item.pull):''}</div>
     <div class="description evolution-times">
       <span>${uiCopy('evolution.created')} ${evolutionStamp(item.at || item.updated)}</span>
@@ -756,9 +757,9 @@ function evolutionFeedbackStatus(item) {
   if (item.receipt) return 'published';
   const states=(item.plans || []).map(plan=>plan.status);
   if (states.includes('needsDecision')) return 'decision';
-  if (states.some(status=>['review','conflict'].includes(status))) return 'pr';
-  if (states.length && states.every(status=>['published','merged'].includes(status)))
-    return states.includes('merged')?'merged':'published';
+  if (states.some(status=>['review','conflict','existingPR'].includes(status))) return 'pr';
+  if (states.length && states.every(status=>['published','merged','alreadyOnMain'].includes(status)))
+    return states.some(status=>['merged','alreadyOnMain'].includes(status))?'merged':'published';
   if (states.length) return 'planned';
   return item.assessment?'assessed':'received';
 }
