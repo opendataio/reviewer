@@ -2,6 +2,22 @@ export function preCommitFailure(error) {
   const output=[error.stdout,error.stderr].filter(Boolean).join('\n').replace(/\x1b\[[0-9;]*m/g,'');
   const lines=output.split('\n');
   const failures=lines.filter(line=>/\.{3,}\s*(?:Failed|Error)\b|^- hook id:|^- exit code:|files were modified by this hook|command not found|No such file or directory/.test(line));
+  const hookStatus=/\.{3,}\s*(?:\([^)]*\)\s*)?(Passed|Failed|Error|Skipped)\s*$/;
+  let inFailedClippy=false;
+  for (const [index,line] of lines.entries()) {
+    const status=line.match(hookStatus)?.[1];
+    if (status) {
+      inFailedClippy=(status==='Failed' || status==='Error') && lines[index+1]?.trim()==='- hook id: rust-clippy';
+      continue;
+    }
+    if (line.startsWith('- hook id:') && line.trim()!=='- hook id: rust-clippy') inFailedClippy=false;
+    if (!inFailedClippy) continue;
+    const diagnostic=line.trim();
+    if (/^error(?:\[E\d+\])?:\s+\S/.test(diagnostic) && !/^error:\s+(?:could not compile|aborting due to)\b/i.test(diagnostic)) {
+      failures.unshift(diagnostic.slice(0,120));
+      break;
+    }
+  }
   if(error.killed) failures.unshift('执行超时或被终止，整轮校验未完成');
   if(error.code==='ERR_CHILD_PROCESS_STDIO_MAXBUFFER') failures.unshift('校验输出超过上限，整轮结果未确认');
   const summary=failures.length ? failures.map(line=>line.replace(/\.{3,}\s*(Failed|Error)\s*$/, ' $1')).join(' · ') :
