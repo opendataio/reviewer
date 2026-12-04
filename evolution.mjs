@@ -1,5 +1,5 @@
 import {checkJobCancellation,execFile} from './job-context.mjs';
-import {copyFile,mkdtemp,mkdir,readFile,realpath,writeFile,rm} from 'node:fs/promises';
+import {copyFile,mkdtemp,mkdir,readFile,realpath,symlink,writeFile,rm} from 'node:fs/promises';
 import {constants as fsConstants} from 'node:fs';
 import {delimiter,join} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -13,6 +13,7 @@ import {repository,commitPattern,releaseCommandEnv} from './release-update.mjs';
 const run=promisify(execFile);
 const upstream='https://github.com/'+repository+'.git';
 const bundledNode='/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node';
+const xcodeTools='/Applications/Xcode.app/Contents/Developer';
 const presentationPaths=['README.md','README.zh-CN.md','public/style.css'];
 const changePaths=[...presentationPaths,'public/pr-filter.js','public/review-day-charts.js',
   'instance-policy.mjs','validation-report.mjs','author-ci-policy.mjs','pr-status.mjs'];
@@ -79,6 +80,19 @@ async function isolatedValidationNode(test,paths,home) {
   throw Error('evolutionValidationNodeUnavailable');
 }
 
+async function isolatedGitPath(home,env) {
+  const result=await run('/usr/bin/xcrun',['--find','git'],{env,timeout:5000})
+    .catch(()=>{checkJobCancellation();return null;});
+  const resolved=result && await realpath(result.stdout.trim()).catch(()=>null);
+  if (!resolved || !['/Library/Developer/',xcodeTools+'/'].some(root=>resolved.startsWith(root))) return env.PATH;
+  // Resolve Apple's launcher outside Seatbelt. The sandbox runs the actual
+  // Git binary directly, so xcrun never needs its shared cache inside it.
+  const tools=join(home,'tools');
+  await mkdir(tools);
+  await symlink(resolved,join(tools,'git'));
+  return tools+delimiter+(env.PATH || '/usr/bin:/bin');
+}
+
 export async function validateEvolution(directory) {
   await git(directory,['diff','--check']);
   const files=(await git(directory,['diff','--name-only','origin/main'])).split('\n');
@@ -88,7 +102,7 @@ export async function validateEvolution(directory) {
   const home=join(directory,'.git','reviewer-test');
   await mkdir(home,{recursive:true});
   const readable=['/System','/usr','/bin','/sbin','/private/etc','/opt/homebrew',
-    '/Library/Apple','/Library/Developer','/Applications/Xcode.app/Contents/Developer',
+    '/Library/Apple','/Library/Developer',xcodeTools,
     '/Applications/Google Chrome.app',directory];
   const subpaths=readable.map(path=>`(subpath ${JSON.stringify(path)})`).join(' ');
   const profile=`(version 1) (deny default)
@@ -102,9 +116,10 @@ export async function validateEvolution(directory) {
     (allow network-outbound (remote unix-socket (subpath ${JSON.stringify(home)})))
     (allow mach-register (global-name-regex #"^com[.]google[.]Chrome[.]MachPortRendezvousServer[.][0-9]+$"))`;
   if (protectedTests && process.platform!=='darwin') throw Error('evolutionIsolatedTestUnavailable');
+  const testPath=protectedTests?await isolatedGitPath(home,env):env.PATH;
   const test=(bin,args,extra={},timeout=180000,policy=profile)=>run(protectedTests?'/usr/bin/sandbox-exec':bin,
     protectedTests?['-p',policy,bin,...args]:args,{cwd:directory,
-      env:{...env,...extra,...(protectedTests?{HOME:home,TMPDIR:home}:{}),
+      env:{...env,...extra,...(protectedTests?{HOME:home,TMPDIR:home,PATH:testPath}:{}),
         ...(protectedTests?{REVIEWER_TEST_TMP:home}:{})},timeout,maxBuffer:2*1024*1024});
   const node=protectedTests?await isolatedValidationNode(test,env.PATH,home):null;
   await run('npm',['ci','--ignore-scripts','--prefer-offline','--no-audit','--no-fund','--fetch-retries=1'],{cwd:directory,env,timeout:120000,maxBuffer:512*1024});
@@ -346,7 +361,7 @@ export function evolutionFailure(error) {
   if (/Could not resolve host|Could not resolve proxy|Failed to connect|SSL_ERROR_SYSCALL|Connection (?:reset|timed out)|ECONNRESET|ETIMEDOUT|EAI_AGAIN|HTTP (?:429|50[0234])|GitHub (?:429|50[0234]|请求失败|超时|暂时限制请求频率|REST 配额)|non-fast-forward|\((?:fetch first|stale info)\)/i.test(text)) return 'network';
   if (['evolutionValidationNodeUnavailable','evolutionIsolatedTestUnavailable'].includes(text) ||
       /sandbox-exec: execvp\(\).*failed: Operation not permitted/.test(text) ||
-      /xcrun: error:.*file system sandbox blocked open/.test(text)) return 'environment';
+      /xcrun: error:.*file system sandbox blocked open|git: error: unable to locate xcodebuild/.test(text)) return 'environment';
   if (/test\/browser\.mjs[\s\S]*Timed out waiting for fixture/.test(text)) return 'fixture';
   if (text==='evolutionEditStale') return 'staleEdit';
   return 'validation';
