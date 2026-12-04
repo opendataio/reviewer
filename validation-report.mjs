@@ -4,10 +4,19 @@ export function preCommitFailure(error) {
   const failures=lines.filter(line=>/\.{3,}\s*(?:Failed|Error)\b|^- hook id:|^- exit code:|files were modified by this hook|command not found|No such file or directory/.test(line));
   if(error.killed) failures.unshift('执行超时或被终止，整轮校验未完成');
   if(error.code==='ERR_CHILD_PROCESS_STDIO_MAXBUFFER') failures.unshift('校验输出超过上限，整轮结果未确认');
-  const summary=failures.length ? failures.map(line=>line.replace(/\.{3,}\s*(Failed|Error)\s*$/, ' $1')).join(' · ') :
+  const diagnostic=failures.length
+    ? lines.find(line=>/\berror(?:\[[\w-]+\])?:|\bfatal:|\bENOENT\b|command not found|No such file or directory/i.test(line))
+    : undefined;
+  const excerpt=diagnostic?.trim().slice(0,120) || '';
+  const summary=failures.length ? failures.filter(line=>line!==diagnostic)
+    .map(line=>line.replace(/\.{3,}\s*(Failed|Error)\s*$/, ' $1')).join(' · ') :
     lines.filter(line=>/error:|fatal:|Traceback|Error|ENOENT|not found/i.test(line)).slice(-4).join(' · ') ||
     (output.trim()?output.trim().slice(-250):error.message);
-  return {summary:'本地候选 pre-commit 校验受阻 · '+summary.slice(0,300),
+  const separator=' · ';
+  const body=excerpt && summary
+    ? summary.slice(0,300-separator.length-excerpt.length).trimEnd()+separator+excerpt
+    : excerpt || summary.slice(0,300);
+  return {summary:'本地候选 pre-commit 校验受阻 · '+body,
     details:output.slice(-24000),exitCode:error.code ?? null,timedOut:Boolean(error.killed)};
 }
 export function ownUnsignedTip(commit,login) {
