@@ -2,6 +2,16 @@ export function preCommitFailure(error) {
   const output=[error.stdout,error.stderr].filter(Boolean).join('\n').replace(/\x1b\[[0-9;]*m/g,'');
   const lines=output.split('\n');
   const failures=lines.filter(line=>/\.{3,}\s*(?:Failed|Error)\b|^- hook id:|^- exit code:|files were modified by this hook|command not found|No such file or directory/.test(line));
+  const clippyHook = lines.findIndex(line => line.trimEnd() === '- hook id: rust-clippy');
+  if (clippyHook !== -1) {
+    for (const line of lines.slice(clippyHook + 1)) {
+      if (/^- hook id:|\.{3,}.*(?:Passed|Failed|Error|Skipped)\s*$/.test(line)) break;
+      if (/^\s*error(?:\[E\d+\])?:\s+\S/.test(line)) {
+        failures.unshift(line.trim());
+        break;
+      }
+    }
+  }
   if(error.killed) failures.unshift('执行超时或被终止，整轮校验未完成');
   if(error.code==='ERR_CHILD_PROCESS_STDIO_MAXBUFFER') failures.unshift('校验输出超过上限，整轮结果未确认');
   const summary=failures.length ? failures.map(line=>line.replace(/\.{3,}\s*(Failed|Error)\s*$/, ' $1')).join(' · ') :
