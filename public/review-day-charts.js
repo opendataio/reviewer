@@ -33,12 +33,13 @@ export function hourlyReviewDay(rows,window,login,now=Date.now()) {
       if (merged>=shared) add('slackMerged',merged);
     }
     for (const review of row.reviewEvents || []) {
-      if (review.login.toLowerCase()===row.author?.toLowerCase()) continue;
+      const reviewer=typeof review.login==='string'?review.login.toLowerCase():'';
+      if (reviewer && reviewer===row.author?.toLowerCase()) continue;
       const at=Date.parse(review.at);
       add('reviewed',at);
       if (review.bindingApproval===true) {
         add('approved',at);
-        if (mine && !review.automated && review.login.toLowerCase()===mine) add('myApprovals',at);
+        if (mine && !review.automated && reviewer===mine) add('myApprovals',at);
       }
       if (fromSlack && at>=shared) firstSlackReview=Math.min(firstSlackReview,at);
     }
