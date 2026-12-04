@@ -8,7 +8,7 @@ export const slackConfigured = Boolean(token && targets.size);
 export const slackBridgeConfigured = connectedMembers.size>0;
 export const slackStatus = { connected: false, error: '' };
 
-export async function importSlackMentions(workspace, messages, onEvent, {replay=false}={}) {
+export async function importSlackMentions(workspace, messages, onEvent, {replay=false,backfill=false}={}) {
   const recipient=connectedMembers.get(workspace);
   if (!recipient || !Array.isArray(messages) || messages.length>40) throw Error('Slack 同步参数无效');
   if (replay && messages.length!==1) throw Error('Replay requires one verified Slack message');
@@ -26,7 +26,7 @@ export async function importSlackMentions(workspace, messages, onEvent, {replay=
   });
   const now=Date.now();
   for (const event of events.sort((a,b)=>a.at-b.at)) {
-    if (event.at<now-(replay?1440:30)*60000 || event.at>now+60000) {
+    if (event.at<now-(backfill?7*1440:replay?1440:30)*60000 || event.at>now+60000) {
       if (replay) throw Error('Slack message is outside the 24-hour replay window');
       continue;
     }

@@ -12,7 +12,7 @@ import { ciPlan, fullLabelFor } from './author-policy.mjs';
 import { automatedReviewIds, dismissedApprovalIds, publicReviewText, reviewMarkers, reviewOrigin } from './review-origin.mjs';
 import { approveWaitingWorkflows } from './review-workflows.mjs';
 import { model, reviewModelInfo } from './model.mjs';
-import { autoReviewRequested, newestTrigger, reviewRequest, trackingTrigger, manualPriority, manualQuotaRequired, holdOverQuotaMention, githubMentions, mentionsMe, hasRecentOtherReview,
+import { autoReviewRequested, newestTrigger, reviewRequest, trackingTrigger, manualPriority, manualQuotaRequired, holdOverQuotaMention, githubMentions, mentionsMe,
   compareReviewPriority, reviewPriority, claim, quota, quotaExempt, quotaPartition, changedLines, outsideReviewScope, bypassReviewSize, vipRequest, focusedChange, reviewScopedDiff } from './review-policy.mjs';
 import { repositoryPolicy } from './repository-policy.mjs';
 import { localConfig, runtime } from './local-config.mjs';
@@ -173,6 +173,8 @@ export function learningProposalVisible(proposal) {
 export const activeReviews=()=>[...runningReviews.values()];
 let pollRunning = false;
 let pollRequested = false;
+const mentionScanVersion = 2;
+const groupedMentionWindow = (runtime.groupMentionReviewDays ?? 7)*86400000;
 
 export function trigger(target, event) {
   if ((trackingPaused() || !settings().scan) && event.kind!=='manual') return;
@@ -191,25 +193,18 @@ export function trigger(target, event) {
     return;
   }
   const previousEvent=get('event',event.id);
-  if (previousEvent && (previousEvent.held || event.kind!=='mention' || pr?.triggers.some(x=>x.id===event.id && x.verified))) return;
   const wait=get('groupMentionWait',key);
   const vip=vipRequest(event);
-  if (!vip && !trackingTrigger(pr) && ['mention','slack'].includes(event.kind)) {
-    if (wait && (event.sourceId===wait.sourceId || Date.parse(event.at)<=Date.parse(wait.at))) return;
-    if (!wait && event.deferGroupedMention) {
-      put('groupMentionWait',key,{...target,sourceId:event.sourceId,at:event.at});
-      put('event',event.id,{id:event.id,held:true});
-      put('intake',event.id,{id:event.id,...target,actor:event.actor,label:event.label,at:event.at,
-        reason:'多人被 @ 且近期已有审查，等待再次 @'});
-      for (const item of list('intake').slice(299)) del('intake',item.id);
-      return;
-    }
-  }
-  if (!vip && event.solo===false && ['mention','slack'].includes(event.kind)) return;
+  const grouped=!vip && event.solo===false && ['mention','slack'].includes(event.kind);
+  // A group ping can start tracking without replacing an existing review trigger.
+  if (grouped && (trackingTrigger(pr) || !(Date.parse(event.at)>=Date.now()-groupedMentionWindow))) return;
+  const replayHeld=grouped && previousEvent?.held;
+  if (previousEvent && !replayHeld && (previousEvent.held || event.kind!=='mention' ||
+      pr?.triggers.some(x=>x.id===event.id && x.verified))) return;
   const current = pr || { id: key, ...target, phase: 'checking', triggers: [] };
   const intake=trackingTrigger(current) || { ...event, at:event.at || time() };
   const signals = current.triggers.filter(x => x.id !== event.id);
-  signals.push({ ...event, ...(wait && ['mention','slack'].includes(event.kind)?{releasedGroupedMention:true}:{}),
+  signals.push({ ...event, ...(wait && !grouped && ['mention','slack'].includes(event.kind)?{releasedGroupedMention:true}:{}),
     at: event.at || time(), discovered: time() });
   put('pr', key, { ...current, intake, triggers:signals.slice(-30), updated:time() });
   put('event',event.id,{id:event.id});
@@ -299,7 +294,7 @@ export async function enqueueManual(value,urgent = false,selectedRepo,channelEve
   return channelEvent?event.id:key;
 }
 
-export async function onSlack(payload, message, {direct=false,group=false,channelName='',solo=true}={}) {
+export async function onSlack(payload, message, {direct=false,group=false,channelName='',solo=true,backfill=false}={}) {
   const targets = (message.text.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d{0,8}/gi) || [])
     .map(parsePR).filter(Boolean);
   if (trackingPaused() || !settings().scan) return;
@@ -322,6 +317,12 @@ export async function onSlack(payload, message, {direct=false,group=false,channe
   }
   let accepted=false;
   for (const target of targets) {
+    if (backfill) {
+      if (!allowed(target.repo)) continue;
+      const pr=await pull(target.repo,target.number);
+      if (pr.state!=='open' || pr.draft || blocked(pr.user.login) ||
+          same(pr.user.login,status.login) || pr.base.repo.private && !settings().private) continue;
+    }
     if (trigger(target, { ...event, id: 'slack:' + messageId + ':' + keyFor(target) })) accepted=true;
   }
   if (accepted) void poll(true);
@@ -406,13 +407,15 @@ async function refresh(target, notices = [], discover = false, metadata) {
   const request=requested ? await latestReviewRequest(target.repo,target.number,status.login) : null;
   const requestId=request?.id && key+':rerequest:'+request.id;
   const freshRequest=requestId && !get('event',requestId) && same(request.actor?.login,author);
-  if (!source?.approved && !freshRequest && !notices.length && seen?.remoteUpdated===data.updated_at && seen?.head===data.head.sha && seen?.decision===data.decision &&
+  const needsGroupedBackfill=!trackingTrigger(source) && seen?.version!==mentionScanVersion &&
+    Date.parse(data.updated_at)>=Date.now()-groupedMentionWindow;
+  if (!source?.approved && !freshRequest && !notices.length && !needsGroupedBackfill && seen?.remoteUpdated===data.updated_at && seen?.head===data.head.sha && seen?.decision===data.decision &&
       (!trackingTrigger(source) || (source.checked && source.lastSignal===newestTrigger(source)?.id))) return;
   const parts = await recentConversation(target.repo, target.number);
   if (old()?.paused || !allowed(target.repo) || blocked(author)) return;
   if (holdDismissedApproval(key,parts[2],status.login)) {
     put('pr',key,{...old(),...info,phase:'approvalDismissed',approved:false,checked:time(),remoteUpdated:data.updated_at});
-    put('mentionScan',key,{remoteUpdated:data.updated_at,head:data.head.sha,decision:data.decision});
+    put('mentionScan',key,{version:mentionScanVersion,remoteUpdated:data.updated_at,head:data.head.sha,decision:data.decision});
     for (const notice of notices) put('notice',notice.id,{updated_at:notice.updated_at});
     return;
   }
@@ -438,7 +441,6 @@ async function refresh(target, notices = [], discover = false, metadata) {
       ((priorReview && priorReview.submitted_at<item.created_at) || (ownDraft?.at && ownDraft.at<item.created_at));
   }) : [];
   const replyIds=new Set(followups.map(item=>item.id));
-  const recentOtherReview=hasRecentOtherReview(parts[2],status.login,author,runtime.groupMentionReviewDays);
   const candidates=allItems(parts).flatMap(item=>{
     const at=item.updated_at || item.submitted_at || item.created_at;
     const mentions=githubMentions(item.body);
@@ -446,13 +448,13 @@ async function refresh(target, notices = [], discover = false, metadata) {
         replyIds.has(item.id) || get('event',key+':followup:'+item.id) || !mentions.has(status.login.toLowerCase())) return [];
     return [{ id:key+':mention:'+item.id+':'+at, label:'GitHub @你', kind:'mention',verified:true,
       actor:item.user.login, text:item.body.slice(0,1500), at,solo:mentions.size===1,
-      sourceId:'comment:'+item.id, deferGroupedMention:mentions.size>1 && recentOtherReview,
+      sourceId:'comment:'+item.id,
       replyTo:item.path ? (item.in_reply_to_id || item.id) : null }];
   });
   const bodyMentions=githubMentions(data.body);
   if (data.updated_at>=floor && bodyMentions.has(status.login.toLowerCase())) {
     candidates.push({id:key+':body-mention',label:'GitHub PR 描述 @你',kind:'mention',verified:true,actor:author,
-      at:data.created_at || data.updated_at,sourceId:'description',solo:bodyMentions.size===1,deferGroupedMention:bodyMentions.size>1 && recentOtherReview});
+      at:data.created_at || data.updated_at,sourceId:'description',solo:bodyMentions.size===1});
   }
   for (const item of followups) {
     candidates.push({id:key+':followup:'+item.id,label:'作者回复',kind:'followup',actor:author,
@@ -463,7 +465,7 @@ async function refresh(target, notices = [], discover = false, metadata) {
   for (const event of candidates.sort((a,b)=>a.at.localeCompare(b.at))) {
     if (event.at>manualAt) trigger(target,event);
   }
-  put('mentionScan',key,{remoteUpdated:data.updated_at,head:data.head.sha,decision:data.decision});
+  put('mentionScan',key,{version:mentionScanVersion,remoteUpdated:data.updated_at,head:data.head.sha,decision:data.decision});
   for (const notice of notices) put('notice',notice.id,{updated_at:notice.updated_at});
   const pr = old();
   if (!trackingTrigger(pr) || pr.paused) return;

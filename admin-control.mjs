@@ -5,7 +5,7 @@ const instance=randomUUID();
 const controls=new Set(['periodic-job-run','periodic-job-cancel','connection-verify-now','periodic-interval-save','traffic-reset','storage-delete-records','retention-save','storage-sweep-records','settings','pause','own-pause','tracking-control','review-control','project-save','project-delete']);
 const operations=new Set([
   'evolution-run','evolution-decide','evolution-retry','evolution-feedback','evolution-clear','troubleshooting-clear','connection-install','connection-check','codex-chat-run','pr-ci-refresh','pr-ci-watch','pr-ci-disposition','pr-ci-repair','own-review','own-run','own-sync','own-labels','ci-incident-scan','ci-incident-action',
-  'track','generate','review-day-queue','assigned-queue','draft-save','feedback','review-history',
+  'track','generate','slack-backfill','review-day-queue','assigned-queue','draft-save','feedback','review-history',
   'rule-save','rule-delete','proposal','reviewer-comments','reviewer-comment-feedback',
   'human-comment-confirm','human-comment-remove','identity-probe','identity-save','identity-delete',
   'ci-good-second-settings','config-import','review-day-window','review-day-slack-settings','review-day-remove','ci-jira-settings',

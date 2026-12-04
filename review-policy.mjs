@@ -77,16 +77,6 @@ export function githubMentions(text) {
 }
 export const mentionsMe=(text,login)=>Boolean(login && githubMentions(text).has(login.toLowerCase()));
 
-export function hasRecentOtherReview(reviews,viewer,author,days,now=Date.now()) {
-  if (!(days>0)) return false;
-  return reviews.some(review=>{
-    const actor=review.user?.login?.toLowerCase();
-    const at=Date.parse(review.submitted_at);
-    return actor && actor!==viewer?.toLowerCase() && actor!==author?.toLowerCase() &&
-      review.user.__typename!=='Bot' && !actor.endsWith('[bot]') &&
-      ['APPROVED','CHANGES_REQUESTED','COMMENTED'].includes(review.state) && at>=now-days*86400000 && at<=now;
-  });
-}
 const dateFormat=new Intl.DateTimeFormat('en-CA',{timeZone:runtime.quotaTimeZone,year:'numeric',month:'2-digit',day:'2-digit'});
 export function quota(date=new Date()) {
   const day=dateFormat.format(date);

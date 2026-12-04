@@ -379,9 +379,11 @@ async function route(action, input, fromAdmin=false) {
     return;
   }
   if (action==='slack-profiles') { refreshSlackProfiles(input.workspace,input.profiles); return; }
-  if (action==='slack-mentions' || action==='slack-replay') {
+  if (action==='slack-mentions' || action==='slack-replay' || action==='slack-backfill') {
     if (trackingPaused() || !settings().scan) return;
-    await importSlackMentions(input.workspace,input.messages,onSlack,{replay:action==='slack-replay'});
+    const backfill=action==='slack-backfill';
+    const receive=backfill?(payload,message,source)=>onSlack(payload,message,{...source,backfill}):onSlack;
+    await importSlackMentions(input.workspace,input.messages,receive,{replay:action==='slack-replay',backfill});
     if (action==='slack-mentions') put('slackBridgeRun',input.workspace,{workspace:input.workspace,at:time()});
     return;
   }
