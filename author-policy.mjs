@@ -62,6 +62,26 @@ export function protectedAuthorTitle(title,policy) {
   return Boolean(policy.protectedTitlePattern && new RegExp(policy.protectedTitlePattern,'i').test(title));
 }
 
+export function authorCIEvidenceKey(pr) {
+  return JSON.stringify([pr.head,pr.baseSha,pr.ciFingerprint,pr.labels,pr.full?.state]);
+}
+
+export function authorSelfReviewStep(pr,review,policy,mode) {
+  if (mode!=='auto' || policy.selfReview!=='automatic' || !pr.canPush || pr.paused || pr.protectedIntent ||
+      !pr.checked || ['checking','working','closed','old','private','disabled','paused'].includes(pr.phase)) return '';
+  if (review?.head!==pr.head || !review.verdict) return 'review';
+  if (review.verdict==='inconclusive') return 'evidence';
+  if (pr.pendingPublish || pr.conflict || pr.behind || pr.feedback?.length || pr.checks?.length ||
+      pr.phase==='prepared' || pr.intervention) return '';
+  if (review.verdict==='repair') return 'repair';
+  if (review.verdict!=='passed') return '';
+  if (pr.draft) return policy.draft==='readyAfterFix' ? 'ready' : '';
+  if (pr.checksPending || pr.ciScopeKnown!==true || pr.labelPlan?.add?.length || pr.labelPlan?.remove?.length ||
+      (pr.full && pr.full.state!=='passed')) return 'ci';
+  if (pr.selfReadyEvidence!==authorCIEvidenceKey(pr)) return 'verify';
+  return pr.approved ? '' : 'reviewer';
+}
+
 export function authorReviewHandoff(pr,candidate,policy,at) {
   if (candidate.patchError || !candidate.validation?.checks ||
       !['passed','none'].includes(candidate.validation.testStatus)) return null;

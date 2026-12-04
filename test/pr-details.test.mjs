@@ -13,6 +13,7 @@ test('PR details keep per-PR history, follow optional failures, reject stale sel
     const config=JSON.parse(await readFile(new URL('config.example.json',root),'utf8'));
     config.defaults.repos=['example/project'];
     config.defaults.authorEnabled=true;
+    config.defaults.authorMode='auto';
     await writeFile(join(state,'config.json'),JSON.stringify(config));
     await writeFile(join(state,'provider.json'),JSON.stringify({head:'head',failure:true,run:10}));
     await writeFile(join(state,'gh'),`#!${process.execPath}
@@ -22,9 +23,19 @@ const check=(name,conclusion,run,job,startedAt)=>({name,workflowName:'Code Quali
 const cancelled=p.history?[check('Detect changes','CANCELLED',7,70,'2026-12-03T01:00:00Z'),
   check('Detect changes','SUCCESS',8,80,'2026-12-03T02:00:00Z'),
   check('test: \${{ matrix.python }}','CANCELLED',7,71,'2026-12-03T01:00:00Z')]:[];
-if(args[0]==='pr'&&args[1]==='view') console.log(JSON.stringify({headRefOid:p.head,statusCheckRollup:[{name:'required',conclusion:p.history?'CANCELLED':'FAILURE',detailsUrl:'https://github.com/example/project/actions/runs/1/job/2'},...(p.absent?[]:[{name:'optional',conclusion:p.failure?'FAILURE':'SUCCESS',detailsUrl:url}]),...cancelled]}));
-else if(args[0]==='pr'&&args[1]==='checks') console.log(JSON.stringify([{name:'required',bucket:p.history?'cancel':'fail',state:p.history?'CANCELLED':'FAILURE',link:'https://github.com/example/project/actions/runs/1/job/2'}]));
-else if(args.includes('repos/example/project/pulls/42')) console.log(JSON.stringify({title:'Own feature',state:'open',draft:false,changed_files:1,head:{sha:p.head},user:{login:'me'},base:{repo:{private:false}}}));
+if(args[0]==='pr'&&args[1]==='view') console.log(JSON.stringify({headRefOid:p.head,statusCheckRollup:[{name:'required',conclusion:p.green?'SUCCESS':p.history?'CANCELLED':'FAILURE',detailsUrl:'https://github.com/example/project/actions/runs/1/job/2'},...(p.absent?[]:[{name:'optional',conclusion:p.failure?'FAILURE':'SUCCESS',detailsUrl:url}]),...cancelled]}));
+else if(args[0]==='pr'&&args[1]==='checks') console.log(JSON.stringify([{name:'required',bucket:p.green?'pass':p.history?'cancel':'fail',state:p.green?'SUCCESS':p.history?'CANCELLED':'FAILURE',link:'https://github.com/example/project/actions/runs/1/job/2'}]));
+else if(args.includes('repos/example/project/pulls/42')) console.log(JSON.stringify({title:'Own feature',state:'open',draft:Boolean(p.draft),mergeable:true,node_id:'node',labels:[],changed_files:1,
+  head:{sha:p.head,ref:'topic',repo:{full_name:'me/project',default_branch:'main',owner:{login:'me'}}},
+  user:{login:'me'},base:{sha:'base',ref:'dev',repo:{full_name:'example/project',private:false}}}));
+else if(args.includes('graphql')) {
+  const query=JSON.parse(fs.readFileSync(0,'utf8')).query;
+  if(query.includes('reviewThreads')) console.log(JSON.stringify({data:{repository:{pullRequest:{reviewThreads:{nodes:[],pageInfo:{hasNextPage:false}}}}}}));
+  else if(query.includes('markPullRequestReadyForReview')) {
+    fs.appendFileSync(process.env.REVIEWER_STATE+'/ready-writes','ready\\n');
+    console.log(JSON.stringify({data:{markPullRequestReadyForReview:{pullRequest:{isDraft:false,headRefOid:p.head}}}}));
+  } else process.exit(1);
+}
 else if(args.some(x=>x.includes('/files?'))) console.log(JSON.stringify([[{filename:'feature.js',patch:'@@ -0,0 +1 @@\\n+newCode();'}]]));
 else {fs.appendFileSync(process.env.REVIEWER_STATE+'/unexpected-writes',JSON.stringify(args));process.exit(1);}
 `,{mode:0o700});
@@ -33,10 +44,12 @@ console.log(JSON.stringify({decision:'approve',reason:'The complete patch is con
 `,{mode:0o700});
     const {stdout}=await run(process.execPath,['--input-type=module','-e',`
       import assert from 'node:assert/strict';
-      import {existsSync,writeFileSync} from 'node:fs';
+      import {existsSync,readFileSync,writeFileSync} from 'node:fs';
       import {get,put,log,list} from './store.mjs';
       import {prDetails,refreshPRChecks,savePRWatch,repairSelection,reviewOwnPR} from './pr-details.mjs';
       import {checkKey,currentCheckRuns,failedCheck,selectedFailures} from './pr-ci-policy.mjs';
+      import {authorSelfFollowup,nextAuthor} from './author.mjs';
+      import {status} from './review.mjs';
       const id='example/project#42',pr={id,repo:'example/project',number:42,head:'head',author:'me'};
       put('own',id,pr);
       for(let i=0;i<180;i++) log('own-event-'+i,id);
@@ -98,6 +111,30 @@ console.log(JSON.stringify({decision:'approve',reason:'The complete patch is con
       assert.match(get('selfReview',id).reason,/complete patch/);
       assert.equal(get('selfReview',id).head,'head');
       assert.equal(get('draft',id),null);
+      status.login='me';
+      const checked=new Date().toISOString();
+      const draft={...pr,draft:true,checked,phase:'draftPR',baseRef:'dev',baseSha:'base',headRef:'topic',
+        headRepo:'me/project',canPush:true,remoteUpdated:checked,checks:[],feedback:[],ciScopeKnown:true,labels:[]};
+      const newHead={...draft,head:'new-head'};
+      put('own',id,newHead);
+      provider({head:'new-head',draft:true,run:13});
+      assert.equal(authorSelfFollowup(newHead,'auto'),'review');
+      await nextAuthor();
+      assert.equal(get('selfReview',id).head,'new-head');
+      assert.equal(get('selfReview',id).verdict,'passed');
+      assert.equal(existsSync(process.env.REVIEWER_STATE+'/ready-writes'),false);
+      await nextAuthor();
+      assert.equal(get('own',id).draft,false);
+      assert.equal(readFileSync(process.env.REVIEWER_STATE+'/ready-writes','utf8').trim(),'ready');
+      const waiting={...get('own',id),phase:'watching',checked,checksPending:true};
+      put('own',id,waiting);
+      assert.equal(authorSelfFollowup(waiting,'auto'),'ci');
+      provider({head:'new-head',green:true,absent:true,run:14});
+      const verified={...waiting,checksPending:false};
+      put('own',id,verified);
+      await nextAuthor();
+      assert.equal(authorSelfFollowup(get('own',id),'auto'),'reviewer');
+      assert.equal(authorSelfFollowup({...get('own',id),ciFingerprint:'rerun'},'auto'),'verify');
       put('own',id,{...pr,paused:true});
       await assert.rejects(reviewOwnPR(id),/暂停/);
       assert.equal(existsSync(process.env.REVIEWER_STATE+'/unexpected-writes'),false);

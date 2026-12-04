@@ -8,13 +8,18 @@ The defaults live in `pr-policies.json`. The instance can override them in `repo
 
 | Field | Values |
 | --- | --- |
+| `selfReview` | `automatic` (default in automatic author mode) or `off` |
 | `draft` | `readyAfterFix` (default) or `keepDraft` |
 | `reviewRequest` | `addressedReviewers` (default) or `off` |
 | `protectedTitlePattern` | Case-insensitive regular expression, with `do not merge` and `ci only` in the default |
 
 ## Author workflow
 
-The worker keeps repairing and validating actionable feedback on Draft PRs. It records a handoff for the precise commit after it pushes a verified feedback or CI fix through the automated author workflow. A rebase by itself leaves the Draft state alone. For an eligible Draft, the worker can mark it ready while CI is pending so draft-gated jobs can start. A review request waits for the current required CI to pass or GitHub to confirm there are no required checks.
+In automatic author mode, a writable own PR is privately reviewed once per head, including Draft PRs. The result lives in the bounded self-review history. A finding must point to a visible diff line before it can feed the existing repair pipeline. Private findings never become GitHub comments or review replies. Repairs use local validation, push limits, and exact-head checks, and a new head needs a fresh private review. An incomplete diff or inconclusive assessment cannot authorize a handoff.
+
+A clean private review can move a Draft to Ready under the repository's Draft policy so draft-gated CI can run. The existing repository label plan drives additional CI, including the full-build label when the changed paths require it. My PRs shows **Waiting for reviewer** only after the current non-Draft head passes private review, required CI, and any scheduled full build, with no remaining watched failures, pending checks, conflicts, or actionable feedback. A new head, CI result, or base change invalidates the earlier handoff evidence. GitHub may notify code owners when a Draft becomes Ready.
+
+The worker keeps repairing and validating actionable feedback on Draft PRs. It records a handoff for the precise commit after it pushes a verified feedback or CI fix through the automated author workflow. A rebase by itself leaves the Draft state alone. A renewed review request waits for the current required CI to pass or GitHub to confirm there are no required checks. When private self-review is enabled, that request also waits for private review and configured CI coverage.
 
 Before publishing a state change or a review request, the worker checks authorization, the current head, ownership, conflicts and fresh feedback. It uses GitHub's review request action for reviewers whose feedback the patch addressed. Existing requests and reviews submitted after the fix suppress duplicate notifications. The durable handoff is stored on the existing PR row. Pauses and policy changes are respected on retry. A new head invalidates an older handoff.
 

@@ -1396,6 +1396,9 @@ const authorValidationText={
   retry:uiCopy("ui.queued-for-revalidation"),unavailable:uiCopy("ui.local-test-environment-unavailable-2"),
   baseline:uiCopy("ui.same-unit-test-failure-on-the-base-branch"),failed:uiCopy("ui.candidate-failed-local-unit-tests"),
 };
+function authorSelfFollowupText(pr) {
+  return pr.selfFollowup ? uiCopy('authorFollowup.self.'+pr.selfFollowup) : '';
+}
 function authorHandoffText(pr) {
   if (state.config.authorMode!=='auto' || pr.paused || pr.reviewHandoff?.head!==pr.head ||
       !pr.reviewHandoff || pr.feedback?.length || pr.checks?.length || pr.behind || pr.conflict ||
@@ -1414,6 +1417,7 @@ function authorStatusText(pr) {
   if (pr.attention) return uiCopy("ui.needs-your-attention");
   if (pr.validationStatus) return authorValidationText[pr.validationStatus.status];
   if (pr.patchStatus) return pr.patchStatus.retry?uiCopy("ui.queued-for-maintenance"):uiCopy("ui.automatic-patch-rejected");
+  if (pr.selfFollowup) return authorSelfFollowupText(pr);
   if (pr.phase==='needs' && state.config.authorMode==='auto') return uiCopy("ui.queued-for-maintenance");
   return authorHandoffText(pr) || (pr.draft && pr.phase==='draftPR'?uiCopy('authorFollowup.draft'):phases[pr.phase]);
 }
@@ -1441,6 +1445,11 @@ function authorPhase(pr,showReason=true) {
   if (pr.patchStatus && !pr.patchStatus.retry) return `<span class="chip checking">${uiCopy("ui.automatic-patch-rejected")}</span>
     ${showReason?`<div class="description">${escape(pr.patchStatus.detail)}</div>`:''}`;
   if (pr.patchStatus?.retry || (pr.phase==='needs' && state.config.authorMode==='auto')) return `<span class="chip reviewing">${uiCopy("ui.queued-for-maintenance")}</span>`;
+  const selfFollowup=authorSelfFollowupText(pr);
+  if (selfFollowup) {
+    const error=pr.selfFollowupAttempt?.head===pr.head && pr.selfFollowupAttempt?.step===pr.selfFollowup ? pr.selfFollowupAttempt.error : '';
+    return `<span class="chip checking">${selfFollowup}</span>${showReason && error?`<div class="description">${escape(error)}</div>`:''}`;
+  }
   const handoff=authorHandoffText(pr);
   if (handoff) return `<span class="chip checking">${handoff}</span>
     ${showReason && pr.reviewHandoff.lastError?`<div class="description">${escape(pr.reviewHandoff.lastError)}</div>`:''}`;
@@ -2090,13 +2099,14 @@ function editProject(repo) {
   const item=state.config.projects[repo.toLowerCase()] || {repo,review:true,author:true};
   const followup=state.authorFollowupPolicies?.[repo.toLowerCase()] || state.authorFollowupDefaults;
   const selectFollowup=(name,label,values)=>`<label>${uiCopy('authorFollowup.'+label)}<select name="${name}">
-    ${values.map(value=>`<option value="${value}" ${followup?.[name]===value?'selected':''}>${uiCopy('authorFollowup.'+value)}</option>`).join('')}
+    ${values.map(value=>`<option value="${value}" ${followup?.[name]===value?'selected':''}>${uiCopy('authorFollowup.'+(name==='selfReview' && value==='off'?'selfOff':value))}</option>`).join('')}
   </select></label>`;
   openDrawer(repo?uiCopy("ui.edit-project"):uiCopy("ui.add-project-2"),'',`<form class="form" data-form="project">
     <label>${uiCopy("ui.github-repository")}<input name="repo" required placeholder="owner/repo" ${repo?'readonly':''} value="${escape(repo)}"></label>
     <label>${uiCopy("ui.project-activity-window-in-days")} <small>${uiCopy("ui.leave-blank-to-use-the-global-default")}</small><input type="number" name="days" min="1" max="365" value="${escape(item.days)}"></label>
     ${check('review',uiCopy("ui.track-other-people-s-prs"),item.review)}${check('author',uiCopy("ui.track-my-own-prs"),item.author)}
     ${selectFollowup('draft','draftPolicy',['readyAfterFix','keepDraft'])}
+    ${selectFollowup('selfReview','selfPolicy',['automatic','off'])}
     ${selectFollowup('reviewRequest','requestPolicy',['addressedReviewers','off'])}
     <div><button class="button primary">${uiCopy("ui.save-project")}</button></div></form>`);
 }
@@ -3169,7 +3179,7 @@ document.addEventListener('submit',async event => {
     }
     if (kind==='project') {
       await request('project-save',{repo:data.get('repo'),days:data.get('days'),review:data.has('review'),author:data.has('author'),
-        authorFollowup:{draft:data.get('draft'),reviewRequest:data.get('reviewRequest')}});
+        authorFollowup:{selfReview:data.get('selfReview'),draft:data.get('draft'),reviewRequest:data.get('reviewRequest')}});
       drawer.close(); toast(uiCopy("ui.project-saved"));
     }
     if (kind==='identity') {

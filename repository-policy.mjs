@@ -46,7 +46,8 @@ export function authorFollowupPolicy(repo) {
 }
 export function checkedAuthorFollowup(input) {
   if (!input || typeof input!=='object' || Array.isArray(input) ||
-      Object.keys(input).some(key=>!['draft','reviewRequest','protectedTitlePattern'].includes(key)) ||
+      Object.keys(input).some(key=>!['selfReview','draft','reviewRequest','protectedTitlePattern'].includes(key)) ||
+      (input.selfReview!==undefined && !['automatic','off'].includes(input.selfReview)) ||
       (input.draft!==undefined && !['readyAfterFix','keepDraft'].includes(input.draft)) ||
       (input.reviewRequest!==undefined && !['addressedReviewers','off'].includes(input.reviewRequest)) ||
       (input.protectedTitlePattern!==undefined && (typeof input.protectedTitlePattern!=='string' ||

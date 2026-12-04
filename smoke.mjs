@@ -32,9 +32,24 @@ await writeFile(process.env.REVIEWER_CONFIG,JSON.stringify({
     skip:{label:expensiveSkip,overrideLabels:['run-ci']}
   }},
 }));
-const {labelPlan,fullConclusion,authorReviewHandoff,authorHandoffStep,pendingHandoffReviewers}=await import('./author-policy.mjs');
+const {labelPlan,fullConclusion,authorReviewHandoff,authorHandoffStep,pendingHandoffReviewers,
+  authorSelfReviewStep,authorCIEvidenceKey}=await import('./author-policy.mjs');
 const {authorFollowupPolicy}=await import('./repository-policy.mjs');
 const followupPolicy=authorFollowupPolicy('example/project');
+const selfPR={head:'self-head',baseSha:'base',checked:'checked',canPush:true,phase:'watching',ciScopeKnown:true};
+const selfReview={head:selfPR.head,verdict:'passed'};
+const selfStep=(pr,review=selfReview,policy=followupPolicy)=>authorSelfReviewStep(pr,review,policy,'auto');
+assert.equal(selfStep(selfPR,{...selfReview,verdict:'repair'}),'repair');
+assert.equal(selfStep(selfPR,{...selfReview,verdict:'inconclusive'}),'evidence');
+assert.equal(selfStep({...selfPR,draft:true},selfReview,{...followupPolicy,draft:'keepDraft'}),'');
+assert.equal(selfStep({...selfPR,draft:true,behind:true}),'');
+assert.equal(selfStep(selfPR,selfReview,{...followupPolicy,selfReview:'off'}),'');
+for (const change of [{full:{state:'failed'}},{full:{state:'running'}},{labelPlan:{add:[{label:'full-build'}]}},{ciScopeKnown:false}]) {
+  const waiting={...selfPR,...change};
+  assert.equal(selfStep({...waiting,selfReadyEvidence:authorCIEvidenceKey(waiting)}),'ci');
+}
+assert.equal(selfStep({...selfPR,selfReadyEvidence:authorCIEvidenceKey(selfPR)}),'reviewer');
+assert.equal(selfStep({...selfPR,head:'new-head'}),'review');
 const fixedAuthorPR={draft:true,head:'fixed',feedback:[],checks:[]};
 const fixedCandidate={head:'fixed',replies:[{author:'Maintainer'},{author:'maintainer'},{author:'second'}],
   validation:{checks:'pre-commit',testStatus:'passed'}};

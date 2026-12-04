@@ -6,6 +6,7 @@ import {prepareLMCacheTests,missingNativeTestEnvironment} from './lmcache-test-e
 import {ensurePytest,pytestRequirement} from './pytest-environment.mjs';
 import {ensureRust,rustValidationScope} from './rust-validation.mjs';
 import {verifiedRecoveryLesson} from './recovery-learning.mjs';
+import {runPrivateReview} from './self-review.mjs';
 import {preCommitFailure,inheritedFormattingHooks,ownUnsignedTip} from './validation-report.mjs';
 import {followThrough,contextSymbols,awaitingAuthorEvidence,authorCheckEvidence,retainAuthorHold} from './follow-through.mjs';
 import {preCommitCommand,validationPython} from './validation-tools.mjs';
@@ -18,7 +19,8 @@ import { mkdtemp, mkdir, readFile, writeFile, stat, realpath, rmdir } from 'node
 import { join, isAbsolute } from 'node:path';
 import { gh, restReady, viewer, pull, search, pullBatch, pullPollingBatch, pullReviews, conversation } from './github.mjs';
 import { model } from './model.mjs';
-import { labelPlan, fullConclusion, protectedAuthorTitle, authorReviewHandoff, authorHandoffStep, pendingHandoffReviewers } from './author-policy.mjs';
+import { labelPlan, fullConclusion, protectedAuthorTitle, authorReviewHandoff, authorHandoffStep, pendingHandoffReviewers,
+  authorSelfReviewStep, authorCIEvidenceKey } from './author-policy.mjs';
 import { requiredFailures, requiredCheckState } from './approval.mjs';
 import { addedBinding, compareBuildkiteFailurePriority, concludeCI, ciSignals, missingBinding } from './author-ci-policy.mjs';
 import { repositoryPolicy, authorFollowupPolicy } from './repository-policy.mjs';
@@ -1187,7 +1189,7 @@ async function prepare(pr, options) {
   let repairedCI=false;
   let patchError;
   let note=rebase?'已准备 rebase':'';
-  const activeFeedback=pr.feedback.filter(item=>!get('ownDone',pr.id+':'+item.id));
+  const activeFeedback=[...pr.feedback.filter(item=>!get('ownDone',pr.id+':'+item.id)),...(options.privateFindings || [])];
   const logs=rebase ? [] : options.logs;
   if (!options.rebase && (activeFeedback.length || logs.some(check=>check.tail))) {
     const logPattern=repositoryPolicy(pr.repo)?.validation.logPathPattern;
@@ -1226,7 +1228,7 @@ async function prepare(pr, options) {
       repairedCI=logs.length>0 && !activeFeedback.length;
       if (!Array.isArray(result.replies)) throw Error('模型返回的回复格式无效');
       const unique=new Set();
-      replies=result.replies.filter(reply=>safeReply(reply.body) && activeFeedback.some(item=>item.id===reply.id))
+      replies=result.replies.filter(reply=>safeReply(reply.body) && activeFeedback.some(item=>item.id===reply.id && !item.internal))
         .filter(reply=>!unique.has(reply.id) && unique.add(reply.id)).slice(0,8)
         .map(reply=>({...activeFeedback.find(item=>item.id===reply.id),body:reply.body.trim()}));
     }
@@ -1262,6 +1264,10 @@ function actionFingerprint(pr) {
   return JSON.stringify([pr.conflict?5:4,pr.head,pr.baseSha,pr.baseRef,Boolean(pr.conflict),Boolean(pr.behind),(pr.feedback || []).map(x=>x.id).sort(),checkFingerprint(pr.checks)]);
 }
 const authorPushLimitReached = (pr,limit=settings().authorAutoPushLimit) => (pr.autoCount||0)>=limit;
+export function authorSelfFollowup(pr,mode) {
+  const step=authorSelfReviewStep(pr,get('selfReview',pr.id),authorFollowupPolicy(pr.repo),mode);
+  return step==='repair' && authorPushLimitReached(pr) ? 'limit' : step;
+}
 const authorHold = (pr, kind, detail = '') => ({kind,detail,fingerprint:actionFingerprint(pr),
   ...(kind==='noFix'?{checkEvidence:pr.checkEvidence}:{})});
 const legacyTestError = pr => /^本机 UT 未通过 · /.test(pr.intervention?.detail || pr.error || pr.lastAction || '');
@@ -1522,11 +1528,15 @@ export async function runAuthor(id, action, automatic = false, selectedChecks) {
       saveCI(pr,logs);
       await diagnoseCI(pr,logs).catch(()=>{});
     }
-    if (action!=='rebase' && !/^提交缺少 Signed-off-by/.test(pr.intervention?.detail || pr.error || '') && !(hasConflict(pr) || (allowRebase && pr.behind)) && !pr.feedback.length && !actionable.length) {
+    const review=automatic && action!=='rebase' && authorFollowupPolicy(pr.repo).selfReview==='automatic' ? get('selfReview',id) : null;
+    const privateFindings=review?.head===pr.head && review.verdict==='repair' ? review.comments.map((finding,index)=>({
+      ...finding,id:'private-self-review:'+index,internal:true,
+    })) : [];
+    if (action!=='rebase' && !/^提交缺少 Signed-off-by/.test(pr.intervention?.detail || pr.error || '') && !(hasConflict(pr) || (allowRebase && pr.behind)) && !pr.feedback.length && !actionable.length && !privateFindings.length) {
       set(id,{phase:'watching',fetchRetry:null,lastAction:logs.length?'已完成 CI 归因':'暂无需要处理的改动'});
       return;
     }
-    const candidate=await prepare(pr,{rebase:action==='rebase',allowRebase,logs:actionable});
+    const candidate=await prepare(pr,{rebase:action==='rebase',allowRebase,logs:actionable,privateFindings});
     if (!editablePhase(pr)) throw Error('PR 已暂停');
     const kind=candidate.unchanged?(candidate.patchError && automatic?null:hasConflict(pr)?'conflict':'noFix'):
       candidate.protectedChange || candidate.manualPatch?'patchScope':
@@ -1582,6 +1592,59 @@ export async function runAuthor(id, action, automatic = false, selectedChecks) {
   }
 }
 
+async function markAuthorReady(pr,current) {
+  const result=await gh('graphql',{query:'mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{isDraft headRefOid}}}',
+    variables:{id:current.node_id}});
+  const ready=result.data?.markPullRequestReadyForReview?.pullRequest;
+  if (ready?.isDraft!==false || ready.headRefOid!==pr.head || get('own',pr.id)?.head!==pr.head) return;
+  set(pr.id,{draft:false,checked:'',phase:'checking'});
+  log('已转为待审 · '+pr.head.slice(0,8),pr.id);
+}
+
+async function continuePrivateReview(pr,step) {
+  jobs.add(pr.id);
+  authorStatus.running=pr.id;
+  const policy=authorFollowupPolicy(pr.repo);
+  const previous=pr.selfFollowupAttempt;
+  const attempt={head:pr.head,step,at:Date.now()};
+  const authorized=()=>editablePhase(pr) && settings().authorMode==='auto' &&
+    get('own',pr.id)?.head===pr.head && JSON.stringify(authorFollowupPolicy(pr.repo))===JSON.stringify(policy);
+  try {
+    set(pr.id,{selfFollowupAttempt:attempt});
+    if (step==='review') {
+      await runPrivateReview(pr,authorized,status.login);
+      return;
+    }
+    const current=await pull(pr.repo,pr.number);
+    if (!authorized() || !owned(current,pr) || protectedAuthorTitle(current.title,policy) ||
+        current.mergeable!==true || (await threads(pr)).length || !authorized()) return;
+    if (step==='ready') {
+      if (!current.draft || policy.draft!=='readyAfterFix') return;
+      await markAuthorReady(pr,current);
+    } else if (!current.draft) {
+      const [checks,required]=await Promise.all([readChecks(pr),requiredCheckState(pr)]);
+      if (required?.state!=='ready' || checks.some(check=>['QUEUED','IN_PROGRESS','PENDING','WAITING'].includes(check.status || check.state)) ||
+          (await authorFailures(pr,checks))?.length!==0) return;
+      const latest=await pull(pr.repo,pr.number);
+      if (!authorized() || !owned(latest,pr) || latest.draft || latest.mergeable!==true ||
+          latest.base.sha!==current.base.sha || protectedAuthorTitle(latest.title,policy) ||
+          JSON.stringify(latest.labels.map(label=>label.name).sort())!==JSON.stringify((pr.labels || []).slice().sort())) return;
+      set(pr.id,{selfReadyEvidence:authorCIEvidenceKey(pr)});
+      log('自己的 PR 已完成自审并通过 CI，等待审查',pr.id);
+    }
+  } catch(error) {
+    if (!jobSignal()?.aborted && get('own',pr.id)?.head===pr.head) {
+      const detail=readableNote(error.message).slice(0,500);
+      set(pr.id,{selfFollowupAttempt:{...attempt,error:detail}});
+      if (previous?.head!==pr.head || previous.step!==step || previous.error!==detail)
+        log('自己的 PR 跟进待重试 · '+detail,pr.id);
+    }
+  } finally {
+    jobs.delete(pr.id);
+    authorStatus.running='';
+  }
+}
+
 async function continueAuthorReview(pr) {
   jobs.add(pr.id);
   authorStatus.running=pr.id;
@@ -1605,12 +1668,7 @@ async function continueAuthorReview(pr) {
     if (step==='done') {set(pr.id,{reviewHandoff:null});return;}
     if (!step || (await threads(pr)).length || !authorized()) return;
     if (step==='ready') {
-      const result=await gh('graphql',{query:'mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{isDraft headRefOid}}}',
-        variables:{id:current.node_id}});
-      const ready=result.data?.markPullRequestReadyForReview?.pullRequest;
-      if (ready?.isDraft!==false || ready.headRefOid!==handoff.head) return;
-      set(pr.id,{draft:false,checked:'',phase:'checking'});
-      log('已转为待审 · '+handoff.head.slice(0,8),pr.id);
+      await markAuthorReady(pr,current);
       return;
     }
     const reviews=await pullReviews(pr.repo,pr.number);
@@ -1643,6 +1701,15 @@ export async function nextAuthor() {
   const pullRequests=list('own').filter(editablePhase).sort((a,b)=>b.remoteUpdated.localeCompare(a.remoteUpdated));
   if (mode==='auto') {
     const now=Date.now();
+    const privateWork=pullRequests.map(pr=>({pr,step:authorSelfFollowup(pr,mode)}))
+      .filter(({pr,step})=>['review','ready','verify'].includes(step) &&
+        (pr.selfFollowupAttempt?.head!==pr.head || pr.selfFollowupAttempt.step!==step ||
+          now-pr.selfFollowupAttempt.at>=Math.max(runtime.intervals.authorSync,pr.selfFollowupAttempt.error?300000:60000)))
+      .sort((a,b)=>(a.pr.selfFollowupAttempt?.at || 0)-(b.pr.selfFollowupAttempt?.at || 0))[0];
+    if (privateWork) {
+      await continuePrivateReview(privateWork.pr,privateWork.step);
+      return;
+    }
     const recovery=pullRequests.map(pr=>({pr,plan:authorFollowThrough(pr,mode,now)}))
       .filter(row=>row.plan?.due).sort((a,b)=>a.plan.at-b.plan.at)[0];
     if(recovery) {
@@ -1677,13 +1744,15 @@ export async function nextAuthor() {
       (legacyFetch(pr) || legacyModelPatch(pr) || legacyTestError(pr) || actionFingerprint(pr)!==pr.attempt || (pr.nextAttempt && pr.nextAttempt<=now) ||
         (pr.nextCIAttempt && pr.nextCIAttempt<=now && pr.checks.length && !pr.behind && !hasConflict(pr))));
     const candidate=eligible.find(hasConflict) ||
-      eligible.find(pr=>pr.checks.length || pr.feedback.length || pr.behind);
+      eligible.find(pr=>pr.checks.length || pr.feedback.length || pr.behind) ||
+      pullRequests.find(pr=>authorSelfFollowup(pr,mode)==='repair' && pr.attempt!==actionFingerprint(pr));
     if (candidate) {
       await runAuthor(candidate.id,hasConflict(candidate)?'rebase':'repair',true).catch(()=>{});
       return;
     }
     const handoff=pullRequests.find(pr=>pr.reviewHandoff?.head===pr.head && pr.checked &&
       !pr.pendingPublish && !pr.feedback?.length && !pr.checks?.length && !pr.conflict && !pr.behind &&
+      (authorFollowupPolicy(pr.repo).selfReview!=='automatic' || (!pr.draft && pr.selfReadyEvidence===authorCIEvidenceKey(pr))) &&
       (pr.draft ? pr.reviewHandoff.ready && authorFollowupPolicy(pr.repo).draft==='readyAfterFix' : !pr.checksPending) &&
       now-(pr.reviewHandoff.attemptedAt || 0)>=runtime.intervals.authorSync);
     if (handoff) {
