@@ -136,6 +136,7 @@ export const messages = {
   "authorFollowup.self.evidence": "Private review needs more evidence",
   "authorFollowup.self.ready": "Private review passed · Preparing CI",
   "authorFollowup.self.ci": "Private review passed · Waiting for CI",
+  "authorFollowup.ciDelegated": "Validation delegated to GitHub CI",
   "authorFollowup.self.verify": "Verifying CI for this commit",
   "authorFollowup.self.reviewer": "Waiting for reviewer",
   "authorFollowup.self.limit": "Automatic repair limit reached",

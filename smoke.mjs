@@ -35,6 +35,10 @@ await writeFile(process.env.REVIEWER_CONFIG,JSON.stringify({
 const {labelPlan,fullConclusion,authorReviewHandoff,authorHandoffStep,pendingHandoffReviewers,
   authorSelfReviewStep,authorCIEvidenceKey}=await import('./author-policy.mjs');
 const {authorFollowupPolicy}=await import('./repository-policy.mjs');
+const {linuxOnlyRustFailure,linuxValidationHosts}=await import('./author-linux-validation.mjs');
+assert.equal(linuxOnlyRustFailure('error: could not compile `io-uring`\nmissing MAP_POPULATE'),true);
+assert.equal(linuxOnlyRustFailure('error: could not compile `io-uring`\nunused variable'),false);
+assert.deepEqual(await linuxValidationHosts(['cpu-check','-F','cpu-check','ssh://other'],'/dev/null'),['cpu-check']);
 const followupPolicy=authorFollowupPolicy('example/project');
 const selfPR={head:'self-head',baseSha:'base',checked:'checked',canPush:true,phase:'watching',ciScopeKnown:true};
 const selfReview={head:selfPR.head,verdict:'passed'};

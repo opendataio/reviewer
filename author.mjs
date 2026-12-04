@@ -7,6 +7,7 @@ import {ensurePytest,pytestRequirement} from './pytest-environment.mjs';
 import {ensureRust,rustValidationScope} from './rust-validation.mjs';
 import {verifiedRecoveryLesson} from './recovery-learning.mjs';
 import {runPrivateReview} from './self-review.mjs';
+import {linuxOnlyRustFailure,validateOnLinux} from './author-linux-validation.mjs';
 import {preCommitFailure,inheritedFormattingHooks,ownUnsignedTip} from './validation-report.mjs';
 import {followThrough,contextSymbols,awaitingAuthorEvidence,authorCheckEvidence,retainAuthorHold} from './follow-through.mjs';
 import {preCommitCommand,validationPython} from './validation-tools.mjs';
@@ -224,6 +225,7 @@ async function inspect(target, data, force = false) {
     canPush,checked:time(),lastAction:outdatedNoFix?null:last,pendingPublish:failedPush ? previous.pendingPublish : remotePush,
     reviewHandoff:previous?.reviewHandoff?.head===fields.head?previous.reviewHandoff:
       remotePush?.reviewHandoff || null,
+    ciDelegation:previous?.ciDelegation?.head===fields.head?previous.ciDelegation:remotePush?.ciDelegation || null,
     files:files.map(f=>f.filename).slice(0,400),
     autoCount:previous?.head === fields.head || previous?.autoHead===fields.head ? (previous?.autoCount || 0):0});
 }
@@ -889,12 +891,28 @@ async function runAuthorTests(directory, revision, base, tests, env, policy,repo
 
 async function validateOwn(pr,directory,changed,base=pr.baseSha) {
   const policy=repositoryPolicy(pr.repo)?.validation || {};
-  let env=validatorEnv(directory,changed,policy);
-  env=await validationPython(stateDir,{cwd:directory,env},policy.minimumPython || [3,12]);
   const hookConfig=await git(directory,['show','HEAD:.pre-commit-config.yaml']).catch(()=> '');
   // Include removed paths and both sides of renames when deciding whether Rust matters.
   const allPaths=(await git(directory,['diff','--no-renames','--name-only',base+'...HEAD'])).split('\n');
   const rust=rustValidationScope(allPaths,hookConfig);
+  const tests=changed.filter(path=>/^tests\/.+\.py$/.test(path) && /(?:^|\/)test[^/]*\.py$/.test(path)).slice(0,8);
+  const linuxOrCI=async()=>{
+    const head=await git(directory,['rev-parse','HEAD']);
+    try {
+      return await validateOnLinux(directory,head,tests,runtime.authorLinuxHosts) || {
+        checks:'github-ci',testStatus:'pendingCI',validationOrigin:'ci',details:'',
+      };
+    } catch(error) {
+      const report=preCommitFailure({stdout:readOutput(error.stdout),stderr:readOutput(error.stderr),
+        message:readOutput(error.message),code:error.code,killed:error.killed});
+      throw Object.assign(Error(readableNote(report.summary)),{validationReport:report});
+    }
+  };
+  const linuxRust=process.platform==='darwin' && rust.required && rust.hooks.includes('rust-clippy') &&
+    await git(directory,['grep','-l','-e','io-uring','HEAD','--','rust/raw_block/Cargo.toml']).catch(()=> '');
+  if (linuxRust) return linuxOrCI();
+  let env=validatorEnv(directory,changed,policy);
+  env=await validationPython(stateDir,{cwd:directory,env},policy.minimumPython || [3,12]);
   const skip=new Set((env.SKIP || '').split(',').filter(Boolean));
   for(const hook of rust.hooks) {
     if(rust.required) skip.delete(hook);
@@ -905,7 +923,6 @@ async function validateOwn(pr,directory,changed,base=pr.baseSha) {
   if(rust.required) env=await ensureRust(stateDir,{cwd:directory,env,maxBuffer:3*1024*1024});
   await mkdir(env.HOME,{recursive:true,mode:0o700});
   const snippets=[];
-  const tests=changed.filter(path=>/^tests\/.+\.py$/.test(path) && /(?:^|\/)test[^/]*\.py$/.test(path)).slice(0,8);
   const options={cwd:directory,env,timeout:360000,maxBuffer:3*1024*1024};
   const [preCommit,prefix]=await preCommitCommand(stateDir,options);
   const hooksArgs=[...prefix,'run'];
@@ -915,6 +932,7 @@ async function validateOwn(pr,directory,changed,base=pr.baseSha) {
   } catch(error) {
     const report=preCommitFailure({stdout:readOutput(error.stdout),stderr:readOutput(error.stderr),
       message:readOutput(error.message),code:error.code,killed:error.killed});
+    if (process.platform==='darwin' && rust.required && linuxOnlyRustFailure(report.details)) return linuxOrCI();
     const hooks=inheritedFormattingHooks({...report,details:readOutput(error.stdout)+'\n'+readOutput(error.stderr)});
     const files=hooks.length?(await git(directory,['diff','--name-only','-z','HEAD'])).split('\0').filter(Boolean):[];
     const paths=['.pre-commit-config.yaml',...files];
@@ -977,6 +995,8 @@ async function validateOwn(pr,directory,changed,base=pr.baseSha) {
 }
 
 const locallyUnverified = validation => ['unavailable','baseline','failed'].includes(validation?.testStatus);
+const needsLinuxRetry = pr => process.platform==='darwin' && pr.localValidation?.source===pr.head &&
+  linuxOnlyRustFailure(pr.localValidation.details || '');
 
 async function openSharedCIFix(pr, logs, {authorized=()=>automaticAuthor(pr),verify=remote=>owned(remote,pr),login=status.login}={}) {
   const available=logs.find(check=>['base','shared'].includes(check.conclusion?.origin) &&
@@ -1440,7 +1460,8 @@ async function pushCandidate(pr, candidate, automatic) {
   const shouldPush=await ensureCurrent();
   const at=pr.pendingPublish?.head===candidate.head?pr.pendingPublish.at:time();
   const handoff=automatic?authorReviewHandoff(pr,candidate,authorFollowupPolicy(pr.repo),at):null;
-  const pending={head:candidate.head,source:candidate.source,replies:candidate.replies,at,reviewHandoff:handoff};
+  const ciDelegation=candidate.validation.validationOrigin==='ci'?{head:candidate.head,at}:null;
+  const pending={head:candidate.head,source:candidate.source,replies:candidate.replies,at,reviewHandoff:handoff,ciDelegation};
   set(pr.id,{pendingPublish:pending});
   const push=async url=>{
     enforcePushLimit();
@@ -1475,7 +1496,7 @@ async function pushCandidate(pr, candidate, automatic) {
   const previous=get('own',pr.id);
   set(pr.id,{head:candidate.head,candidate:null,pushRetry:null,phase:'running',checked:'',error:'',lastAction:'已推送 '+candidate.head.slice(0,8)+(candidate.patchError?' · '+candidate.note:''),
     ciDiagnosis:null,nextCIAttempt:0,checks:[],ciScopeKnown:null,intervention:null,reviewHandoff:handoff,checksPending:true,conflict:false,conflictFiles:[],behind:false,merge:'UNKNOWN',
-    autoCount:automatic?(previous.autoCount||0)+1:0,autoHead:candidate.head});
+    ciDelegation,autoCount:automatic?(previous.autoCount||0)+1:0,autoHead:candidate.head});
   const lessonKey=pr.repo.toLowerCase()+':'+(candidate.recoveryActions || []).join(',');
   const lesson=verifiedRecoveryLesson(pr,candidate,candidate.head,get('recoveryLesson',lessonKey),time());
   if(lesson) {
@@ -1523,7 +1544,8 @@ export async function runAuthor(id, action, automatic = false, selectedChecks) {
       return;
     }
     const fingerprint=actionFingerprint(pr);
-    set(id,{phase:'working',attempt:fingerprint,nextAttempt:0,error:'',intervention:null});
+    set(id,{phase:'working',attempt:fingerprint,nextAttempt:0,error:'',intervention:null,
+      ...(needsLinuxRetry(pr)?{localValidation:null}:{})});
     const logs=action==='rebase' || pr.ciScopeKnown!==true || !pr.checks.length ? [] : await compareCI(pr,await evidence(pr));
     const actionable=logs.filter(check=>check.conclusion.origin==='pr');
     const allowRebase=action==='rebase' || !logs.length || actionable.length>0;
@@ -1547,7 +1569,9 @@ export async function runAuthor(id, action, automatic = false, selectedChecks) {
       locallyUnverified(candidate.validation)?'tests':null;
     set(id,{candidate,phase:candidate.unchanged?'needs':'prepared',lastAction:candidate.note,fetchRetry:null,
       intervention:kind?authorHold(pr,kind,candidate.note):null});
-    log(candidate.unchanged || locallyUnverified(candidate.validation) ? '自己的 PR 暂无可自动发布的补丁' : '自己的 PR 候选补丁已验证',id);
+    log(candidate.unchanged || locallyUnverified(candidate.validation) ? '自己的 PR 暂无可自动发布的补丁' :
+      candidate.validation.validationOrigin==='ci'?'没有可用的 Linux 测试机，候选补丁等待 GitHub CI 验证':
+      '自己的 PR 候选补丁已验证',id);
     if (automatic && !kind && settings().authorMode==='auto') {
       await pushCandidate(pr,candidate,true);
     }
@@ -1629,6 +1653,9 @@ async function continuePrivateReview(pr,step) {
       const [checks,required]=await Promise.all([readChecks(pr),requiredCheckState(pr)]);
       if (required?.state!=='ready' || checks.some(check=>['QUEUED','IN_PROGRESS','PENDING','WAITING'].includes(check.status || check.state)) ||
           (await authorFailures(pr,checks))?.length!==0) return;
+      if (pr.ciDelegation?.head===pr.head && pr.full?.state!=='passed' && !checks.some(check=>
+        /clippy|rust.*test|code quality/i.test(check.name || check.context || '') &&
+        (check.conclusion || check.state)==='SUCCESS')) return;
       const latest=await pull(pr.repo,pr.number);
       if (!authorized() || !owned(latest,pr) || latest.draft || latest.mergeable!==true ||
           latest.base.sha!==current.base.sha || protectedAuthorTitle(latest.title,policy) ||
@@ -1749,7 +1776,7 @@ export async function nextAuthor() {
       return;
     }
     const eligible=pullRequests.filter(pr=>!authorEvidenceWait(pr) && pr.canPush && pr.checked && (['needs','error'].includes(pr.phase) || legacyFetch(pr)) && !authorPushLimitReached(pr) &&
-      (legacyFetch(pr) || legacyModelPatch(pr) || legacyTestError(pr) || actionFingerprint(pr)!==pr.attempt || (pr.nextAttempt && pr.nextAttempt<=now) ||
+      (needsLinuxRetry(pr) || legacyFetch(pr) || legacyModelPatch(pr) || legacyTestError(pr) || actionFingerprint(pr)!==pr.attempt || (pr.nextAttempt && pr.nextAttempt<=now) ||
         (pr.nextCIAttempt && pr.nextCIAttempt<=now && pr.checks.length && !pr.behind && !hasConflict(pr))));
     const candidate=eligible.find(hasConflict) ||
       eligible.find(pr=>pr.checks.length || pr.feedback.length || pr.behind) ||

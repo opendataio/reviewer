@@ -7,6 +7,7 @@
       "zh": "审查工作台"
     },
     "groupMentionReviewDays": 7,
+    "authorLinuxHosts": [],
     "reviewDay": {
       "days": 14,
       "lineLimit": 100,

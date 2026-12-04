@@ -136,6 +136,7 @@ export const messages = {
   "authorFollowup.self.evidence": "自审需要更多证据",
   "authorFollowup.self.ready": "自审已通过 · 准备触发 CI",
   "authorFollowup.self.ci": "自审已通过 · 等待 CI",
+  "authorFollowup.ciDelegated": "已交给 GitHub CI 验证",
   "authorFollowup.self.verify": "正在核对当前提交的 CI",
   "authorFollowup.self.reviewer": "等待 Reviewer 审查",
   "authorFollowup.self.limit": "已达自动修复次数上限",

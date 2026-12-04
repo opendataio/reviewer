@@ -1399,6 +1399,10 @@ const authorValidationText={
 function authorSelfFollowupText(pr) {
   return pr.selfFollowup ? uiCopy('authorFollowup.self.'+pr.selfFollowup) : '';
 }
+function authorCISource(pr) {
+  return pr.ciDelegation?.head===pr.head && pr.ciDelegation
+    ? `<div class="description">${uiCopy('authorFollowup.ciDelegated')}</div>` : '';
+}
 function authorHandoffText(pr) {
   if (state.config.authorMode!=='auto' || pr.paused || pr.reviewHandoff?.head!==pr.head ||
       !pr.reviewHandoff || pr.feedback?.length || pr.checks?.length || pr.behind || pr.conflict ||
@@ -1479,7 +1483,7 @@ function authorPage() {
     ci:pr.checks?.length?'failed':pr.checksPending?'pending':undefined})}>
     <td><button class="link-button pr-title" data-action="own-detail" data-id="${escape(pr.id)}">${escape(pr.title)}</button>
     <div class="pr-meta">${escape(label(pr))} · ${escape(pr.headRef || '')}</div>${requestSourceMarkup(pr.id,'GitHub')}</td>
-    <td>${authorPhase(pr)}</td><td>${pr.checks?.length?`<div class="description">${pr.checks.length} ${uiCopy("ui.failed-checks-2")}</div>`:''}
+    <td>${authorPhase(pr)}${authorCISource(pr)}</td><td>${pr.checks?.length?`<div class="description">${pr.checks.length} ${uiCopy("ui.failed-checks-2")}</div>`:''}
     ${escape(pr.full?fullStatus[pr.full.state]:pr.checksPending?uiCopy("ui.waiting-for-ci"):pr.checks?.length?'':'—')}</td>
     <td>${authorConflict(pr)?`<span class="chip error">${uiCopy("ui.conflicts")}</span>`:pr.behind?uiCopy("ui.behind-base"):'—'}</td>
     <td>${when(pr.remoteUpdated)}</td><td><div class="row-actions">${action(uiCopy("ui.details"),'own-detail',pr.id,'ghost')}${!pr.paused && !['old','closed','merged','draftPR'].includes(pr.phase)?action('Review now','own-review',pr.id,'ghost'):''}
