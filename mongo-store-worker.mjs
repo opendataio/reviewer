@@ -188,8 +188,14 @@ async function controlRequest(action,input) {
   if (admin) {
     if (action==='refresh') {
       const runtime=await control.findOne({_id:'worker'},{projection:{_id:0}});
-      const records=runtime?.revision!==input.revision || input.force ? await readRecords() : undefined;
-      return {runtime,records};
+      const revision=runtime?.revision;
+      if (revision===input.revision && !input.force) return {runtime};
+      const records=await readRecords();
+      if (runtime && Date.now()-Date.parse(runtime.seenAt)<5000) return {runtime,records};
+      const latest=await control.findOne({_id:'worker'},{projection:{_id:0}});
+      // Keep the records revision from before the read so later writes still
+      // cause a refresh, while reporting the latest worker heartbeat.
+      return {records,runtime:latest?{...latest,revision}:null};
     }
     if (action==='enqueue') {
       await retention.sweep();
