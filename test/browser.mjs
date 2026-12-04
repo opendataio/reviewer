@@ -534,10 +534,10 @@ lines.on('line',line=>{
   assert.ok(followupRows.every(row=>!row.includes('Grouped GitHub request') && !row.includes('Ordinary Slack DM')));
   await until(()=>readQueue().then(state=>state.config.preferences.filter==='automaticFollowup'));
   const handledId=queuePR(29,'Handled author reply',-13000);
-  const handledReply={kind:'followup',id:'handled-reply',label:'作者回复',actor:'contributor',at};
+  const handledReply={kind:'followup',id:handledId+':followup:99',label:'作者回复',actor:'contributor',at,replyTo:98};
   const handledPR=get('pr',handledId);
-  put('pr',handledId,{...handledPR,phase:'quiet',triggers:[...handledPR.triggers,handledReply]});
-  put('draft',handledId,{id:handledId,trigger:handledReply.id,state:'quiet',at});
+  put('pr',handledId,{...handledPR,phase:'quiet',url:'https://github.com/'+repo+'/pull/29',triggers:[...handledPR.triggers,handledReply]});
+  put('draft',handledId,{id:handledId,trigger:handledReply.id,state:'quiet',at,comments:[],summary:''});
   const foreignId=queuePR(30,'Another reviewer owns the discussion',-14000);
   const foreignPR=get('pr',foreignId);
   put('pr',foreignId,{...foreignPR,phase:'approved',otherReview:{at,reviewer:'teammate'}});
@@ -545,7 +545,12 @@ lines.on('line',line=>{
   assert.ok((await queueTitles()).includes('Handled author reply'));
   assert.ok(!(await queueTitles()).includes('Another reviewer owns the discussion'));
   assert.doesNotMatch((await boardRows()).find(row=>row.includes('Handled author reply')),/priority/);
-  assert.match((await boardRows()).find(row=>row.includes('Handled author reply')),/Author reply · Handled/);
+  assert.match((await boardRows()).find(row=>row.includes('Handled author reply')),/No review action needed/);
+  assert.doesNotMatch((await boardRows()).find(row=>row.includes('Handled author reply')),/Author reply · Handled/);
+  await evaluate(`document.querySelector('[data-action=detail][data-id="${handledId}"]').click()`);
+  assert.match(await evaluate("document.querySelector('#detail').textContent"),/Author reply · Handled/);
+  assert.ok(await evaluate("Boolean(document.querySelector('#detail a[href$=discussion_r99]'))"));
+  await evaluate("document.querySelector('#detail').close()");
   await evaluate("document.querySelector('[data-filter=all]').click()");
   assert.ok((await boardRows()).some(row=>/Another reviewer owns the discussion.*Waiting for the author to mention you again/s.test(row)));
   const renewed={...direct,id:'renewed',actor:'contributor',at:new Date(Date.parse(at)+1000).toISOString()};
@@ -668,6 +673,8 @@ lines.on('line',line=>{
   await until(()=>statusRow().then(text=>text?.includes('Required CI passed')));
   assert.doesNotMatch(await statusRow(),/Required CI failed|Auto-merge enabled/);
   assert.match(await statusRow(),/Approved[\s\S]*Conflicts[\s\S]*Required CI passed/);
+  await evaluate("document.querySelector('[data-tab=queue]').click(); document.querySelector('[data-filter=all]').click()");
+  assert.match(await statusRow(),/Waiting for the author to resolve merge conflicts/);
   put('pr',statusId,{...get('pr',statusId),head:'new-head'});
   await evaluate('fixtureRefresh()');
   await until(()=>statusRow().then(text=>text?.includes('Required CI unknown')));

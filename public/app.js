@@ -86,14 +86,16 @@ const external=(url,text)=>/^https:\/\/(?:github\.com|buildkite\.com)\//i.test(u
 const when = value => value ? new Date(value).toLocaleString(language==='en'?'en-US':'zh-CN',
   { timeZone:state?.quotaTimeZone,month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23' }) : '—';
 const chip = phase => `<span class="chip ${phase}">${phases[phase] || uiCopy("ui.loading")}</span>`;
+const hasCurrentConflict=pr=>Boolean(pr.head && pr.mergeStatusHead===pr.head && pr.mergeConflict);
+const currentRequiredCI=pr=>pr.head && pr.ciStatusHead===pr.head ? pr.requiredCI?.ci : 'unknown';
 function prStatusMarkup(pr) {
   if (!pr || ['merged','closed'].includes(pr.phase)) return '';
-  const ci=pr.ciStatusHead===pr.head?pr.requiredCI?.ci:'unknown';
+  const ci=currentRequiredCI(pr);
   const labels={failed:['error',uiCopy("ui.required-ci-failed")],pending:['checking',uiCopy("ui.required-ci-pending")],passed:['approved',uiCopy("ui.required-ci-passed")],
     none:['watching',uiCopy("ui.no-required-ci")],unknown:['checking',uiCopy("ui.required-ci-unknown")]};
   const [kind,text]=labels[ci] || labels.unknown;
   const failures=ci==='failed'?(pr.requiredCI?.ciFailures || []):[];
-  const conflict=pr.mergeStatusHead===pr.head && pr.mergeConflict===true;
+  const conflict=hasCurrentConflict(pr);
   return `<div class="pr-status">${conflict?`<span class="chip error">${uiCopy("ui.conflicts")}</span>`:''}<span class="chip ${kind}">${text}</span>${pr.autoMergeEnabled===true?
     `<span class="chip watching">${uiCopy("ui.auto-merge-enabled")}</span>`:''}${failures.length?`<div class="pr-meta">${failures.map(escape).join(' · ')}</div>`:''}</div>`;
 }
@@ -531,8 +533,20 @@ function queue() {
     if (deferred.has(pr.id)) return filters.deferred;
     return positions.has(pr.id)?uiCopy("ui.queued-for-automatic-review"):phases[pr.phase];
   };
+  const queueFocus=pr=>{
+    if (pr.paused) return phases.paused;
+    if (hasCurrentConflict(pr)) return uiCopy('queue.waitAuthorConflict');
+    if (pr.otherReview) return uiCopy('reviewFollowup.otherReviewer');
+    const ci=currentRequiredCI(pr);
+    if (ci==='failed') return uiCopy('queue.waitCIFix');
+    if (ci==='pending') return uiCopy('ui.waiting-for-ci');
+    if (pr.phase==='approved' && !running.has(pr.id)) return uiCopy('queue.checkMerge');
+    if (['quiet','resolved'].includes(pr.phase)) return uiCopy('queue.noReviewAction');
+    if (pr.phase==='ready' && !running.has(pr.id) && !retrying.has(pr.id)) return uiCopy('ui.view-draft');
+    return queueStatus(pr) || '—';
+  };
   sortTable(visible,'queue',{pr:pr=>pr.title || label(pr),status:pr=>translate(queueStatus(pr)),
-    trigger:pr=>translate(pr.triggers.at(-1)?.label),updated:pr=>pr.updated});
+    trigger:pr=>translate(queueFocus(pr)),updated:pr=>pr.checked});
   const rows = visible.map(pr => {
     const signal=pr.triggers.at(-1);
     const slackSignal=signal?.kind==='slack'?signal:pr.intake?.kind==='slack'?pr.intake:null;
@@ -544,14 +558,16 @@ function queue() {
     const priority=state.manualPriority.includes(pr.id)?uiCopy("ui.manual-priority-no-quota-charge"):state.followupPriority.includes(pr.id)?uiCopy("ui.author-reply-priority-no-quota-charge"):
       signal?.kind==='reviewDaySlack'?uiCopy("ui.slack-priority-no-quota-charge"):uiCopy("ui.vip-priority-no-quota-charge");
     const sourceKind=signal?.kind==='manual'?'manual':slackSignal || signal?.kind==='reviewDaySlack'?'slack':signal?'github':'';
-    const triggerLabel=pr.authorReplyHandled ? uiCopy('reviewFollowup.replyHandled') : signal?.label || '—';
+    const activeRequest=!pr.authorReplyHandled && !pr.paused && !pr.otherReview &&
+      ['checking','queued','ready','reviewer','manualReview','oversize'].includes(pr.phase);
     return `<tr ${searchAttributes(pr,{source:sourceKind,quotaFree:quotaFree.has(pr.id),running:Boolean(job),
       extra:[slackSignal?.slackSource?.workspaceName,slackSignal?.slackSource?.channelName].filter(Boolean),
       ...(pr.phase==='draftPR'?{draft:true}:{})})}><td><button class="link-button pr-title" data-action="detail" data-id="${escape(pr.id)}">${escape(pr.title || label(pr))}</button>
       <div class="pr-meta">${escape(label(pr))}${pr.author ? ' · @'+escape(pr.author):''} · ${changedLinesMarkup(pr.changedLines)}</div></td>
       <td>${retryAt || deferred.has(pr.id) || positions.has(pr.id)?`<span class="chip queued">${retryAt?filters.retrying:deferred.has(pr.id)?filters.deferred:uiCopy("ui.queued-for-automatic-review")}</span>`:chip(job?job.stage==='publish'?'publishing':'reviewing':pr.phase)}${manualReviewExplanation(pr)}${prStatusMarkup(pr)}
-      ${pr.otherReview?`<div class="pr-meta">${uiCopy('reviewFollowup.otherReviewer')} · ${external(pr.otherReview.url,'@'+pr.otherReview.reviewer)}</div>`:''}
-      ${job?`<div class="pr-meta">${uiCopy("ui.started-at")} ${when(job.startedAt)}</div>`:retryAt?`<div class="description">${uiCopy("ui.earliest-retry")} ${when(retryAt)}</div>`:pr.phase==='oversize'?`<div class="pr-meta">${pr.reviewScope?.lines ?? pr.changedLines} / ${state.config.autoReviewMaxLines} ${uiCopy("ui.label")}</div>`:''}</td><td>${escape(triggerLabel)}${slackSignal && slackSignal!==signal?`<div class="description">${escape(slackSignal.label)}</div>`:''}${slackRequestSource(slackSignal)}${quotaFree.has(pr.id)?`<div class="description">${priority}</div>`:''}</td><td>${when(pr.updated)}</td>
+      ${job?`<div class="pr-meta">${uiCopy("ui.started-at")} ${when(job.startedAt)}</div>`:retryAt?`<div class="description">${uiCopy("ui.earliest-retry")} ${when(retryAt)}</div>`:pr.phase==='oversize'?`<div class="pr-meta">${pr.reviewScope?.lines ?? pr.changedLines} / ${state.config.autoReviewMaxLines} ${uiCopy("ui.label")}</div>`:''}</td>
+      <td>${escape(queueFocus(pr))}${pr.otherReview?`<div class="pr-meta">${external(pr.otherReview.url,'@'+pr.otherReview.reviewer)}</div>`:''}
+      ${activeRequest && signal?.label?`<div class="description">${escape(signal.label)}</div>`:''}${activeRequest && slackSignal && slackSignal!==signal?`<div class="description">${escape(slackSignal.label)}</div>`:''}${activeRequest?slackRequestSource(slackSignal):''}${activeRequest && quotaFree.has(pr.id)?`<div class="description">${priority}</div>`:''}</td><td>${when(pr.checked)}</td>
       <td><div class="row-actions">${action(hasDraft ? uiCopy("ui.view-draft"):uiCopy("ui.details"),'detail',pr.id,'ghost')}${!job && pr.phase==='approvalDismissed'?action(uiCopy("ui.review-again"),'generate-urgent',pr.id,'ghost'):''}${!job && (pr.otherReview || ['queued','oversize','manualReview'].includes(pr.phase)) && (state.trackingPaused || !state.manualPriority.includes(pr.id))?action(uiCopy("ui.review-now"),'generate-urgent',pr.id,'ghost'):''}${!['closed','merged','ignored','own','filtered','old'].includes(pr.phase) ? action(pr.paused?uiCopy("ui.resume"):uiCopy("ui.pause"),'pause',pr.id) : ''}</div></td></tr>`;
   }).join('');
   const {status, config} = state;
@@ -568,7 +584,7 @@ function queue() {
     (status.githubError || status.modelError ? `<div class="notice">${escape([status.githubError,status.modelError].filter(Boolean).join(' · '))}</div>`:'') +
     `<section class="panel"><div class="panel-heading"><h2>${filter==='all'?uiCopy("ui.tracked-pull-requests"):filters[filter]}</h2><div class="queue-tools">${tableSorts.queue?.key?action(uiCopy("ui.restore-queue-order"),'table-sort-reset','queue'):''}${toolsMarkup()}<select id="filter" aria-label="${uiCopy("ui.filter-by-status")}">
     ${Object.entries(filters).map(([key,name])=>`<option value="${key}" ${key===filter?'selected':''}>${name}</option>`).join('')}</select></div></div>
-    ${rows ? `<div class="table-wrap"><table class="queue-table"><thead><tr>${tableHeader('queue','pr',uiCopy('ui.pull-request'))}${tableHeader('queue','status',uiCopy("ui.status"))}${tableHeader('queue','trigger',uiCopy("ui.latest-trigger"))}${tableHeader('queue','updated',uiCopy("ui.added"))}<th scope="col">${uiCopy("ui.actions")}</th></tr></thead><tbody>${rows}</tbody></table></div>` :
+    ${rows ? `<div class="table-wrap"><table class="queue-table"><thead><tr>${tableHeader('queue','pr',uiCopy('ui.pull-request'))}${tableHeader('queue','status',uiCopy("ui.status"))}${tableHeader('queue','trigger',uiCopy('queue.currentFocus'))}${tableHeader('queue','updated',uiCopy("ui.last-synced"))}<th scope="col">${uiCopy("ui.actions")}</th></tr></thead><tbody>${rows}</tbody></table></div>` :
     `<p class="empty">${uiCopy("ui.no-prs-match-this-filter")}</p>`}</section>
     <p class="sync-note">${config.scan ? uiCopy("ui.github-sync")+when(status.lastPoll) : uiCopy("ui.intake-paused")}</p>`;
 }
@@ -2261,6 +2277,9 @@ function detail(key) {
   const stale = draft && (draft.head !== pr.head || draft.trigger !== pr.triggers.at(-1)?.id);
   const writable = draft && draft.state === 'draft' && !stale && !pr.approvalDismissed && !['paused','closed','merged','approved','old','filtered','own','ignored','private','draftPR','manualReview'].includes(pr.phase);
   const uncertain = draft && ['sending','uncertain'].includes(draft.state) && !stale && !pr.approvalDismissed;
+  const latestTrigger=pr.triggers.at(-1);
+  const replyId=pr.authorReplyHandled && latestTrigger?.id?.match(/:followup:(\d+)$/)?.[1];
+  const replyUrl=replyId && pr.url ? pr.url+(latestTrigger.replyTo?'#discussion_r':'#issuecomment-')+replyId : '';
   const resolveOnly=draft?.resolutions?.length && !draft.approve && !draft.comments.length && !draft.summary;
   const threadRows=items=>items.map(item=>`<li>${github(item.url)?`<a href="${github(item.url)}" target="_blank" rel="noreferrer">${escape(item.path)} ↗</a>`:escape(item.path)} <span data-no-translate>${escape(item.reason)}</span></li>`).join('');
   const form = draft ? `<form class="form" data-form="draft" data-id="${escape(key)}" data-version="${escape(draft.version)}">
@@ -2287,7 +2306,9 @@ function detail(key) {
     `<div class="actions">${action(uiCopy("ui.view-reviewer-comments"),'reviewer-comments',key)}${pr.head && !pr.paused ? action(uiCopy("ui.review-again"),'generate',key)+action(uiCopy("ui.review-now-no-quota-charge"),'generate-urgent',key,'primary') : ''}
     ${pr.githubState==='open' && !pr.paused && pr.phase!=='draftPR'?action(uiCopy("ui.check-required-ci"),'ci-incident-scan',key,'ghost'):''}
     ${action(pr.paused?uiCopy("ui.resume-tracking"):uiCopy("ui.pause-tracking"),'pause',key)}</div>
-    <p class="description">${escape(pr.triggers.slice(-4).map(x=>x.label).join(' · '))}${pr.head?' · '+escape(pr.head.slice(0,8)):''}</p>
+    <p class="description">${uiCopy("ui.latest-trigger")} · ${pr.authorReplyHandled
+      ? external(replyUrl,uiCopy('reviewFollowup.replyHandled'))+' · '+when(latestTrigger?.at)
+      :escape(latestTrigger?.label || '—')}${pr.head?' · '+escape(pr.head.slice(0,8)):''}</p>
     ${slackRequestSource(pr.triggers.findLast(signal=>signal.kind==='slack') || pr.intake)}
     ${Number.isSafeInteger(pr.changedLines)?`<p class="description">${uiCopy("ui.changed-lines")} ${pr.changedLines}${pr.reviewScope && pr.reviewScope.lines!==pr.changedLines?` ${uiCopy("ui.lines-counted-toward-automatic-review")} ${pr.reviewScope.lines}`:''} ${uiCopy("ui.automatic-review-limit")} ${state.config.autoReviewMaxLines}</p>`:''}
     ${reviewed?publishedCommentsSection(uiCopy("ui.comments-posted-by-reviewer")):''}
