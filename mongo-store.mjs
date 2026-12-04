@@ -39,7 +39,9 @@ export function openMongoStore(uri, admin) {
     if (fault) return Promise.reject(fault);
     return new Promise((resolve,reject)=>{
       const {port1:result,port2:reply}=new MessageChannel();
-      const timeout=setTimeout(()=>finish(reject,Error('MongoDB control request timed out')),15_000);
+      // A full administrator snapshot can take longer than a control command.
+      const deadline=admin && action==='refresh'?45_000:15_000;
+      const timeout=setTimeout(()=>finish(reject,Error('MongoDB control request timed out')),deadline);
       function finish(callback,value) {
         clearTimeout(timeout);
         result.close();
