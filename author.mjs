@@ -54,7 +54,7 @@ const owned = (current,snapshot) => current.state === 'open' && same(current.use
   same(current.head.repo?.owner?.login,status.login) && current.head.repo?.default_branch !== current.head.ref &&
   current.head.repo?.full_name.toLowerCase() !== current.base.repo.full_name.toLowerCase();
 
-let scanning = false;
+let scanning = null;
 const jobs = new Set();
 export const authorStatus = { lastPoll:get('config','authorPoll')?.at || '', error:'', running:'' };
 
@@ -230,7 +230,8 @@ async function inspect(target, data, force = false) {
 
 export async function pollAuthor(force = false) {
   if (trackingPaused() || scanning || !settings().authorEnabled || !projectRepos('author').length) return;
-  scanning = true;
+  let finishScan;
+  scanning = new Promise(resolve=>{finishScan=resolve;});
   try {
     if (!status.login) status.login=(await viewer()).login;
     const discovered = await search(`is:open ${repoQuery(projectRepos('author'))} author:${status.login} updated:>=${new Date(Date.now()-discoveryDays('author')*86400000).toISOString().slice(0,10)}`,100);
@@ -257,7 +258,10 @@ export async function pollAuthor(force = false) {
     authorStatus.lastPoll=time();
     put('config','authorPoll',{at:authorStatus.lastPoll});
   } catch(error) {if (!jobSignal()?.aborted) authorStatus.error=error.message;}
-  finally {scanning=false;}
+  finally {
+    scanning=null;
+    finishScan();
+  }
 }
 
 export function pauseOwn(id,paused) {
@@ -1696,6 +1700,10 @@ async function continueAuthorReview(pr) {
 }
 
 export async function nextAuthor() {
+  if (scanning) {
+    await scanning;
+    checkJobCancellation();
+  }
   const mode=settings().authorMode;
   if (trackingPaused() || mode==='observe' || !restReady() || !settings().authorEnabled || authorStatus.running || scanning) return;
   const pullRequests=list('own').filter(editablePhase).sort((a,b)=>b.remoteUpdated.localeCompare(a.remoteUpdated));

@@ -37,6 +37,7 @@ else if(args.includes('graphql')) {
   } else process.exit(1);
 }
 else if(args.some(x=>x.includes('/files?'))) console.log(JSON.stringify([[{filename:'feature.js',patch:'@@ -0,0 +1 @@\\n+newCode();'}]]));
+else if(args.some(x=>x.startsWith('search/issues?')) && p.pollError) process.exit(1);
 else {fs.appendFileSync(process.env.REVIEWER_STATE+'/unexpected-writes',JSON.stringify(args));process.exit(1);}
 `,{mode:0o700});
     await writeFile(join(state,'codex'),`#!${process.execPath}
@@ -48,7 +49,7 @@ console.log(JSON.stringify({decision:'approve',reason:'The complete patch is con
       import {get,put,log,list} from './store.mjs';
       import {prDetails,refreshPRChecks,savePRWatch,repairSelection,reviewOwnPR} from './pr-details.mjs';
       import {checkKey,currentCheckRuns,failedCheck,selectedFailures} from './pr-ci-policy.mjs';
-      import {authorSelfFollowup,nextAuthor} from './author.mjs';
+      import {authorSelfFollowup,nextAuthor,pollAuthor} from './author.mjs';
       import {status} from './review.mjs';
       const id='example/project#42',pr={id,repo:'example/project',number:42,head:'head',author:'me'};
       put('own',id,pr);
@@ -117,9 +118,9 @@ console.log(JSON.stringify({decision:'approve',reason:'The complete patch is con
         headRepo:'me/project',canPush:true,remoteUpdated:checked,checks:[],feedback:[],ciScopeKnown:true,labels:[]};
       const newHead={...draft,head:'new-head'};
       put('own',id,newHead);
-      provider({head:'new-head',draft:true,run:13});
+      provider({head:'new-head',draft:true,run:13,pollError:true});
       assert.equal(authorSelfFollowup(newHead,'auto'),'review');
-      await nextAuthor();
+      await Promise.all([pollAuthor(),nextAuthor()]);
       assert.equal(get('selfReview',id).head,'new-head');
       assert.equal(get('selfReview',id).verdict,'passed');
       assert.equal(existsSync(process.env.REVIEWER_STATE+'/ready-writes'),false);
