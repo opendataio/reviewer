@@ -285,7 +285,7 @@ export const messages = {
   "evolution.status.validating": "Running validation",
   "evolution.status.publishing": "Publishing to main",
   "evolutionInvalidReport": "The model did not return a valid bilingual assessment.",
-  "evolutionValidationNodeUnavailable": "Install Node.js 24 or later on the worker in a system or Homebrew path allowed by the sandbox.",
+  "evolutionValidationNodeUnavailable": "The worker needs a compatible Node.js 24 or later installation for isolated validation. Install Node through Homebrew or check the worker’s desktop runtime.",
   "evolutionIsolatedTestUnavailable": "This worker cannot run the proposed code in an isolated validation environment.",
   "evolutionPublishUnconfirmed": "GitHub publication could not be confirmed.",
   "evolutionBrowserMissing": "Chrome or Chromium is required to validate UI changes.",

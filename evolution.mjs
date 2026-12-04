@@ -1,5 +1,6 @@
 import {checkJobCancellation,execFile} from './job-context.mjs';
-import {mkdtemp,mkdir,readFile,realpath,writeFile,rm} from 'node:fs/promises';
+import {copyFile,mkdtemp,mkdir,readFile,realpath,writeFile,rm} from 'node:fs/promises';
+import {constants as fsConstants} from 'node:fs';
 import {delimiter,join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createHash,randomUUID} from 'node:crypto';
@@ -11,6 +12,7 @@ import {repository,commitPattern,releaseCommandEnv} from './release-update.mjs';
 
 const run=promisify(execFile);
 const upstream='https://github.com/'+repository+'.git';
+const bundledNode='/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node';
 const presentationPaths=['README.md','README.zh-CN.md','public/style.css'];
 const changePaths=[...presentationPaths,'public/pr-filter.js','public/review-day-charts.js',
   'instance-policy.mjs','validation-report.mjs','author-ci-policy.mjs','pr-status.mjs'];
@@ -46,24 +48,32 @@ function git(directory,args,extra={}) {
   }).then(result=>result.stdout.trim());
 }
 async function checkout(callback) {
-  const directory=await realpath(await mkdtemp(join(tmpdir(),'reviewer-evolution-')));
+  // Chrome's profile socket on macOS must fit in a Unix socket address.
+  const directory=await realpath(await mkdtemp(join(process.platform==='darwin'?'/private/tmp':tmpdir(),'reviewer-evolution-')));
   try {
     await git(directory,['clone','--depth=30','--single-branch','--branch','main',upstream,'.']);
     return await callback(directory);
   } finally {await rm(directory,{recursive:true,force:true});}
 }
-async function isolatedValidationNode(test,paths) {
+async function isolatedValidationNode(test,paths,home) {
   const roots=['/opt/homebrew/','/usr/'];
   const candidates=[process.execPath,...(paths || '').split(delimiter).filter(path=>path.startsWith('/'))
-    .map(path=>join(path,'node')),'/opt/homebrew/bin/node','/opt/homebrew/opt/node@24/bin/node','/usr/local/bin/node'];
+    .map(path=>join(path,'node')),'/opt/homebrew/bin/node','/opt/homebrew/opt/node@24/bin/node','/usr/local/bin/node',bundledNode];
   const checked=new Set();
   for (const candidate of candidates) {
     const bin=await realpath(candidate).catch(()=>null);
-    if (!bin || !roots.some(root=>bin.startsWith(root)) || checked.has(bin)) continue;
+    if (!bin || checked.has(bin) || (bin!==bundledNode && !roots.some(root=>bin.startsWith(root)))) continue;
     checked.add(bin);
     try {
-      const {stdout}=await test(bin,['--version'],{},5000);
-      if (Number(stdout.trim().match(/^v(\d+)\./)?.[1])>=24) return bin;
+      let executable=bin;
+      if (bin===bundledNode) {
+        // Keep the app bundle outside the sandbox and give fixture shebangs
+        // an interpreter path without spaces.
+        executable=join(home,'node');
+        await copyFile(bin,executable,fsConstants.COPYFILE_EXCL | fsConstants.COPYFILE_FICLONE);
+      }
+      const {stdout}=await test(executable,['--version'],{},5000);
+      if (Number(stdout.trim().match(/^v(\d+)\./)?.[1])>=24) return executable;
     } catch {checkJobCancellation();}
   }
   throw Error('evolutionValidationNodeUnavailable');
@@ -73,7 +83,8 @@ export async function validateEvolution(directory) {
   await git(directory,['diff','--check']);
   const files=(await git(directory,['diff','--name-only','origin/main'])).split('\n');
   const env=releaseCommandEnv();
-  const protectedTests=files.some(path=>path.endsWith('.js') || path.endsWith('.mjs'));
+  const protectedTests=files.some(path=>path.endsWith('.js') || path.endsWith('.mjs')) ||
+    (process.platform==='darwin' && files.includes('public/style.css'));
   const home=join(directory,'.git','reviewer-test');
   await mkdir(home,{recursive:true});
   const readable=['/System','/usr','/bin','/sbin','/private/etc','/opt/homebrew',
@@ -85,12 +96,16 @@ export async function validateEvolution(directory) {
     (allow file-write* (subpath ${JSON.stringify(directory)}) (literal "/dev/null"))
     (allow network-inbound network-outbound (local ip "localhost:*") (remote ip "localhost:*"))
     (allow network-bind (local ip "localhost:*"))`;
+  const browserProfile=profile+`
+    (allow network-bind network-inbound (local unix-socket (subpath ${JSON.stringify(home)})))
+    (allow network-outbound (remote unix-socket (subpath ${JSON.stringify(home)})))
+    (allow mach-register (global-name-regex #"^com[.]google[.]Chrome[.]MachPortRendezvousServer[.][0-9]+$"))`;
   if (protectedTests && process.platform!=='darwin') throw Error('evolutionIsolatedTestUnavailable');
-  const test=(bin,args,extra={},timeout=180000)=>run(protectedTests?'/usr/bin/sandbox-exec':bin,
-    protectedTests?['-p',profile,bin,...args]:args,{cwd:directory,
+  const test=(bin,args,extra={},timeout=180000,policy=profile)=>run(protectedTests?'/usr/bin/sandbox-exec':bin,
+    protectedTests?['-p',policy,bin,...args]:args,{cwd:directory,
       env:{...env,...extra,...(protectedTests?{HOME:home,TMPDIR:home}:{}),
         ...(protectedTests?{REVIEWER_TEST_TMP:home}:{})},timeout,maxBuffer:2*1024*1024});
-  const node=protectedTests?await isolatedValidationNode(test,env.PATH):null;
+  const node=protectedTests?await isolatedValidationNode(test,env.PATH,home):null;
   await run('npm',['ci','--ignore-scripts','--prefer-offline','--no-audit','--no-fund','--fetch-retries=1'],{cwd:directory,env,timeout:120000,maxBuffer:512*1024});
   if (node) await test(node,['smoke.mjs']);
   else await test('npm',['test']);
@@ -103,7 +118,13 @@ export async function validateEvolution(directory) {
     const browser=process.env.REVIEWER_TEST_CHROME || (process.platform==='darwin'
       ?'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome':'');
     if (!browser) throw Error('evolutionBrowserMissing');
-    await test(node || 'npm',node?['test/browser.mjs']:['run','test:browser'],{REVIEWER_TEST_CHROME:browser});
+    const browserEnv={REVIEWER_TEST_CHROME:browser};
+    if (node) {
+      // Chrome cannot initialize its own Seatbelt profile from inside ours.
+      // Keep the browser and its children in the outer, loopback-only profile.
+      await test(node,['test/browser.mjs'],{...browserEnv,REVIEWER_TEST_CHROME_ISOLATED:'1',
+        MAC_CHROMIUM_TMPDIR:home,CFFIXED_USER_HOME:home},180000,browserProfile);
+    } else await test('npm',['run','test:browser'],browserEnv);
   }
   return (protectedTests?'Isolated smoke checks':'npm test')+(browserRequired?' · Browser checks':'');
 }

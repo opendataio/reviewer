@@ -285,7 +285,7 @@ export const messages = {
   "evolution.status.validating": "正在运行验证",
   "evolution.status.publishing": "正在提交主干",
   "evolutionInvalidReport": "模型未返回有效的双语检查报告。",
-  "evolutionValidationNodeUnavailable": "执行器需要在沙箱允许的系统或 Homebrew 路径下安装 Node.js 24 或更新版本。",
+  "evolutionValidationNodeUnavailable": "隔离验证需要兼容的 Node.js 24 或更新版本。请在执行器用 Homebrew 安装 Node，或检查桌面应用内置的 Node。",
   "evolutionIsolatedTestUnavailable": "此执行器无法在隔离环境中验证候选代码。",
   "evolutionPublishUnconfirmed": "暂未确认 GitHub 上的发布结果。",
   "evolutionBrowserMissing": "界面改动需要使用 Chrome 或 Chromium 验证。",

@@ -4,7 +4,9 @@
 
 Use Node.js 24 or later. Install dependencies with `npm ci` and run `npm test`. Run `npm run test:browser` for workspace UI changes and `npm run test:cloud:browser` for the cloud sign-in or setup UI. Set `REVIEWER_TEST_CHROME` to an installed Chrome or Chromium executable. Use a disposable database for `npm run test:mongodb` and optional cloud MongoDB tests. Follow the prerequisites in the [README](../../README.md#configuration-updates-and-verification).
 
-On macOS, self-evolution validates candidate JavaScript in a sandbox using Node.js 24 or later from a system or Homebrew path. A worker launched by a desktop app can use a separate Node installation for validation, such as Homebrew’s `node@24`. A sandbox startup failure is retried with the saved candidate and the normal bounded backoff.
+On macOS, self-evolution validates candidate JavaScript in a sandbox using Node.js 24 or later from a system or Homebrew path. The known ChatGPT-bundled Node executable can also run from a private copy inside the disposable checkout. A sandbox startup failure is retried with the saved candidate and bounded backoff.
+
+The self-evolution browser fixture runs Chrome and its helpers inside Reviewer’s macOS sandbox. Chrome's nested sandbox cannot start there, so only this fixture hands isolation to Reviewer’s outer profile. Chrome gets a short, disposable home and profile socket path, loopback networking, and its Mach rendezvous service names. Run ordinary browser tests without the isolated-fixture flag so Chrome uses its own sandbox.
 
 Develop with a temporary state directory, a separate port, and SQLite by default. Exercise MongoDB when changing its queue, persistence, or worker/admin coordination. Keep secrets in the host connection environment. When changing the service, verify `/health`, the running commit, storage engine and role after restart.
 

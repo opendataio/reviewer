@@ -21,6 +21,9 @@ async function until(check) {
   throw Error('Timed out waiting for fixture');
 }
 try {
+  // The fixture tools use CommonJS even when the sandbox's temp directory
+  // lives under the project's ESM package.
+  await writeFile(join(temp,'package.json'),'{"type":"commonjs"}');
   const portFinder=createServer();
   await new Promise(resolve=>portFinder.listen(0,'127.0.0.1',resolve));
   const {port}=portFinder.address();
@@ -88,8 +91,9 @@ lines.on('line',line=>{
     PATH:temp+':'+process.env.PATH,REVIEWER_CODEX_BIN:join(temp,'gh'),REVIEWER_WORKBUDDY_BIN:join(temp,'codebuddy'),REVIEWER_NO_BACKGROUND:'1'}}));
   const base='http://127.0.0.1:'+port;
   const health=await until(()=>fetch(base+'/health').then(response=>response.ok?response.json():null));
-  children.push(spawn(browser,['--headless=new','--remote-debugging-port=0','--user-data-dir='+join(temp,'chrome'),'--no-first-run','about:blank'],
-    {stdio:'ignore'}));
+  const chromeArgs=['--headless=new','--remote-debugging-port=0','--user-data-dir='+join(temp,'chrome'),'--no-first-run'];
+  if (process.env.REVIEWER_TEST_CHROME_ISOLATED==='1') chromeArgs.push('--no-sandbox','--disable-gpu');
+  children.push(spawn(browser,[...chromeArgs,'about:blank'],{stdio:'ignore'}));
   const debugPort=(await until(()=>readFile(join(temp,'chrome','DevToolsActivePort'),'utf8'))).split('\n')[0];
   const targets=await until(()=>fetch('http://127.0.0.1:'+debugPort+'/json/list').then(response=>response.json()));
   socket=new WebSocket(targets.find(target=>target.type==='page').webSocketDebuggerUrl);
@@ -670,6 +674,7 @@ lines.on('line',line=>{
   await evaluate(`document.querySelector('[data-action=detail][data-id="${statusId}"]').click()`);
   assert.match(await evaluate("document.querySelector('#detail').textContent"),/Required CI failed[\s\S]*Auto-merge enabled/);
   await evaluate("document.querySelector('#detail').close(); document.querySelector('nav [data-action=show-reviewed]').click()");
+  await until(async()=>settings().preferences.filter==='reviewed');
   await until(()=>statusRow().then(text=>text?.includes('Required CI failed')));
   assert.match(await statusRow(),/Auto-merge enabled/);
   put('pr',statusId,{...get('pr',statusId),requiredCI:{ci:'passed',ciFailures:[]},autoMergeEnabled:false,
