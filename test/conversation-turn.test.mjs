@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {awaitingReply,withConversationTurn} from '../conversation-turn.mjs';
+import {awaitingReply,latestOtherReviewerThread,repliesToReviewer,withConversationTurn} from '../conversation-turn.mjs';
 import {approvalAfterRequest} from '../review-origin.mjs';
 const item=(id,login,body='A substantive comment.',extra={})=>({id,user:{login},body,created_at:`2026-12-01T00:00:${String(id).padStart(2,'0')}Z`,...extra});
 
@@ -30,6 +30,20 @@ test('inline turns are isolated from the PR conversation and unrelated threads',
   inline.push(item(5,'author',undefined,{in_reply_to_id:1}));
   assert.equal(awaitingReply([[],inline,[]],'reviewer',1),false);
   assert.equal(awaitingReply([[],[item(6,'author')],[item(1,'reviewer')]],'reviewer'),true);
+});
+
+test('author replies follow the owner of the discussion and an active third-party thread can take over',()=>{
+  const own=item(1,'reviewer',undefined,{path:'own.py',threadResolved:false});
+  const other=item(3,'other',undefined,{path:'other.py',threadResolved:false,html_url:'https://github.com/org/repo/pull/42#discussion_r3'});
+  const reply=item(4,'author',undefined,{path:'other.py',in_reply_to_id:3,threadAuthor:'other'});
+  const parts=[[],[own,other,reply],[]];
+  assert.equal(repliesToReviewer(reply,parts,'reviewer'),false);
+  assert.equal(repliesToReviewer({...reply,in_reply_to_id:1,threadAuthor:'reviewer'},parts,'reviewer'),true);
+  assert.equal(repliesToReviewer(item(5,'author'),parts,'reviewer'),false);
+  assert.deepEqual(latestOtherReviewerThread(parts,'reviewer','author',own.created_at),
+    {at:other.created_at,reviewer:'other',url:other.html_url});
+  assert.equal(latestOtherReviewerThread(parts,'reviewer','author',reply.created_at),null);
+  assert.equal(latestOtherReviewerThread([[],[own,{...other,threadResolved:true}],[]],'reviewer','author',own.created_at),null);
 });
 
 test('review and CI publication share a per-PR turn lock and release it on failure',async()=>{

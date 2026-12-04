@@ -29,7 +29,7 @@ import { analyzeReviewDayCI, askReviewDayRebase, assignedPRSnapshot, importRevie
 import { pendingReviewDayReport, queueReviewDayReport, reviewDayReportActive, reviewDayWindow, saveReviewDayWindow, updateReviewDayReport } from './review-day-window.mjs';
 import { runBackground } from './background.mjs';
 import { actOnCIIncident, actOnOwnCIIncident, ciIncidentSnapshot, jiraConfigFor, nextRequiredCIScan, pendingCIJira, saveCIJira, scanRequiredCI, updateCIJira } from './ci-incidents.mjs';
-import { autoReviewRequested, manualPriority, manualReviewReason, quotaExempt, reviewPriority, outsideReviewScope } from './review-policy.mjs';
+import { autoReviewRequested, handledAuthorReply, manualPriority, manualReviewReason, otherReviewHold, quotaExempt, reviewPriority, outsideReviewScope } from './review-policy.mjs';
 import { slack, slackStatus, slackConfigured, slackBridgeConfigured, importSlackMentions } from './slack.mjs';
 import { codexModels } from './model-options.mjs';
 import { endpoint,launchTarget,localConfig, mobileServe, port, reviewDayPolicy, runtime, trafficPolicy } from './local-config.mjs';
@@ -180,7 +180,8 @@ function snapshot(deployments,releaseUpdate) {
       if (oversize) return {...pr,phase:'oversize'};
       if (reason) return {...pr,phase:'manualReview',manualReviewReason:reason};
     }
-    return {...pr,automaticFollowup:!oversize && !reason && Boolean(maintainable(pr,login))};
+    return {...pr,otherReview:otherReviewHold(pr),authorReplyHandled:handledAuthorReply(pr,drafts[pr.id]),
+      automaticFollowup:!oversize && !reason && Boolean(maintainable(pr,login))};
   });
   const own = list('own').map(pr=>{
     const phase=pr.paused?'paused':pr.phase!=='closed' && pr.remoteUpdated<activityFloor(pr.repo)?'old':
@@ -219,7 +220,7 @@ function snapshot(deployments,releaseUpdate) {
     automaticQueue:scheduled.filter(x=>!running.has(x.id)).map(x=>x.id),
     deferredQueue:deferred.map(x=>x.id),
     retryingQueue:retrying,
-    quotaExempt:pullRequests.filter(pr=>autoReviewRequested(pr) && quotaExempt(pr)).map(x=>x.id),
+    quotaExempt:pullRequests.filter(pr=>!otherReviewHold(pr) && autoReviewRequested(pr) && quotaExempt(pr)).map(x=>x.id),
     followupPriority:pullRequests.filter(pr=>reviewPriority(pr)===2).map(x=>x.id),
     manualPriority:pullRequests.filter(manualPriority).map(x=>x.id),
     reviewHistory:reviewedRows(pullRequests),

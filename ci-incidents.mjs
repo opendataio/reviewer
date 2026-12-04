@@ -7,7 +7,7 @@ import { checksFor, requiredFailures } from './approval.mjs';
 import { repairTrackedCI, reviewRequiredFailures } from './author.mjs';
 import { get, list, log, put, settings, time, trackingPaused, prTrackingPaused } from './store.mjs';
 import { projectAllowed, projectDays } from './projects.mjs';
-import { trackingTrigger } from './review-policy.mjs';
+import { otherReviewHold,trackingTrigger } from './review-policy.mjs';
 import { repositoryPolicy } from './repository-policy.mjs';
 
 const scans=new Map(),actions=new Set();
@@ -93,7 +93,7 @@ async function context(target,checks) {
 
 function retryAllowed(pr) {
   const config=settings(),tracked=get('pr',pr.id) || (get('prCIPolicy',pr.id)?.checks?.length?knownPR(pr.id):null);
-  return !trackingPaused() && !prTrackingPaused(pr.id) && config.scan && config.reviewMode==='running' && config.mode==='auto' &&
+  return !trackingPaused() && !prTrackingPaused(pr.id) && !otherReviewHold(tracked) && config.scan && config.reviewMode==='running' && config.mode==='auto' &&
     (trackingTrigger(tracked) || get('prCIPolicy',pr.id)?.checks?.length) && currentOpen(tracked) && (tracked.head===pr.head || !get('pr',pr.id) && !get('own',pr.id) && get('prCIPolicy',pr.id)?.checks?.length) && projectAllowed(pr.repo,'review') &&
     !config.ignore.some(login=>login.toLowerCase()===pr.author.toLowerCase());
 }
@@ -144,7 +144,7 @@ export async function nextRequiredCIScan(busy=[]) {
     ...list('prCIPolicy').filter(policy=>policy.checks?.length).flatMap(policy=>{
       try {return [knownPR(policy.id)];} catch {return [];}
     })].map(pr=>[pr.id,pr])).values()]
-    .filter(pr=>pr.head && currentOpen(pr) && !busy.includes(pr.id))
+    .filter(pr=>pr.head && currentOpen(pr) && !otherReviewHold(pr) && !busy.includes(pr.id))
     .map(pr=>{
       const previous=get('ciScan',pr.id);
       const hot=['ERROR','FAILURE'].includes(pr.ciRollup) && (previous?.rollup!==pr.ciRollup || previous?.head!==pr.head);

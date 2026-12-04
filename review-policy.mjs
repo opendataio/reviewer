@@ -76,6 +76,20 @@ export function focusedChange(repo,files) {
 export const manualPriority = pr => Boolean(pr?.urgentReview || (newestTrigger(pr)?.kind==='manual' &&
   newestTrigger(pr).urgent===true && newestTrigger(pr).head===pr.head));
 
+export function otherReviewHold(pr) {
+  const hold=pr?.otherReview;
+  const signal=newestTrigger(pr);
+  const renewed=signal?.kind==='manual' || (['mention','followup','rerequest'].includes(signal?.kind) &&
+    signal.actor?.toLowerCase()===pr?.author?.toLowerCase());
+  return hold && !(renewed && signal.at>hold.at) ? hold : null;
+}
+
+export function handledAuthorReply(pr,draft=get('draft',pr.id)) {
+  const signal=newestTrigger(pr);
+  return signal?.kind==='followup' && Boolean(signal.id) && (pr.handledFollowup===signal.id ||
+    (draft?.trigger===signal.id && ['sent','approved','quiet','resolved','discarded'].includes(draft.state)));
+}
+
 export function githubMentions(text) {
   if (!text) return new Set();
   const source=text.replace(/<!--[^]*?-->/g,' ').replace(/^```[^\n]*\n[^]*?^```.*$/gm,' ')
@@ -96,7 +110,8 @@ export function reviewPriority(pr) {
   if (manualPriority(pr)) return 3;
   const author=pr.author?.toLowerCase();
   const event=reviewRequest(pr);
-  if (author && event?.kind==='followup' && event.actor?.toLowerCase()===author && trackingTrigger(pr)) return 2;
+  if (author && event?.kind==='followup' && event.actor?.toLowerCase()===author && trackingTrigger(pr) &&
+      !handledAuthorReply(pr) && !otherReviewHold(pr)) return 2;
   if (event?.kind==='reviewDaySlack') return 1.5;
   return vipRequest(event) ? 1.75 : 0;
 }

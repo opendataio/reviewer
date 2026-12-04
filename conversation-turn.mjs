@@ -1,8 +1,29 @@
 // A push or CI update does not give the reviewer another conversational turn.
 const visible = item => Boolean(String(item.body || '').replace(/<!--[\s\S]*?-->/g,'').trim());
 const login = item => item.user?.login || item.author?.login;
-const human = item => login(item) && item.user?.type!=='Bot' && item.author?.__typename!=='Bot' && !/\[bot\]$/i.test(login(item));
+const human = item => login(item) && item.user?.type!=='Bot' && item.user?.__typename!=='Bot' &&
+  item.author?.__typename!=='Bot' && !/\[bot\]$/i.test(login(item));
 const same = (a,b) => Boolean(a && b && a.toLowerCase()===b.toLowerCase());
+const at = item => item.submitted_at || item.created_at || '';
+const feedback = item => visible(item) && human(item) && !['PENDING','DISMISSED'].includes(item.state);
+
+export function repliesToReviewer(item,parts,reviewer) {
+  if (item.in_reply_to_id) {
+    const root=parts[1].find(comment=>comment.id===item.in_reply_to_id);
+    return same(item.threadAuthor || login(root || {}),reviewer);
+  }
+  if (item.path) return false;
+  const previous=parts.flat().filter(other=>feedback(other) && at(other)<at(item))
+    .sort((a,b)=>at(a).localeCompare(at(b))).at(-1);
+  return same(login(previous || {}),reviewer);
+}
+
+export function latestOtherReviewerThread(parts,reviewer,author,since) {
+  const root=parts[1].filter(item=>item.threadResolved===false && item.threadOutdated!==true && !item.in_reply_to_id &&
+    feedback(item) && !same(login(item),reviewer) && !same(login(item),author) && at(item)>since)
+    .sort((a,b)=>at(a).localeCompare(at(b))).at(-1);
+  return root ? {at:at(root),reviewer:login(root),url:root.html_url} : null;
+}
 
 export function awaitingReply(parts, reviewer, replyTo=null) {
   const [comments=[],inline=[],reviews=[]]=parts;

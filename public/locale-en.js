@@ -1317,6 +1317,8 @@ export const messages = {
   "ui.open-official-setup-guide": "Open official setup guide ↗",
   "ui.automatically-follow-this-ci": "Automatically follow this CI",
   "ui.automatic-follow-up": "Automatic follow-up",
+  "reviewFollowup.replyHandled": "Author reply · Handled",
+  "reviewFollowup.otherReviewer": "Another reviewer is following up · Waiting for the author to mention you again",
   "ui.pr-number-or-github-comment-link": "PR number or GitHub comment link",
   "ui.category": "Category",
   "shell.local-service": "Local service",

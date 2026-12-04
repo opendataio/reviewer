@@ -209,8 +209,9 @@ const conversationQuery=`query($owner:String!,$name:String!,$number:Int!){
   repository(owner:$owner,name:$name){pullRequest(number:$number){
     comments(last:35){nodes{fullDatabaseId body createdAt updatedAt url author{login}}}
     reviews(last:35){nodes{fullDatabaseId body submittedAt updatedAt url state commit{oid} author{login __typename}}}
-    reviewThreads(last:40){nodes{path comments(last:10){nodes{fullDatabaseId replyTo{fullDatabaseId}
-      body createdAt updatedAt url author{login} line}}}}
+    reviewThreads(last:40){nodes{path isResolved isOutdated root:comments(first:1){nodes{fullDatabaseId body createdAt updatedAt url author{login __typename}}}
+      comments(last:10){nodes{fullDatabaseId replyTo{fullDatabaseId author{login}}
+      body createdAt updatedAt url author{login __typename} line}}}}
   }}
 }`;
 export async function recentConversation(repo, number) {
@@ -222,8 +223,14 @@ export async function recentConversation(repo, number) {
     updated_at:item.updatedAt,html_url:item.url});
   return [
     pr.comments.nodes.map(common),
-    pr.reviewThreads.nodes.flatMap(thread=>thread.comments.nodes.map(item=>({...common(item),path:thread.path,line:item.line,
-      in_reply_to_id:item.replyTo?Number(item.replyTo.fullDatabaseId):null}))),
+    pr.reviewThreads.nodes.flatMap(thread=>{
+      const root=thread.root?.nodes?.[0];
+      const comments=thread.comments.nodes;
+      const items=root && !comments.some(item=>item.fullDatabaseId===root.fullDatabaseId) ? [root,...comments] : comments;
+      return items.map(item=>({...common(item),path:thread.path,line:item.line,threadResolved:thread.isResolved,
+        threadOutdated:thread.isOutdated,threadAuthor:root?.author?.login || item.replyTo?.author?.login,
+        in_reply_to_id:item.replyTo?Number(item.replyTo.fullDatabaseId):null}));
+    }),
     pr.reviews.nodes.map(item=>({...common(item),submitted_at:item.submittedAt,state:item.state,commit_id:item.commit?.oid})),
   ];
 }

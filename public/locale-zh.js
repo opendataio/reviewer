@@ -1317,6 +1317,8 @@ export const messages = {
   "ui.open-official-setup-guide": "打开官方配置说明 ↗",
   "ui.automatically-follow-this-ci": "自动跟进此 CI",
   "ui.automatic-follow-up": "自动跟进",
+  "reviewFollowup.replyHandled": "作者回复 · 已处理",
+  "reviewFollowup.otherReviewer": "另一位审查者在跟进 · 等待作者再次 @你",
   "ui.pr-number-or-github-comment-link": "PR 编号或 GitHub 评论链接",
   "ui.category": "分类",
   "shell.local-service": "本机服务",

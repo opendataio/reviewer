@@ -1,6 +1,6 @@
 import {transientPublicationFailure} from './follow-through.mjs';
 import { canResumeCI, waitingForCI } from './ci-review.mjs';
-import { awaitingReply, withConversationTurn } from './conversation-turn.mjs';
+import { awaitingReply, latestOtherReviewerThread, repliesToReviewer, withConversationTurn } from './conversation-turn.mjs';
 import { execFile,jobSignal,requestSiblingJob } from './job-context.mjs';
 import { createHash } from 'node:crypto';
 import { gh, viewer, search, pull, pullPollingBatch, pullFiles, pullReviews, conversation, recentConversation, reviewThreadsFor, resolveReviewThread,
@@ -12,8 +12,9 @@ import { ciPlan, fullLabelFor } from './author-policy.mjs';
 import { approvalAfterRequest, automatedReviewIds, dismissedApprovalIds, publicReviewText, reviewMarkers, reviewOrigin } from './review-origin.mjs';
 import { approveWaitingWorkflows } from './review-workflows.mjs';
 import { model, reviewModelInfo } from './model.mjs';
-import { autoReviewRequested, newestTrigger, reviewRequest, trackingTrigger, manualPriority, manualQuotaRequired, holdOverQuotaMention, githubMentions, mentionsMe,
-  compareReviewPriority, reviewPriority, claim, quota, quotaExempt, quotaPartition, changedLines, outsideReviewScope, bypassReviewSize, vipRequest, focusedChange, reviewScopedDiff } from './review-policy.mjs';
+import { autoReviewRequested, newestTrigger, reviewRequest, trackingTrigger, manualPriority, manualQuotaRequired, holdOverQuotaMention, githubMentions,
+  compareReviewPriority, reviewPriority, claim, quota, quotaExempt, quotaPartition, changedLines, outsideReviewScope, bypassReviewSize, vipRequest, focusedChange, reviewScopedDiff,
+  handledAuthorReply, otherReviewHold } from './review-policy.mjs';
 import { repositoryPolicy } from './repository-policy.mjs';
 import { localConfig, runtime } from './local-config.mjs';
 export { newestTrigger, trackingTrigger, quota };
@@ -174,6 +175,7 @@ export const activeReviews=()=>[...runningReviews.values()];
 let pollRunning = false;
 let pollRequested = false;
 const mentionScanVersion = 2;
+const conversationVersion = 1;
 const groupedMentionWindow = (runtime.groupMentionReviewDays ?? 7)*86400000;
 
 export function trigger(target, event) {
@@ -411,42 +413,38 @@ async function refresh(target, notices = [], discover = false, metadata) {
   const freshRequest=requestId && !get('event',requestId) && same(request.actor?.login,author);
   const needsGroupedBackfill=!trackingTrigger(source) && seen?.version!==mentionScanVersion &&
     Date.parse(data.updated_at)>=Date.now()-groupedMentionWindow;
-  if (!source?.approved && !freshRequest && !notices.length && !needsGroupedBackfill && seen?.remoteUpdated===data.updated_at && seen?.head===data.head.sha && seen?.decision===data.decision &&
+  if (!source?.approved && !freshRequest && !notices.length && !needsGroupedBackfill && seen?.conversationVersion===conversationVersion &&
+      seen.remoteUpdated===data.updated_at && seen.head===data.head.sha && seen.decision===data.decision &&
       (!trackingTrigger(source) || (source.checked && source.lastSignal===newestTrigger(source)?.id))) return;
   const parts = await recentConversation(target.repo, target.number);
   if (old()?.paused || !allowed(target.repo) || blocked(author)) return;
   if (holdDismissedApproval(key,parts[2],status.login)) {
     put('pr',key,{...old(),...info,phase:'approvalDismissed',approved:false,checked:time(),remoteUpdated:data.updated_at});
-    put('mentionScan',key,{version:mentionScanVersion,remoteUpdated:data.updated_at,head:data.head.sha,decision:data.decision});
+    put('mentionScan',key,{version:mentionScanVersion,conversationVersion,remoteUpdated:data.updated_at,head:data.head.sha,decision:data.decision});
     for (const notice of notices) put('notice',notice.id,{updated_at:notice.updated_at});
     return;
   }
   const floor=activityFloor(target.repo);
   const ownDraft=get('draft',key);
   const mine=allItems(parts).filter(item=>same(item.user?.login,status.login) && !item.body?.includes('<!-- local-reviewer-clean:'));
-  const reviewerFeedback=mine.filter(item=>!['PENDING','DISMISSED'].includes(item.state) &&
-    item.body?.replace(/<!--[^]*?-->/g,'').trim());
-  const priorFeedback=reviewerFeedback.at(-1);
   const priorReview=mine.filter(item=>item.submitted_at && !['PENDING','DISMISSED'].includes(item.state)).at(-1);
-  const leftReview=priorReview || reviewerFeedback.some(item=>item.path) || ['sent','approved'].includes(ownDraft?.state);
   const previousSignal=source?.triggers.find(event=>event.id===ownDraft?.trigger);
+  const latestPublic=mine.at(-1);
+  const completedDraft=['sent','approved','quiet','resolved','discarded'].includes(ownDraft?.state);
+  const respondedAt=[latestPublic?.submitted_at || latestPublic?.created_at,completedDraft && ownDraft.sentAt,completedDraft && ownDraft.at]
+    .filter(Boolean).sort().at(-1) || '';
   const followups=autoReviewRequested(source) ? allItems([parts[0],parts[1]]).filter(item=>{
     if (!same(item.user?.login,author) || !item.created_at || item.created_at<floor ||
-        item.created_at<=(previousSignal?.at || '') || get('event',key+':followup:'+item.id)) return false;
-    if (item.in_reply_to_id) {
-      return reviewerFeedback.some(review=>review.path && (review.in_reply_to_id || review.id)===item.in_reply_to_id &&
-        review.created_at<item.created_at);
-    }
-    if (item.path) return false;
-    if (leftReview && priorFeedback && (priorFeedback.submitted_at || priorFeedback.created_at)<item.created_at) return true;
-    return mentionsMe(item.body,status.login) &&
-      ((priorReview && priorReview.submitted_at<item.created_at) || (ownDraft?.at && ownDraft.at<item.created_at));
+        item.created_at<=respondedAt || item.created_at<=(previousSignal?.at || '') ||
+        get('event',key+':followup:'+item.id)) return false;
+    return repliesToReviewer(item,parts,status.login);
   }) : [];
   const replyIds=new Set(followups.map(item=>item.id));
   const candidates=allItems(parts).flatMap(item=>{
     const at=item.updated_at || item.submitted_at || item.created_at;
     const mentions=githubMentions(item.body);
     if (!at || at<floor || !item.user?.login || same(item.user.login,status.login) ||
+        (trackingTrigger(source) && same(item.user.login,author) && at<=respondedAt) ||
         replyIds.has(item.id) || get('event',key+':followup:'+item.id) || !mentions.has(status.login.toLowerCase())) return [];
     return [{ id:key+':mention:'+item.id+':'+at, label:'GitHub @你', kind:'mention',verified:true,
       actor:item.user.login, text:item.body.slice(0,1500), at,solo:mentions.size===1,
@@ -467,7 +465,7 @@ async function refresh(target, notices = [], discover = false, metadata) {
   for (const event of candidates.sort((a,b)=>a.at.localeCompare(b.at))) {
     if (event.at>manualAt) trigger(target,event);
   }
-  put('mentionScan',key,{version:mentionScanVersion,remoteUpdated:data.updated_at,head:data.head.sha,decision:data.decision});
+  put('mentionScan',key,{version:mentionScanVersion,conversationVersion,remoteUpdated:data.updated_at,head:data.head.sha,decision:data.decision});
   for (const notice of notices) put('notice',notice.id,{updated_at:notice.updated_at});
   const pr = old();
   if (!trackingTrigger(pr) || pr.paused) return;
@@ -488,9 +486,16 @@ async function refresh(target, notices = [], discover = false, metadata) {
   const authorWaiting = versionReviews.length || (ownDraft?.state === 'sent' && ownDraft.head === info.head);
   const next = old();
   const signal = newestTrigger(next);
+  const handledFollowup=signal?.kind==='followup' && signal.at<=respondedAt ? signal.id : null;
+  const handled=handledAuthorReply({...next,handledFollowup},ownDraft);
+  const otherReview=(priorReview && latestOtherReviewerThread(parts,status.login,author,
+    [priorReview.submitted_at,signal?.at || ''].sort().at(-1))) || next.otherReview || null;
+  const onHold=otherReviewHold({...next,otherReview});
+  const renewedByAuthor=otherReview && !onHold && signal?.kind==='mention' && same(signal.actor,author);
   const newSignal = signal !== anchor || (['manual', 'mention', 'slack', 'followup','rerequest','reviewDaySlack'].includes(signal?.kind) && signal.at > lastAt);
   const liveDraft = ownDraft?.head === info.head && ownDraft.trigger === signal?.id;
-  const followupPending=(['manual','followup','rerequest','reviewDaySlack'].includes(signal?.kind) || signal?.releasedGroupedMention || manualPriority(next) || vipRequest(signal)) &&
+  const followupPending=(['manual','rerequest','reviewDaySlack'].includes(signal?.kind) || (signal?.kind==='followup' && !handled) || renewedByAuthor ||
+    signal?.releasedGroupedMention || manualPriority(next) || vipRequest(signal)) &&
     (!liveDraft || ['draft','sending','uncertain'].includes(ownDraft.state));
   const approved=versionReviews.findLast(item=>['APPROVED','CHANGES_REQUESTED'].includes(item.state))?.state==='APPROVED' || (data.decision==='APPROVED' &&
     parts[2].some(review=>review.state==='APPROVED' && review.commit_id===info.head));
@@ -507,8 +512,9 @@ async function refresh(target, notices = [], discover = false, metadata) {
     Object.assign(info,measurement.size);
   }
   if (trackingPaused() || old()?.paused) return;
-  put('pr', key, { ...old(), ...info, phase, checked: time(), remoteUpdated: data.updated_at, approved, actorConfig:JSON.stringify(settings().allowedActors), lastSignal: signal?.id });
-  if (phase==='queued' && followupPending && autoReviewRequested(next)) advanceReviewQueue();
+  put('pr', key, { ...old(), ...info, phase, checked: time(), remoteUpdated: data.updated_at, approved, handledFollowup,otherReview,
+    actorConfig:JSON.stringify(settings().allowedActors), lastSignal: signal?.id });
+  if (!onHold && phase==='queued' && followupPending && autoReviewRequested(next)) advanceReviewQueue();
 }
 
 function advanceReviewQueue() {
@@ -620,7 +626,7 @@ export const eligibleThread=(thread,login,reviewIds)=>Boolean(login && thread &&
   thread.comments.totalCount===thread.comments.nodes.length &&
   thread.comments.nodes.every(item=>publicReviewText(item.body).length<=1500 &&
     reviewOrigin(item,login,reviewIds)!=='account-unmarked'));
-export const maintainable = (pr,login=status.login) => trackingTrigger(pr) && !pr.paused && !pr.approvalDismissed && !blocked(pr.author) && allowed(pr.repo) && inRange(pr) &&
+export const maintainable = (pr,login=status.login) => trackingTrigger(pr) && !pr.paused && !pr.approvalDismissed && !otherReviewHold(pr) && !blocked(pr.author) && allowed(pr.repo) && inRange(pr) &&
   (!pr.private || settings().private) && !['closed','merged','own','draftPR','ignored','private','old'].includes(pr.phase) &&
   autoReviewRequested(pr) && !same(pr.author, login);
 const processable = pr => maintainable(pr) && pr.phase!=='approved';
