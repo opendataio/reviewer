@@ -173,8 +173,10 @@ function snapshot(deployments,releaseUpdate) {
     if (['merged','closed'].includes(pr.phase)) return pr;
     if (!inRange(pr)) return {...pr,phase:'old'};
     if (actorIgnored(newestTrigger(pr))) return {...pr,phase:'filtered'};
-    if (['checking','queued','ready','reviewer'].includes(pr.phase) && (!autoReviewRequested(pr) || manualQuotaRequired(pr))) return {...pr,phase:'manualReview'};
-    if (['queued','ready'].includes(pr.phase) && outsideReviewScope(pr,config.autoReviewMaxLines)) return {...pr,phase:'oversize'};
+    if (['checking','queued','ready','reviewer'].includes(pr.phase)) {
+      if (outsideReviewScope(pr,config.autoReviewMaxLines)) return {...pr,phase:'oversize'};
+      if (!autoReviewRequested(pr) || manualQuotaRequired(pr)) return {...pr,phase:'manualReview'};
+    }
     return pr;
   });
   const own = list('own').map(pr=>{

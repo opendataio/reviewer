@@ -1066,6 +1066,18 @@ assert.deepEqual(writes(),['workflow','thread']);
   REVIEWER_CODEX_BIN:modelFixture,FIXTURE_MAINTENANCE_WRITES:maintenanceWrites},encoding:'utf8',timeout:12000});
 assert.equal(maintenanceFixture.status,0,maintenanceFixture.stderr || String(maintenanceFixture.error));
 checks.push('automatic maintenance protects human feedback, honors dismissed approvals, and allows manual review of the latest head');
+// Use persisted grouped mentions to check the ordering of queue badges.
+const queueSizeLimit=store.settings().autoReviewMaxLines;
+const groupedQueueRows=[
+  {number:991,changedLines:queueSizeLimit+1,phase:'oversize'},
+  {number:992,changedLines:queueSizeLimit,phase:'manualReview'},
+];
+for (const {number,changedLines} of groupedQueueRows) {
+  const id=repo+'#'+number,at=new Date().toISOString();
+  const event={id:id+':mention',kind:'mention',verified:true,solo:false,actor:'stranger',at};
+  store.put('pr',id,{id,repo,number,author:'example',phase:'queued',remoteUpdated:at,
+    updated:at,changedLines,intake:event,triggers:[event]});
+}
 const child=spawn(process.execPath,[join(root,'server.mjs')],{stdio:'ignore',env:{
  PATH:temporary+':'+process.env.PATH, HOME:process.env.HOME,REVIEWER_STATE:temporary,REVIEWER_MODEL_DIR:temporary,
  REVIEWER_CODEX_BIN:modelFixture,
@@ -1092,6 +1104,11 @@ try {
   assert.equal(result.workspaceTitle.en,'Fixture workspace');
   assert.equal(result.config.codexModel,defaults.codexModel);
   assert.ok(Array.isArray(result.automaticQueue));
+  for (const {number,phase} of groupedQueueRows) {
+    const id=repo+'#'+number;
+    assert.equal(result.pullRequests.find(row=>row.id===id)?.phase,phase);
+    assert.ok(!result.automaticQueue.includes(id));
+  }
   assert.ok(Array.isArray(result.own));
   const post=(action,data)=>fetch(base+'/api/'+action,{method:'POST',
     headers:{'content-type':'application/json','x-reviewer-token':result.nonce},body:JSON.stringify(data)});
