@@ -84,6 +84,7 @@ else process.exit(1);
       assert.equal(evolutionFailure('evolutionValidationNodeUnavailable'),'environment');
       const sandboxError="sandbox-exec: execvp() of '/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node' failed: Operation not permitted";
       assert.equal(evolutionFailure(sandboxError),'environment');
+      assert.equal(evolutionFailure('xcrun: error: unable to load libxcrun (file system sandbox blocked open())'),'environment');
       assert.equal(evolutionFailure('evolutionEditScope'),'validation');
       assert.equal(troubleshootingInterval,30*60000);
       put('evolutionPlan',plan,{...get('evolutionPlan',plan),status:'failed',uncertain:true,approved:false});

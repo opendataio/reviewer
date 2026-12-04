@@ -88,7 +88,8 @@ export async function validateEvolution(directory) {
   const home=join(directory,'.git','reviewer-test');
   await mkdir(home,{recursive:true});
   const readable=['/System','/usr','/bin','/sbin','/private/etc','/opt/homebrew',
-    '/Library/Apple','/Library/Developer','/Applications/Google Chrome.app',directory];
+    '/Library/Apple','/Library/Developer','/Applications/Xcode.app/Contents/Developer',
+    '/Applications/Google Chrome.app',directory];
   const subpaths=readable.map(path=>`(subpath ${JSON.stringify(path)})`).join(' ');
   const profile=`(version 1) (deny default)
     (allow file-read* file-map-executable ${subpaths} (subpath "/dev") (literal "/"))
@@ -344,7 +345,8 @@ export function evolutionFailure(error) {
   if (['evolutionMainMoved','evolutionPRSnapshotUnavailable'].includes(text)) return 'network';
   if (/Could not resolve host|Could not resolve proxy|Failed to connect|SSL_ERROR_SYSCALL|Connection (?:reset|timed out)|ECONNRESET|ETIMEDOUT|EAI_AGAIN|HTTP (?:429|50[0234])|GitHub (?:429|50[0234]|请求失败|超时|暂时限制请求频率|REST 配额)|non-fast-forward|\((?:fetch first|stale info)\)/i.test(text)) return 'network';
   if (['evolutionValidationNodeUnavailable','evolutionIsolatedTestUnavailable'].includes(text) ||
-      /sandbox-exec: execvp\(\).*failed: Operation not permitted/.test(text)) return 'environment';
+      /sandbox-exec: execvp\(\).*failed: Operation not permitted/.test(text) ||
+      /xcrun: error:.*file system sandbox blocked open/.test(text)) return 'environment';
   if (/test\/browser\.mjs[\s\S]*Timed out waiting for fixture/.test(text)) return 'fixture';
   if (text==='evolutionEditStale') return 'staleEdit';
   return 'validation';
