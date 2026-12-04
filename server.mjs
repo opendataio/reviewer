@@ -184,6 +184,12 @@ function snapshot(deployments,releaseUpdate) {
       automaticFollowup:!oversize && !reason && Boolean(maintainable(pr,login))};
   });
   const own = list('own').map(pr=>{
+    if (pr.phase==='closed' && !pr.paused) {
+      const {workspace,gitWorkspace,candidate,pendingPublish,...history}=pr;
+      return {...history,phase:pr.merged?'merged':'closed',behind:false,conflict:false,merge:undefined,
+        checks:[],checksPending:false,full:null,feedback:[],ciDiagnosis:null,conflictFiles:[],labelPlan:null,
+        error:'',lastAction:null};
+    }
     const phase=pr.paused?'paused':pr.phase!=='closed' && pr.remoteUpdated<activityFloor(pr.repo)?'old':
       !projectAllowed(pr.repo,'author')?'disabled':pr.phase;
     const mode=config.authorEnabled?config.authorMode:'observe';

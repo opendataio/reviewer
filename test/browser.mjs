@@ -350,6 +350,9 @@ lines.on('line',line=>{
   put('own',repo+'#7',{...own,id:repo+'#7',number:7,title:'Needs CI access',ciScopeKnown:false});
   put('own',repo+'#8',{...own,id:repo+'#8',number:8,title:'Git transfer interrupted',phase:'error',
     error:'Command failed: git -c core.hooksPath=/dev/null fetch --no-tags https://github.com/example/project.git refs/heads/dev'});
+  const terminal={...own,phase:'closed',checksPending:true,behind:true,error:'Expired maintenance error'};
+  put('own',repo+'#9',{...terminal,id:repo+'#9',number:9,title:'Merged example',merged:true});
+  put('own',repo+'#10',{...terminal,id:repo+'#10',number:10,title:'Closed example',merged:false});
   await evaluate('fixtureRefresh()');
   await evaluate("document.querySelector('[data-tab=author]').click()");
   const authorRows=()=>evaluate("Array.from(document.querySelectorAll('tr[data-pr-search]'), row=>row.textContent)");
@@ -368,6 +371,24 @@ lines.on('line',line=>{
   })()`);
   assert.equal((await authorRows()).length,1);
   assert.match((await authorRows())[0],/Could not verify required CI checks/);
+  await evaluate(`(() => {
+    const field=document.querySelector('#own-filter');
+    field.value='history';
+    field.dispatchEvent(new Event('change',{bubbles:true}));
+  })()`);
+  const terminalRows=await authorRows();
+  assert.ok(terminalRows.some(row=>/Merged example[\s\S]*Merged/.test(row)));
+  assert.ok(terminalRows.some(row=>/Closed example[\s\S]*Closed/.test(row)));
+  assert.ok(terminalRows.every(row=>!/Waiting for CI|Conflicts|Behind base/.test(row)));
+  await evaluate(`document.querySelector('[data-action=own-detail][data-id="example/project#9"]').click()`);
+  assert.equal(await evaluate("document.querySelector('#detail .drawer-title .chip').textContent"),'Merged');
+  assert.doesNotMatch(await evaluate("document.querySelector('#detail').textContent"),/Expired maintenance error|Review now|Pause maintenance/);
+  await evaluate("document.querySelector('#detail').close()");
+  await evaluate(`(() => {
+    const field=document.querySelector('#own-filter');
+    field.value='needs';
+    field.dispatchEvent(new Event('change',{bubbles:true}));
+  })()`);
   const humanUrl='https://github.com/example/project/pull/1#issuecomment-1';
   put('humanComment',humanUrl,{id:humanUrl,url:humanUrl,at});
   await evaluate('fixtureRefresh()');

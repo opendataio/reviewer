@@ -1493,9 +1493,10 @@ const ciAction={repair:uiCopy("ui.fix-this-pr"),hold:uiCopy("ui.keep-watching"),
 const ciFixState={notReproduced:uiCopy("ui.same-error-did-not-reproduce-locally"),noSafeFix:uiCopy("ui.no-verified-small-fix-yet"),publishUnconfirmed:uiCopy("ui.separate-pr-publication-unconfirmed")};
 function authorPage() {
   const auth=state.authorStatus;
-  const all=state.own.filter(x=>matchesProject(x) && !['old','closed','disabled'].includes(x.phase));
+  const history=['old','closed','merged','disabled'];
+  const all=state.own.filter(x=>matchesProject(x) && !history.includes(x.phase));
   const filters={all:uiCopy("ui.all"),needs:uiCopy("ui.needs-attention"),failedCI:uiCopy("ui.failed-checks"),conflict:uiCopy("ui.conflicts"),prepared:uiCopy("ui.candidate-verified"),paused:uiCopy("ui.paused"),history:uiCopy("ui.closed-or-outside-window")};
-  const result=ownFilter==='history'?state.own.filter(x=>matchesProject(x) && ['old','closed','disabled'].includes(x.phase)):
+  const result=ownFilter==='history'?state.own.filter(x=>matchesProject(x) && history.includes(x.phase)):
     all.filter(x=>ownFilter==='all' || (ownFilter==='needs'?authorNeedsAttention(x):x.phase===ownFilter) ||
       (ownFilter==='failedCI' && x.checks?.length) || (ownFilter==='conflict' && authorConflict(x)));
   result.sort((a,b)=>dateOrder(a.remoteUpdated,b.remoteUpdated));
@@ -1503,7 +1504,7 @@ function authorPage() {
     ci:pr=>pr.checks?.length?3:pr.full?.state==='failed'?3:pr.checksPending?2:pr.full?.state==='passed'?1:0,
     merge:pr=>authorConflict(pr)?2:pr.behind?1:0,updated:pr=>pr.remoteUpdated});
   const rows=result.map(pr=>`<tr ${searchAttributes(pr,{author:state.status.login,
-    githubState:pr.phase==='closed'?'closed':'open',phase:pr.attention?'needs':pr.phase==='needs'?'queued':pr.phase,source:'github',conflict:authorConflict(pr),
+    githubState:['closed','merged'].includes(pr.phase)?pr.phase:'open',phase:pr.attention?'needs':pr.phase==='needs'?'queued':pr.phase,source:'github',conflict:authorConflict(pr),
     merge:authorConflict(pr)?'conflicting':pr.mergeable==='MERGEABLE'?'clear':undefined,
     ci:pr.checks?.length?'failed':pr.checksPending?'pending':undefined})}>
     <td><button class="link-button pr-title" data-action="own-detail" data-id="${escape(pr.id)}">${escape(pr.title)}</button>
@@ -1512,7 +1513,7 @@ function authorPage() {
     ${escape(pr.full?fullStatus[pr.full.state]:pr.checksPending?uiCopy("ui.waiting-for-ci"):pr.checks?.length?'':'—')}</td>
     <td>${authorConflict(pr)?`<span class="chip error">${uiCopy("ui.conflicts")}</span>`:pr.behind?uiCopy("ui.behind-base"):'—'}</td>
     <td>${when(pr.remoteUpdated)}</td><td><div class="row-actions">${action(uiCopy("ui.details"),'own-detail',pr.id,'ghost')}${!pr.paused && !['old','closed','merged','draftPR'].includes(pr.phase)?action('Review now','own-review',pr.id,'ghost'):''}
-    ${['old','closed'].includes(pr.phase)?'':action(pr.paused?uiCopy("ui.resume"):uiCopy("ui.pause"),'own-pause',pr.id)}</div></td></tr>`).join('');
+    ${['old','closed','merged'].includes(pr.phase)?'':action(pr.paused?uiCopy("ui.resume"):uiCopy("ui.pause"),'own-pause',pr.id)}</div></td></tr>`).join('');
   const mode={observe:uiCopy("ui.observe-mode"),labels:uiCopy("ui.auto-label"),auto:uiCopy("ui.automatic-maintenance")}[state.config.authorMode];
   return hero(uiCopy("ui.my-prs"),`${mode} · ${all.length} ${uiCopy("ui.pr")} ${all.filter(authorNeedsAttention).length} ${uiCopy("ui.label-2")} ${state.config.days} ${uiCopy("ui.label-3")}`,action(uiCopy("ui.sync-my-prs"),'own-sync','','primary')) +
     (auth.error?`<div class="notice">${escape(auth.error)}</div>`:'') +
@@ -1528,7 +1529,8 @@ function authorDetail(key) {
   const published=drawer.open && drawer.dataset.own===key ? drawer.querySelector('[data-pr-reviewer-comments]') : null;
   const plan=pr.labelPlan || {add:[],remove:[]};
   const candidate=pr.candidate;
-  const active=!['paused','old','closed','private','protected','disabled'].includes(pr.phase);
+  const terminal=['closed','merged'].includes(pr.phase);
+  const active=!terminal && !['paused','old','private','protected','disabled'].includes(pr.phase);
   const list=(heading,items)=>items.length ? `<div><h3>${heading}</h3><ul class="details-list">${items.map(x=>`<li>${x}</li>`).join('')}</ul></div>`:'';
   const external=(url,text)=>github(url)?`<a href="${github(url)}" target="_blank" rel="noreferrer">${escape(text)} ↗</a>`:escape(text);
   const checkItem=check=>{
@@ -1549,7 +1551,7 @@ function authorDetail(key) {
       ${witnesses.join(' · ')} ${fix?`<a href="${fix}" target="_blank" rel="noreferrer">${uiCopy("ui.separate-fix-pr")}</a>`:ciFixState[finding.fixState] || ''}</div>`:'');
   };
   openDrawer(pr.title,external(pr.url,label(pr)),`
-    <div class="actions">${active?action('Review now','own-review',key,'primary'):''}${action(pr.paused?uiCopy("ui.resume-maintenance"):uiCopy("ui.pause-maintenance"),'own-pause',key)}
+    <div class="actions">${active?action('Review now','own-review',key,'primary'):''}${terminal?'':action(pr.paused?uiCopy("ui.resume-maintenance"):uiCopy("ui.pause-maintenance"),'own-pause',key)}
     ${active && pr.canPush ? action(uiCopy("ui.prepare-rebase"),'own-rebase',key)+action(uiCopy("ui.prepare-fix"),'own-repair',key) : ''}
     ${active && (plan.add.length || plan.remove.length)?action(uiCopy("ui.apply-labels"),'own-labels',key):''}
     ${active && candidate?.head && candidate.source===pr.head && candidate.base===pr.baseSha && !['failed','baseline'].includes(candidate.validation?.testStatus)? action(uiCopy("ui.publish-candidate"),'own-publish',key,'primary'):''}</div>

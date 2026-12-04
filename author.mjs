@@ -144,15 +144,21 @@ async function inspect(target, data, force = false) {
   const id = authorKey(target);
   const previous = get('own',id);
   if (trackingPaused() || previous?.paused || !projectAllowed(target.repo,'author')) return;
-  if (!data || data.state!=='open') {
-    if (previous) set(id,{phase:'closed',approved:data?.decision==='APPROVED' || previous.approved});
+  if (!data) {
+    if (previous?.phase==='closed') set(id,{terminalChecked:time()});
+    return;
+  }
+  if (data.state==='closed') {
+    if (previous) set(id,{phase:'closed',merged:data.merged===true,terminalChecked:time(),
+      head:data.head.sha,remoteUpdated:data.updated_at,decision:data.decision,
+      approved:data.decision==='APPROVED',canPush:false});
     return;
   }
   if (!same(data.user.login,status.login)) return;
   const repo = data.base.repo.full_name;
   const fields = { id, repo, number:target.number, url:data.html_url, title:data.title, private:data.base.repo.private,
     head:data.head.sha, headRef:data.head.ref, headRepo:data.head.repo?.nameWithOwner, baseRef:data.baseRef,baseSha:data.baseTip,
-    draft:data.draft, decision:data.decision, merge:data.merge, mergeable:data.mergeable, conflict:hasConflict(data), remoteUpdated:data.updated_at,
+    draft:data.draft, merged:false, terminalChecked:null, decision:data.decision, merge:data.merge, mergeable:data.mergeable, conflict:hasConflict(data), remoteUpdated:data.updated_at,
     protectedIntent:protectedAuthorTitle(data.title,authorFollowupPolicy(repo)),ciRollup:data.ciRollup,updated:time() };
   if (fields.remoteUpdated < activityFloor(repo) || (fields.private && !settings().private)) {
     if (previous) set(id,{...fields,phase:fields.private && !settings().private?'private':'old'});
@@ -237,8 +243,12 @@ export async function pollAuthor(force = false) {
   try {
     if (!status.login) status.login=(await viewer()).login;
     const discovered = await search(`is:open ${repoQuery(projectRepos('author'))} author:${status.login} updated:>=${new Date(Date.now()-discoveryDays('author')*86400000).toISOString().slice(0,10)}`,100);
-    const unique = new Map(list('own').filter(pr=>!pr.paused && pr.phase!=='closed' && projectAllowed(pr.repo,'author')).map(pr=>[pr.id,pr]));
+    const tracked=list('own').filter(pr=>!pr.paused && projectAllowed(pr.repo,'author'));
+    const unique=new Map(tracked.filter(pr=>pr.phase!=='closed').map(pr=>[pr.id,pr]));
     for (const target of discovered) unique.set(authorKey(target),target);
+    const legacy=tracked.filter(pr=>pr.phase==='closed' && pr.merged===undefined && (!pr.private || settings().private) &&
+      (!pr.terminalChecked || Date.now()-Date.parse(pr.terminalChecked)>=86400000)).slice(0,15);
+    for (const pr of legacy) if (!unique.has(pr.id)) unique.set(pr.id,pr);
     authorStatus.error='';
     for (const group of Map.groupBy(unique.values(),item=>item.repo.toLowerCase()).values()) {
       for (let offset=0;offset<group.length;offset+=15) {
@@ -250,7 +260,8 @@ export async function pollAuthor(force = false) {
           catch(error) {
             if (jobSignal()?.aborted) return;
             const id=authorKey(target);
-            if (get('own',id)) set(id,{phase:'error',error:error.message});
+            const row=get('own',id);
+            if (row && row.phase!=='closed') set(id,{phase:'error',error:error.message});
             authorStatus.error=target.repo+'#'+target.number+' · '+error.message;
           }
         }));

@@ -27,6 +27,8 @@ Before publishing a state change or a review request, the worker checks authoriz
 
 The policy chooses behavior. The worker owns exact-head checks, candidate validation, safe push and permission checks. Review intake, CI classification and other PR workflows have their own existing policies and can adopt this approach independently.
 
+My PRs history distinguishes merged PRs from PRs closed without merging. Terminal rows show the last GitHub head and activity date. Previous maintenance blockers and actions stay out of the terminal view. The worker checks up to 15 historical records without a confirmed terminal result per author scan.
+
 ## Review queue and automatic follow-up
 
 The tracked list includes PRs admitted into the review queue. The Automatic follow-up filter shows PRs that pass the worker's maintenance eligibility, configured diff scope and request admission rules. It includes eligible PRs waiting for CI or an author response, and excludes individually paused PRs and requests held for manual review. The Automatic review queue remains the list of scheduled review jobs. Global pause controls execution while preserving each PR's eligibility.
