@@ -25,6 +25,14 @@ export function manualQuotaRequired(pr) {
   const request=ordinaryGitHubMention(pr);
   return Boolean(request?.id && get('reviewQuotaHold',pr.id)?.requestId===request.id);
 }
+export function manualReviewReason(pr) {
+  if (manualQuotaRequired(pr)) return 'quota';
+  if (autoReviewRequested(pr)) return null;
+  const request=initiatingRequest(pr);
+  if (request?.kind==='mention' && request.verified===true && request.solo===false) return 'groupMention';
+  if (request?.kind==='slack' && request.explicit===true) return 'slack';
+  return 'noAutomaticRequest';
+}
 export function holdOverQuotaMention(pr, entry=quota()) {
   const request=ordinaryGitHubMention(pr);
   if (!request?.id || fitsQuota(pr,entry) || manualQuotaRequired(pr)) return;

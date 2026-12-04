@@ -10,7 +10,15 @@ const phases = {checking:uiCopy("ui.loading"),queued:uiCopy("ui.needs-my-review"
   approved:uiCopy("ui.approved"),approvalDismissed:uiCopy("ui.approval-dismissed-awaiting-review"),merged:uiCopy("ui.merged"),paused:uiCopy("ui.paused"),ignored:uiCopy("ui.ignored"),closed:uiCopy("ui.closed"),draftPR:'Draft PR',private:uiCopy("ui.private-repository"),own:uiCopy("ui.own-pr"),
   old:uiCopy("ui.outside-activity-window"),disabled:uiCopy("ui.project-disabled"),filtered:uiCopy("ui.requester-filtered"),needs:uiCopy("ui.needs-attention"),prepared:uiCopy("ui.candidate-verified"),running:uiCopy("ui.waiting-for-ci"),watching:uiCopy("ui.watching"),
   labels:uiCopy("ui.labels-suggested"),working:uiCopy("ui.in-progress"),reviewing:uiCopy("ui.reviewing"),publishing:uiCopy("ui.publishing"),error:uiCopy("ui.needs-investigation"),protected:uiCopy("ui.special-purpose-validation"),oversize:uiCopy("ui.outside-automatic-review-scope")};
-const filters = {all:uiCopy("ui.all"),automatic:uiCopy("ui.automatic-review-queue"),quotaFree:uiCopy("ui.requests-without-quota-limit"),reviewed:uiCopy("ui.reviewed-prs"),running:uiCopy("ui.in-progress-2"),deferred:uiCopy("ui.waiting-for-daily-quota"),retrying:uiCopy("ui.waiting-to-retry"),oversize:uiCopy("ui.outside-automatic-review-scope"),manualReview:uiCopy("ui.needs-manual-review"),review:uiCopy("ui.needs-my-review"),author:uiCopy("ui.waiting-for-author"),paused:uiCopy("ui.paused"),complete:uiCopy("ui.other")};
+const filters = {all:uiCopy("ui.all"),automaticFollowup:uiCopy("ui.automatic-follow-up"),automatic:uiCopy("ui.automatic-review-queue"),quotaFree:uiCopy("ui.requests-without-quota-limit"),reviewed:uiCopy("ui.reviewed-prs"),running:uiCopy("ui.in-progress-2"),deferred:uiCopy("ui.waiting-for-daily-quota"),retrying:uiCopy("ui.waiting-to-retry"),oversize:uiCopy("ui.outside-automatic-review-scope"),manualReview:uiCopy("ui.needs-manual-review"),review:uiCopy("ui.needs-my-review"),author:uiCopy("ui.waiting-for-author"),paused:uiCopy("ui.paused"),complete:uiCopy("ui.other")};
+const manualReviewReasons = {
+  groupMention:'ui.manual-review-group-mention',slack:'ui.manual-review-slack',
+  quota:'ui.manual-review-quota',noAutomaticRequest:'ui.manual-review-no-automatic-request',
+};
+function manualReviewExplanation(pr) {
+  const key=manualReviewReasons[pr.manualReviewReason];
+  return key ? `<div class="pr-meta manual-review-reason">${uiCopy(key)}</div>` : '';
+}
 let savedPrefs={};
 try { savedPrefs=JSON.parse(localStorage.getItem('reviewer-preferences') || '{}') || {}; } catch {}
 let active=Object.hasOwn(navNames,savedPrefs.view)?savedPrefs.view:'queue';
@@ -492,7 +500,7 @@ function queue() {
   if (filter==='reviewed') return reviewHistory();
   const prs=state.pullRequests.filter(matchesProject);
   const tracked = prs.filter(pr => !['closed','merged','ignored','own','filtered','old'].includes(pr.phase)).length;
-  const counts = {all:tracked,review:prs.filter(pr => bucket(pr) === 'review').length,
+  const counts = {all:tracked,automaticFollowup:prs.filter(pr=>pr.automaticFollowup).length,review:prs.filter(pr => bucket(pr) === 'review').length,
     author:prs.filter(pr => bucket(pr) === 'author').length,paused:prs.filter(pr => pr.paused).length};
   counts.manualReview=prs.filter(pr=>pr.phase==='manualReview').length;
   if (prs.some(pr=>pr.phase==='oversize')) counts.oversize=prs.filter(pr=>pr.phase==='oversize').length;
@@ -504,6 +512,7 @@ function queue() {
   const terminal=new Set(['closed','merged','ignored','own','filtered','old']);
   const quotaPosition=id=>running.has(id)?0:positions.has(id)?positions.get(id)+1:Infinity;
   const visible = prs.filter(pr => filter==='manualReview' ? pr.phase==='manualReview' : filter === 'automatic' ? positions.has(pr.id) :
+    filter==='automaticFollowup' ? pr.automaticFollowup :
     filter==='running' ? running.has(pr.id) : filter==='deferred' ? deferred.has(pr.id) :
     filter==='retrying' ? retrying.has(pr.id) :
     filter==='quotaFree' ? quotaFree.has(pr.id) && !terminal.has(pr.phase) :
@@ -538,7 +547,7 @@ function queue() {
       extra:[slackSignal?.slackSource?.workspaceName,slackSignal?.slackSource?.channelName].filter(Boolean),
       ...(pr.phase==='draftPR'?{draft:true}:{})})}><td><button class="link-button pr-title" data-action="detail" data-id="${escape(pr.id)}">${escape(pr.title || label(pr))}</button>
       <div class="pr-meta">${escape(label(pr))}${pr.author ? ' · @'+escape(pr.author):''} · ${changedLinesMarkup(pr.changedLines)}</div></td>
-      <td>${retryAt || deferred.has(pr.id) || positions.has(pr.id)?`<span class="chip queued">${retryAt?filters.retrying:deferred.has(pr.id)?filters.deferred:uiCopy("ui.queued-for-automatic-review")}</span>`:chip(job?job.stage==='publish'?'publishing':'reviewing':pr.phase)}${prStatusMarkup(pr)}
+      <td>${retryAt || deferred.has(pr.id) || positions.has(pr.id)?`<span class="chip queued">${retryAt?filters.retrying:deferred.has(pr.id)?filters.deferred:uiCopy("ui.queued-for-automatic-review")}</span>`:chip(job?job.stage==='publish'?'publishing':'reviewing':pr.phase)}${manualReviewExplanation(pr)}${prStatusMarkup(pr)}
       ${job?`<div class="pr-meta">${uiCopy("ui.started-at")} ${when(job.startedAt)}</div>`:retryAt?`<div class="description">${uiCopy("ui.earliest-retry")} ${when(retryAt)}</div>`:pr.phase==='oversize'?`<div class="pr-meta">${pr.reviewScope?.lines ?? pr.changedLines} / ${state.config.autoReviewMaxLines} ${uiCopy("ui.label")}</div>`:''}</td><td>${escape(signal?.label || '—')}${slackSignal && slackSignal!==signal?`<div class="description">${escape(slackSignal.label)}</div>`:''}${slackRequestSource(slackSignal)}${quotaFree.has(pr.id)?`<div class="description">${priority}</div>`:''}</td><td>${when(pr.updated)}</td>
       <td><div class="row-actions">${action(hasDraft ? uiCopy("ui.view-draft"):uiCopy("ui.details"),'detail',pr.id,'ghost')}${!job && pr.phase==='approvalDismissed'?action(uiCopy("ui.review-again"),'generate-urgent',pr.id,'ghost'):''}${!job && ['queued','oversize','manualReview'].includes(pr.phase) && (state.trackingPaused || !state.manualPriority.includes(pr.id))?action(uiCopy("ui.review-now"),'generate-urgent',pr.id,'ghost'):''}${!['closed','merged','ignored','own','filtered','old'].includes(pr.phase) ? action(pr.paused?uiCopy("ui.resume"):uiCopy("ui.pause"),'pause',pr.id) : ''}</div></td></tr>`;
   }).join('');
@@ -2265,7 +2274,7 @@ function detail(key) {
     ${slackRequestSource(pr.triggers.findLast(signal=>signal.kind==='slack') || pr.intake)}
     ${Number.isSafeInteger(pr.changedLines)?`<p class="description">${uiCopy("ui.changed-lines")} ${pr.changedLines}${pr.reviewScope && pr.reviewScope.lines!==pr.changedLines?` ${uiCopy("ui.lines-counted-toward-automatic-review")} ${pr.reviewScope.lines}`:''} ${uiCopy("ui.automatic-review-limit")} ${state.config.autoReviewMaxLines}</p>`:''}
     ${reviewed?publishedCommentsSection(uiCopy("ui.comments-posted-by-reviewer")):''}
-    ${form}${summaryMarkup(state.approvals.find(x=>x.id===key))}`,chip(pr.phase)+prStatusMarkup(pr));
+    ${form}${summaryMarkup(state.approvals.find(x=>x.id===key))}`,chip(pr.phase)+manualReviewExplanation(pr)+prStatusMarkup(pr));
   attachPRContext(key);
   if (reviewed) loadPublishedComments(key);
 }

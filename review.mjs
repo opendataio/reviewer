@@ -618,9 +618,9 @@ export const eligibleThread=(thread,login,reviewIds)=>Boolean(login && thread &&
   thread.comments.totalCount===thread.comments.nodes.length &&
   thread.comments.nodes.every(item=>publicReviewText(item.body).length<=1500 &&
     reviewOrigin(item,login,reviewIds)!=='account-unmarked'));
-const maintainable = pr => trackingTrigger(pr) && !pr.paused && !pr.approvalDismissed && !blocked(pr.author) && allowed(pr.repo) && inRange(pr) &&
+export const maintainable = (pr,login=status.login) => trackingTrigger(pr) && !pr.paused && !pr.approvalDismissed && !blocked(pr.author) && allowed(pr.repo) && inRange(pr) &&
   (!pr.private || settings().private) && !['closed','merged','own','draftPR','ignored','private','old'].includes(pr.phase) &&
-  autoReviewRequested(pr) && !same(pr.author, status.login);
+  autoReviewRequested(pr) && !same(pr.author, login);
 const processable = pr => maintainable(pr) && pr.phase!=='approved';
 
 const threadContext=(thread,origin)=>({id:thread.id,path:thread.path,

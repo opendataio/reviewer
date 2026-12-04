@@ -20,6 +20,12 @@ Before publishing a state change or a review request, the worker checks authoriz
 
 The policy chooses behavior. The worker owns exact-head checks, candidate validation, safe push and permission checks. Review intake, CI classification and other PR workflows have their own existing policies and can adopt this approach independently.
 
+## Review queue and automatic follow-up
+
+The tracked list includes PRs admitted into the review queue. The Automatic follow-up filter shows PRs that pass the worker's maintenance eligibility, configured diff scope and request admission rules. It includes eligible PRs waiting for CI or an author response, and excludes individually paused PRs and requests held for manual review. The Automatic review queue remains the list of scheduled review jobs. Global pause controls execution while preserving each PR's eligibility.
+
+When a tracked request needs manual review, the API reports a reason from the same initiating request and quota policy used for admission. An ordinary GitHub mention addressed to several people and an ordinary Slack request remain available for optional manual review. A VIP request can qualify for automatic follow-up. Oversized PRs keep their size status as the primary explanation.
+
 ## Self-improvement publication
 
 In publish mode, the worker checks the current main branch and open PRs before

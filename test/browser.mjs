@@ -512,14 +512,27 @@ lines.on('line',line=>{
   const ordinary={kind:'slack',id:'ordinary',label:'Slack 私聊',explicit:true,slackId:'T1234:U7777',
     slackSource:{direct:true,workspaceName:'Fixture workspace'}};
   put('pr',manualId,{...get('pr',manualId),changedLines:296,intake:ordinary,triggers:[ordinary]});
+  const groupId=queuePR(27,'Grouped GitHub request',-11000);
+  const group={kind:'mention',id:'group',verified:true,solo:false,actor:'ordinary-sender'};
+  put('pr',groupId,{...get('pr',groupId),changedLines:296,intake:group,triggers:[group]});
+  const followupId=queuePR(28,'Automatic follow-up waiting for author',-12000);
+  const direct={...group,id:'direct',solo:true};
+  put('pr',followupId,{...get('pr',followupId),phase:'author',changedLines:10,intake:direct,triggers:[direct]});
   put('approval',manualId,{id:manualId,repo,number:26,title:'Ordinary Slack DM',checked:at});
   const manualQueue=await readQueue();
   assert.equal(manualQueue.pullRequests.find(pr=>pr.id===manualId).phase,'manualReview');
   assert.ok(!manualQueue.automaticQueue.includes(manualId) && !manualQueue.quotaExempt.includes(manualId));
+  assert.ok(!manualQueue.automaticQueue.includes(followupId));
   await evaluate("document.querySelector('#detail').close(); fixtureRefresh()");
   await evaluate("document.querySelector('[data-tab=queue]').click(); document.querySelector('[data-filter=manualReview]').click()");
   assert.ok((await boardRows()).some(row=>/Ordinary Slack DM.*Needs manual review.*Slack direct message.*Fixture workspace/s.test(row)));
   assert.ok((await queueSizes()).includes('Changed lines 296'));
+  assert.ok((await boardRows()).some(row=>/Grouped GitHub request.*mentioned several people.*Review is optional/s.test(row)));
+  await evaluate("document.querySelector('[data-filter=automaticFollowup]').click()");
+  const followupRows=await boardRows();
+  assert.ok(followupRows.some(row=>row.includes('Automatic follow-up waiting for author')));
+  assert.ok(followupRows.every(row=>!row.includes('Grouped GitHub request') && !row.includes('Ordinary Slack DM')));
+  await until(()=>readQueue().then(state=>state.config.preferences.filter==='automaticFollowup'));
   await evaluate("document.querySelector('[data-tab=approvals]').click()");
   const approvalRows=await evaluate("Array.from(document.querySelectorAll('tbody tr'), row=>row.textContent)");
   assert.ok(approvalRows.some(row=>/Ordinary Slack DM.*Slack direct message.*Fixture workspace/s.test(row)),JSON.stringify(approvalRows));

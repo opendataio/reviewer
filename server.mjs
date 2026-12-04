@@ -18,7 +18,7 @@ import { actorIgnored, cleanVipNames, saveIdentity, removeIdentity, recentSlackP
 import { checkedProject, projectAllowed, validRepo } from './projects.mjs';
 import { authorFollowupPolicy, checkedAuthorFollowup } from './repository-policy.mjs';
 import { authorStatus, authorAttention, authorFetchRetry, authorPatchStatus, authorPublishRetry, authorValidationStatus, sweepCILogs, pollAuthor, nextAuthor, pauseOwn, applyLabels, runAuthor } from './author.mjs';
-import { activityFloor, newestTrigger, trackingTrigger, quota, inRange, reviewQueue, setReviewMode } from './review.mjs';
+import { activityFloor, newestTrigger, trackingTrigger, quota, inRange, maintainable, reviewQueue, setReviewMode } from './review.mjs';
 import { backfillReviewHistory, reviewedRows, changeReviewHistory } from './review-history.mjs';
 import { checkRate, viewer } from './github.mjs';
 import { saveConnection } from './connection-config.mjs';
@@ -29,7 +29,7 @@ import { analyzeReviewDayCI, askReviewDayRebase, assignedPRSnapshot, importRevie
 import { pendingReviewDayReport, queueReviewDayReport, reviewDayReportActive, reviewDayWindow, saveReviewDayWindow, updateReviewDayReport } from './review-day-window.mjs';
 import { runBackground } from './background.mjs';
 import { actOnCIIncident, actOnOwnCIIncident, ciIncidentSnapshot, jiraConfigFor, nextRequiredCIScan, pendingCIJira, saveCIJira, scanRequiredCI, updateCIJira } from './ci-incidents.mjs';
-import { autoReviewRequested, manualPriority, manualQuotaRequired, quotaExempt, reviewPriority, outsideReviewScope } from './review-policy.mjs';
+import { autoReviewRequested, manualPriority, manualReviewReason, quotaExempt, reviewPriority, outsideReviewScope } from './review-policy.mjs';
 import { slack, slackStatus, slackConfigured, slackBridgeConfigured, importSlackMentions } from './slack.mjs';
 import { codexModels } from './model-options.mjs';
 import { endpoint,launchTarget,localConfig, mobileServe, port, reviewDayPolicy, runtime, trafficPolicy } from './local-config.mjs';
@@ -162,6 +162,7 @@ function taskModelContext(config,worker) {
 function snapshot(deployments,releaseUpdate) {
   const config = settings();
   const worker=adminMode?sharedRuntime():null;
+  const login=(worker?.status ?? status).login?.toLowerCase();
   const authorView=worker?.authorStatus ? {...worker.authorStatus,running:adminWorkerOnline()?worker.authorStatus.running:''} : authorStatus;
   const active=adminMode?(adminWorkerOnline()?worker.activeReviews ?? []:[]):activeReviews();
   const running=new Set(active.map(job=>job.id));
@@ -173,11 +174,13 @@ function snapshot(deployments,releaseUpdate) {
     if (['merged','closed'].includes(pr.phase)) return pr;
     if (!inRange(pr)) return {...pr,phase:'old'};
     if (actorIgnored(newestTrigger(pr))) return {...pr,phase:'filtered'};
+    const oversize=outsideReviewScope(pr,config.autoReviewMaxLines);
+    const reason=manualReviewReason(pr);
     if (['checking','queued','ready','reviewer'].includes(pr.phase)) {
-      if (outsideReviewScope(pr,config.autoReviewMaxLines)) return {...pr,phase:'oversize'};
-      if (!autoReviewRequested(pr) || manualQuotaRequired(pr)) return {...pr,phase:'manualReview'};
+      if (oversize) return {...pr,phase:'oversize'};
+      if (reason) return {...pr,phase:'manualReview',manualReviewReason:reason};
     }
-    return pr;
+    return {...pr,automaticFollowup:!oversize && !reason && Boolean(maintainable(pr,login))};
   });
   const own = list('own').map(pr=>{
     const phase=pr.paused?'paused':pr.phase!=='closed' && pr.remoteUpdated<activityFloor(pr.repo)?'old':
@@ -192,7 +195,6 @@ function snapshot(deployments,releaseUpdate) {
     return {...pr,phase,attention,awaitingEvidence:authorEvidenceWait({...pr,phase}),followThroughStatus:authorFollowThrough({...pr,phase},mode),retryingFetch,patchStatus,validationStatus,publishRetry,candidate:pr.candidate && {...pr.candidate,directory:undefined},workspace:undefined,gitWorkspace:undefined};
   });
   const ownIds=new Set(own.map(pr=>pr.id));
-  const login=(worker?.status ?? status).login?.toLowerCase();
   const tasks=taskModelContext(config,worker);
   const budget=worker?.budget ?? quota();
   const {scheduled,deferred,retrying}=reviewQueue(budget);
@@ -505,7 +507,7 @@ async function route(action, input, fromAdmin=false) {
     const update={...config.preferences};
     for (const [key,values] of Object.entries({language:['zh','en'],theme:['light','dark'],
       view:['queue','reviewDay','assigned','approvals','author','failedCI','traffic','profile','identity','projects','activity','updates','deployments','codexChat','storage','settings'],
-      filter:['all','automatic','quotaFree','deferred','retrying','manualReview','oversize','reviewed','running','review','author','paused','complete'],
+      filter:['all','automaticFollowup','automatic','quotaFree','deferred','retrying','manualReview','oversize','reviewed','running','review','author','paused','complete'],
       ownFilter:['all','needs','failedCI','conflict','prepared','paused','history'],reviewedFilter:['all','sent','quiet','removed'],
       reviewDayGroup:['all','small','approved','autoMerge','removed'],reviewDayMerge:['all','ready','clear','conflicting','unknown','ended'],
       reviewDaySort:['merge','source','size','pr','review','ci','updated'],

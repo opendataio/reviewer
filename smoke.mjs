@@ -1106,7 +1106,10 @@ try {
   assert.ok(Array.isArray(result.automaticQueue));
   for (const {number,phase} of groupedQueueRows) {
     const id=repo+'#'+number;
-    assert.equal(result.pullRequests.find(row=>row.id===id)?.phase,phase);
+    const row=result.pullRequests.find(row=>row.id===id);
+    assert.equal(row?.phase,phase);
+    assert.equal(row.manualReviewReason,phase==='manualReview'?'groupMention':undefined);
+    assert.ok(!row.automaticFollowup);
     assert.ok(!result.automaticQueue.includes(id));
   }
   assert.ok(Array.isArray(result.own));
