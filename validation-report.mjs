@@ -2,6 +2,17 @@ export function preCommitFailure(error) {
   const output=[error.stdout,error.stderr].filter(Boolean).join('\n').replace(/\x1b\[[0-9;]*m/g,'');
   const lines=output.split('\n');
   const failures=lines.filter(line=>/\.{3,}\s*(?:Failed|Error)\b|^- hook id:|^- exit code:|files were modified by this hook|command not found|No such file or directory/.test(line));
+  const hookSections=output.split(/(?=^[^\r\n]*\.{3,}[ \t]*(?:\(no files to check\)[ \t]*)?(?:Passed|Failed|Error|Skipped)[ \t]*\r?$)/m);
+  for (const section of hookSections) {
+    const [heading,...body]=section.split('\n');
+    if (!/\.{3,}[ \t]*(?:Failed|Error)[ \t]*\r?$/.test(heading) ||
+        !body.some(line=>/^- hook id: rust-clippy[ \t]*\r?$/.test(line))) continue;
+    const diagnostic=body.find(line=>/^[ \t]*error(?:\[E\d{4}\])?:[ \t]+\S/.test(line));
+    if (diagnostic) {
+      failures.unshift(diagnostic.trim());
+      break;
+    }
+  }
   if(error.killed) failures.unshift('执行超时或被终止，整轮校验未完成');
   if(error.code==='ERR_CHILD_PROCESS_STDIO_MAXBUFFER') failures.unshift('校验输出超过上限，整轮结果未确认');
   const summary=failures.length ? failures.map(line=>line.replace(/\.{3,}\s*(Failed|Error)\s*$/, ' $1')).join(' · ') :
