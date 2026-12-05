@@ -110,9 +110,14 @@ function ciPlanMarkup(plan) {
 }
 const action = (label,name,id='',variant='') =>
   `<button type="button" class="button ${variant}" data-action="${name}" data-id="${escape(id)}">${escape(label)}</button>`;
-const bucket = pr => waitingOnAuthor(pr) ? 'author' :
-  ['queued','ready','reviewer','checking','manualReview','approvalDismissed'].includes(pr.phase) ? 'review' :
-  ['author','paused','oversize'].includes(pr.phase) ? pr.phase : 'complete';
+const reviewerPhases=['queued','ready','reviewer','checking','manualReview','approvalDismissed'];
+const queuePhase=pr=>reviewerPhases.includes(pr.phase) && !pr.paused && hasCurrentConflict(pr)?'author':pr.phase;
+const bucket=pr=>{
+  const phase=queuePhase(pr);
+  if (waitingOnAuthor(pr)) return 'author';
+  if (reviewerPhases.includes(phase)) return 'review';
+  return ['author','paused','oversize'].includes(phase)?phase:'complete';
+};
 const ruleSource = source => github(source) ? `<a href="${github(source)}" target="_blank" rel="noreferrer">${uiCopy("ui.view-historical-comment")}</a>` :
   escape(state.feedback.some(item => item.id === source) ? uiCopy("ui.from-your-feedback") : (/^[a-f\d-]{36}$/i.test(source) ? uiCopy("ui.from-your-feedback") : source));
 function toast(text) {
@@ -507,7 +512,7 @@ function queue() {
   const tracked = prs.filter(pr => !['closed','merged','ignored','own','filtered','old'].includes(pr.phase)).length;
   const counts = {all:tracked,automaticFollowup:prs.filter(pr=>pr.automaticFollowup).length,review:prs.filter(pr => bucket(pr) === 'review').length,
     author:prs.filter(pr => bucket(pr) === 'author').length,paused:prs.filter(pr => pr.paused).length};
-  counts.manualReview=prs.filter(pr=>pr.phase==='manualReview').length;
+  counts.manualReview=prs.filter(pr=>queuePhase(pr)==='manualReview').length;
   if (prs.some(pr=>pr.phase==='oversize')) counts.oversize=prs.filter(pr=>pr.phase==='oversize').length;
   const positions=new Map(state.automaticQueue.map((key,index)=>[key,index]));
   const running=new Map(state.activeReviews.map(job=>[job.id,job]));
@@ -516,7 +521,7 @@ function queue() {
   const quotaFree=new Set(state.quotaExempt);
   const terminal=new Set(['closed','merged','ignored','own','filtered','old']);
   const quotaPosition=id=>running.has(id)?0:positions.has(id)?positions.get(id)+1:Infinity;
-  const visible = prs.filter(pr => filter==='manualReview' ? pr.phase==='manualReview' : filter === 'automatic' ? positions.has(pr.id) :
+  const visible = prs.filter(pr => filter==='manualReview' ? queuePhase(pr)==='manualReview' : filter === 'automatic' ? positions.has(pr.id) :
     filter==='automaticFollowup' ? pr.automaticFollowup :
     filter==='running' ? running.has(pr.id) : filter==='deferred' ? deferred.has(pr.id) :
     filter==='retrying' ? retrying.has(pr.id) :
@@ -533,7 +538,7 @@ function queue() {
     if (job) return phases[job.stage==='publish'?'publishing':'reviewing'];
     if (retrying.has(pr.id)) return filters.retrying;
     if (deferred.has(pr.id)) return filters.deferred;
-    return positions.has(pr.id)?uiCopy("ui.queued-for-automatic-review"):phases[pr.phase];
+    return positions.has(pr.id)?uiCopy("ui.queued-for-automatic-review"):phases[queuePhase(pr)];
   };
   const queueFocus=pr=>{
     if (pr.paused) return phases.paused;
@@ -567,7 +572,7 @@ function queue() {
       extra:[slackSignal?.slackSource?.workspaceName,slackSignal?.slackSource?.channelName].filter(Boolean),
       ...(pr.phase==='draftPR'?{draft:true}:{})})}><td><button class="link-button pr-title" data-action="detail" data-id="${escape(pr.id)}">${escape(pr.title || label(pr))}</button>
       <div class="pr-meta">${escape(label(pr))}${pr.author ? ' · @'+escape(pr.author):''} · ${changedLinesMarkup(pr.changedLines)}</div></td>
-      <td>${retryAt || deferred.has(pr.id) || positions.has(pr.id)?`<span class="chip queued">${retryAt?filters.retrying:deferred.has(pr.id)?filters.deferred:uiCopy("ui.queued-for-automatic-review")}</span>`:chip(job?job.stage==='publish'?'publishing':'reviewing':pr.phase)}${manualReviewExplanation(pr)}${prStatusMarkup(pr)}
+      <td>${retryAt || deferred.has(pr.id) || positions.has(pr.id)?`<span class="chip queued">${retryAt?filters.retrying:deferred.has(pr.id)?filters.deferred:uiCopy("ui.queued-for-automatic-review")}</span>`:chip(job?job.stage==='publish'?'publishing':'reviewing':queuePhase(pr))}${queuePhase(pr)==='manualReview'?manualReviewExplanation(pr):''}${prStatusMarkup(pr)}
       ${job?`<div class="pr-meta">${uiCopy("ui.started-at")} ${when(job.startedAt)}</div>`:retryAt?`<div class="description">${uiCopy("ui.earliest-retry")} ${when(retryAt)}</div>`:pr.phase==='oversize'?`<div class="pr-meta">${pr.reviewScope?.lines ?? pr.changedLines} / ${state.config.autoReviewMaxLines} ${uiCopy("ui.label")}</div>`:''}</td>
       <td>${waitingOnAuthor(pr) && !pr.paused && !hasCurrentConflict(pr)
         ?external(pr.pendingAuthorReply.url,queueFocus(pr)):escape(queueFocus(pr))}${pr.otherReview?`<div class="pr-meta">${external(pr.otherReview.url,'@'+pr.otherReview.reviewer)}</div>`:''}

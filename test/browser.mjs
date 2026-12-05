@@ -711,6 +711,26 @@ lines.on('line',line=>{
   await until(()=>statusRow().then(text=>text?.includes('Required CI unknown')));
   assert.doesNotMatch(await statusRow(),/Conflicts/);
   assert.doesNotMatch(await statusRow(),/Required CI passed/);
+  const conflictId=queuePR(7095,'Slack request with conflicts',0);
+  const slackRequest={kind:'slack',explicit:true,solo:false,id:'conflict-slack',label:'Slack mention'};
+  const conflictFixture={...get('pr',conflictId),intake:slackRequest,triggers:[slackRequest],
+    head:'conflicting-head',mergeStatusHead:'conflicting-head',mergeConflict:true};
+  put('pr',conflictId,conflictFixture);
+  const conflictRow=()=>evaluate(`document.querySelector('[data-action=detail][data-id="${conflictId}"]')?.closest('tr').textContent`);
+  await evaluate("fixtureRefresh(); document.querySelector('[data-filter=author]').click()");
+  await until(()=>conflictRow().then(text=>text?.includes('Waiting for the author to resolve merge conflicts')));
+  assert.doesNotMatch(await conflictRow(),/Needs manual review/);
+  await evaluate("document.querySelector('[data-filter=review]').click()");
+  assert.equal(await conflictRow(),undefined);
+  await evaluate("document.querySelector('[data-filter=manualReview]').click()");
+  assert.equal(await conflictRow(),undefined);
+  await until(async()=>settings().preferences.filter==='manualReview');
+  put('pr',conflictId,{...conflictFixture,head:'updated-head'});
+  await evaluate('fixtureRefresh()');
+  await until(()=>conflictRow().then(text=>text?.includes('Needs manual review')));
+  assert.doesNotMatch(await conflictRow(),/resolve merge conflicts/);
+  del('pr',conflictId);
+  await evaluate("document.querySelector('[data-filter=all]').click()");
   await evaluate(`(() => {
     const original=window.fetch;
     window.fetch=async (url,options)=>{
