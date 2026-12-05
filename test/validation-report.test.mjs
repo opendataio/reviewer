@@ -6,6 +6,32 @@ test('failed hook is preserved after thousands of passing lines and across stder
  assert.match(report.summary,/rust-clippy/);assert.doesNotMatch(report.summary,/First hook/);
  assert.match(report.details,/io-uring/);
 });
+test('keeps the first actionable diagnostic from a failed hook within the summary budget',()=>{
+  const output=[
+    'Earlier verbose hook........Passed',
+    'error: unrelated output from a passing hook',
+    'rust-clippy........Failed',
+    '- hook id: rust-clippy',
+    '- exit code: 101',
+    'error: could not compile fixture',
+    'error[E0308]: mismatched types',
+    'error[E0599]: no method found',
+  ].join('\n');
+  const report=preCommitFailure({stdout:output,code:1});
+  assert.match(report.summary,/rust-clippy.*error\[E0308\]: mismatched types/);
+  assert.doesNotMatch(report.summary,/unrelated output|could not compile|E0599/);
+  const long=preCommitFailure({stdout:output.replace('rust-clippy........Failed','heading '.repeat(60)+'........Failed'),
+    stderr:'error: additional diagnostic',killed:true,code:'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'});
+  assert.match(long.summary,/校验输出超过上限.*校验未完成.*error\[E0308\]: mismatched types/);
+  const prefix='本地候选 pre-commit 校验受阻 · ';
+  assert.ok(long.summary.length<=prefix.length+300);
+});
+
+test('keeps a fatal diagnostic from a non-Rust failed hook',()=>{
+  const report=preCommitFailure({stdout:'type checks........Error\n- hook id: type-checks\n- exit code: 1',
+    stderr:'fatal: missing project configuration',code:1});
+  assert.match(report.summary,/type-checks.*fatal: missing project configuration/);
+});
 test('a partial passing output is not described as a completed code failure',()=>{
  const report=preCommitFailure({stdout:'First hook........Passed',killed:true,code:null});
  assert.match(report.summary,/校验未完成/);assert.equal(report.timedOut,true);

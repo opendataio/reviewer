@@ -4,9 +4,21 @@ export function preCommitFailure(error) {
   const failures=lines.filter(line=>/\.{3,}\s*(?:Failed|Error)\b|^- hook id:|^- exit code:|files were modified by this hook|command not found|No such file or directory/.test(line));
   if(error.killed) failures.unshift('执行超时或被终止，整轮校验未完成');
   if(error.code==='ERR_CHILD_PROCESS_STDIO_MAXBUFFER') failures.unshift('校验输出超过上限，整轮结果未确认');
-  const diagnostic=failures.length
-    ? lines.find(line=>/\berror(?:\[[\w-]+\])?:|\bfatal:|\bENOENT\b|command not found|No such file or directory/i.test(line))
-    : undefined;
+  let failedHook=false,diagnostic;
+  for (const line of lines) {
+    const result=line.match(/\.{3,}\s*(?:\([^)]*\)\s*)?(Passed|Failed|Error|Skipped)\s*$/)?.[1];
+    if (result) {
+      failedHook=result==='Failed' || result==='Error';
+      continue;
+    }
+    if (!failedHook) continue;
+    const message=line.trim();
+    if (/^error:\s+(?:could not compile|aborting due to)\b/i.test(message)) continue;
+    if (/^(?:error(?:\[[\w-]+\])?|fatal):\s+\S|\bENOENT\b|command not found|No such file or directory/i.test(message)) {
+      diagnostic=line;
+      break;
+    }
+  }
   const excerpt=diagnostic?.trim().slice(0,120) || '';
   const summary=failures.length ? failures.filter(line=>line!==diagnostic)
     .map(line=>line.replace(/\.{3,}\s*(Failed|Error)\s*$/, ' $1')).join(' · ') :
