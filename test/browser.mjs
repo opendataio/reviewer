@@ -100,8 +100,10 @@ lines.on('line',line=>{
   await once(socket,'open');
   let sequence=0;
   const requests=new Map();
+  const runtimeErrors=[];
   socket.addEventListener('message',event=>{
-    const {id,result,error}=JSON.parse(event.data);
+    const {id,result,error,method}=JSON.parse(event.data);
+    if (method==='Runtime.exceptionThrown') runtimeErrors.push(method);
     const request=requests.get(id);
     if (!request) return;
     requests.delete(id);
@@ -706,6 +708,7 @@ lines.on('line',line=>{
   assert.match(await statusRow(),/Approved[\s\S]*Conflicts[\s\S]*Required CI passed/);
   await evaluate("document.querySelector('[data-tab=queue]').click(); document.querySelector('[data-filter=all]').click()");
   assert.match(await statusRow(),/Waiting for the author to resolve merge conflicts/);
+  await until(async()=>settings().preferences.filter==='all');
   put('pr',statusId,{...get('pr',statusId),head:'new-head'});
   await evaluate('fixtureRefresh()');
   await until(()=>statusRow().then(text=>text?.includes('Required CI unknown')));
@@ -1085,6 +1088,41 @@ lines.on('line',line=>{
   await evaluate("document.querySelector('[data-action=language]').click()");
   await until(()=>evaluate("document.querySelector('#traffic-content canvas')?.clientWidth>0"));
   assert.equal(await evaluate("document.querySelector('#traffic-content').scrollWidth<=document.querySelector('#traffic-content').clientWidth"),true);
+  if (process.env.REVIEWER_WORKSPACE_AUDIT==='1') {
+    const pages=await evaluate("Array.from(document.querySelectorAll('nav button[data-tab]'),button=>button.dataset.tab)");
+    assert.ok(pages.length>0 && pages.length<30);
+    pages.push('reviewed');
+    const snapshots=[];
+    await send('Runtime.enable');
+    for (const [viewport,width,height] of [['desktop',1440,900],['mobile',390,844]]) {
+      await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:viewport==='mobile'});
+      for (const locale of ['en','zh']) {
+        if (!(await evaluate("document.documentElement.lang")).startsWith(locale))
+          await evaluate("document.querySelector('[data-action=language]').click()");
+        await until(()=>evaluate("document.documentElement.lang").then(value=>value.startsWith(locale)));
+        for (const page of pages) {
+          const errorCount=runtimeErrors.length;
+          const selector=page==='reviewed'?'nav .reviewed-nav':'nav [data-tab="'+page+'"]';
+          await evaluate("document.querySelector("+JSON.stringify(selector)+").click()");
+          const snapshot=await evaluate("(() => {" +
+            "const content=document.querySelector('#content');" +
+            "const controls=[...content.querySelectorAll('button,input:not([type=hidden]),select,textarea,a[href]')]" +
+            ".filter(control=>control.getClientRects().length);" +
+            "const name=control=>(control.getAttribute('aria-label')||control.getAttribute('title')||" +
+            "control.getAttribute('aria-labelledby')||[...(control.labels||[])].map(label=>label.innerText).join(' ')||" +
+            "control.innerText||control.getAttribute('placeholder')||'').trim();" +
+            "return {active:document.querySelector('nav [aria-current=page]')?.dataset.tab || (document.querySelector('nav .reviewed-nav[aria-current=page]')?'reviewed':'')," +
+            "title:content.querySelector('h1')?.innerText||'',controls:controls.length," +
+            "unnamed:controls.filter(control=>!name(control)).length," +
+            "labels:controls.map(name).filter(Boolean).slice(0,10).map(label=>label.slice(0,75))," +
+            "horizontalOverflow:Math.max(0,content.scrollWidth-content.clientWidth)}})()");
+          assert.equal(snapshot.active,page);
+          snapshots.push({page,locale,viewport,...snapshot,runtimeErrors:runtimeErrors.length-errorCount});
+        }
+      }
+    }
+    console.log('Reviewer workspace audit: '+JSON.stringify(snapshots));
+  }
   console.log('PASS: browser filters, PR evidence, review samples, retry queue, Slack request sources, configuration transfer, update log, self-improvement panels, and traffic');
 } finally {
   socket?.close();

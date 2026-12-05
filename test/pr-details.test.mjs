@@ -15,6 +15,7 @@ test('PR details keep per-PR history, follow optional failures, reject stale sel
     config.defaults.authorEnabled=true;
     config.defaults.authorMode='auto';
     await writeFile(join(state,'config.json'),JSON.stringify(config));
+    await writeFile(join(state,'package.json'),'{"type":"commonjs"}');
     await writeFile(join(state,'provider.json'),JSON.stringify({head:'head',failure:true,run:10}));
     await writeFile(join(state,'gh'),`#!${process.execPath}
 const fs=require('node:fs'),args=process.argv.slice(2),p=JSON.parse(fs.readFileSync(process.env.REVIEWER_STATE+'/provider.json'));
