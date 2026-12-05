@@ -8,4 +8,5 @@ Consult this index before implementing or validating a change. Update the releva
 - [Bounded storage and cleanup](retention.md)
 - [Reviewer traffic monitoring](traffic-monitoring.md)
 - [Periodic job visibility](periodic-jobs.md)
+- [Self-evolution audits and publication](self-evolution.md)
 - [Existing architecture audit](../reviewer-audit.md)

@@ -6,8 +6,38 @@ import {join} from 'node:path';
 import {test} from 'node:test';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
+import {designEvidence,hardcodedCopy,localizedActionMigration,workspaceAudit} from '../evolution-audit.mjs';
 
 const run=promisify(execFile);
+test('the design audit finds literal copy on recognized render surfaces',async()=>{
+  const source=`const navNames = {overview:'Overview',failed:'Failed CI'};
+action('Review now','own-review')
+toast('无法连接')
+element.textContent='A hardcoded status';
+action(uiCopy("ui.review-now"),'own-review')
+<button><span aria-hidden="true">✓</span> Untranslated heading</button>
+<p>{{localized.value}}</p>`;
+  assert.deepEqual(hardcodedCopy('public/app.js',source).map(row=>row.text).sort(),
+    ['A hardcoded status','Failed CI','Overview','Review now','Untranslated heading','无法连接'].sort());
+  const root=fileURLToPath(new URL('..',import.meta.url));
+  const audit=await designEvidence(root);
+  assert.ok(audit.designs.some(item=>item.path==='docs/design/internationalization.md'));
+  assert.equal(audit.localeKeyDifferenceCount,0);
+  const current="action('Review now','own-review')";
+  const translated="action(uiCopy('ui.review-now'),'own-review')";
+  assert.equal(await localizedActionMigration(root,current,translated),true);
+  assert.equal(await localizedActionMigration(root,current,translated.replace("'own-review'","'other'")),false);
+});
+
+test('workspace audit requires both locales at both viewport sizes',()=>{
+  const rows=['en','zh'].flatMap(locale=>['mobile','desktop'].map(viewport=>({
+    page:'queue',active:'queue',title:'Review queue',locale,viewport,labels:[],controls:3,unnamed:0,horizontalOverflow:0,runtimeErrors:0,
+  })));
+  const encoded=rows=>'Reviewer workspace audit: '+JSON.stringify(rows);
+  assert.deepEqual(workspaceAudit(encoded(rows)),rows);
+  assert.throws(()=>workspaceAudit(encoded(rows.slice(0,3))),/evolutionInvalidReport/);
+  assert.throws(()=>workspaceAudit(encoded([...rows.slice(1),rows[1]])),/evolutionInvalidReport/);
+});
 test('evolution preserves feedback, bilingual sources and plan decisions',async()=>{
   const directory=await mkdtemp(join(tmpdir(),'reviewer-evolution-test-'));
   try {
@@ -22,7 +52,22 @@ else process.exit(1);
       import assert from 'node:assert/strict';
       import {get,list,record,put} from './store.mjs';
       import {readFileSync} from 'node:fs';
-      import {captureTrouble,checkedEvolution,directEvolutionFix,editsPresent,evolve,evolutionDashboard,evolutionFailure,evolutionMainReceipt,retryEvolutionPlan,reviewEvolutionPlans,troubleshoot,troubleshootingInterval} from './evolution.mjs';
+      import {canMergeAuditedPlan,captureTrouble,checkedEvolution,directEvolutionFix,editsPresent,evolve,evolutionDashboard,evolutionFailure,evolutionMainReceipt,retryEvolutionPlan,reviewEvolutionPlans,troubleshoot,troubleshootingInterval} from './evolution.mjs';
+      const candidateHead='f'.repeat(40),candidateBase='a'.repeat(40),candidateBranch='reviewer/evolution-patch-fixture';
+      const candidatePlan={autoMerge:true,uncertain:false,validation:'Browser and design evidence',
+        head:candidateHead,base:candidateBase,branch:candidateBranch};
+      const repositoryRef={full_name:'opendataio/reviewer'};
+      const pull={state:'open',draft:false,mergeable:true,review_comments:0,
+        head:{ref:candidateBranch,sha:candidateHead,repo:repositoryRef},
+        base:{ref:'main',sha:candidateBase,repo:repositoryRef}};
+      const githubCheck={headRefOid:candidateHead,mergeStateStatus:'CLEAN',reviewDecision:'',
+        comments:[],statusCheckRollup:[{status:'COMPLETED',conclusion:'SUCCESS'}]};
+      assert.ok(canMergeAuditedPlan(candidatePlan,pull,githubCheck));
+      for(const changed of [{draft:true},{head:{...pull.head,sha:'e'.repeat(40)}},
+        {base:{...pull.base,sha:'b'.repeat(40)}},{review_comments:1}])
+        assert.ok(!canMergeAuditedPlan(candidatePlan,{...pull,...changed},githubCheck));
+      assert.ok(!canMergeAuditedPlan(candidatePlan,pull,{...githubCheck,statusCheckRollup:[{status:'IN_PROGRESS'}]}));
+      assert.ok(!canMergeAuditedPlan({...candidatePlan,linkedPull:true},pull,githubCheck));
       const filter='public/pr-filter.js';
       const source=readFileSync(filter,'utf8');
       const anchor='      .map(value=>({value:sign+key+';

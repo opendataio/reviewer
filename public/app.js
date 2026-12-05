@@ -5,9 +5,9 @@ const chartModule=await import('/review-day-charts.js').catch(()=>null);
 const content = document.querySelector('#content');
 const drawer = document.querySelector('#detail');
 const connectionStatus = document.querySelector('#connection-status');
-const navNames = {queue:uiCopy("ui.review-queue"),reviewDay:'Review Day',assigned:uiCopy("ui.assigned-to-me"),approvals:uiCopy("ui.approval-brief"),author:uiCopy("ui.my-prs"),failedCI:'Failed CI',codexChat:uiCopy("ui.ai-tasks"),storage:uiCopy("ui.data-management"),identity:uiCopy("ui.people-identities"),projects:uiCopy("ui.projects"),profile:uiCopy("ui.review-profile"),activity:uiCopy("ui.activity"),updates:uiCopy("ui.update-log"),evolution:uiCopy("evolution.title"),deployments:uiCopy("ui.deployments"),traffic:uiCopy("traffic.title"),settings:uiCopy("ui.connections-settings")};
+const navNames = {queue:uiCopy("ui.review-queue"),reviewDay:uiCopy('ui.review-day-page'),assigned:uiCopy("ui.assigned-to-me"),approvals:uiCopy("ui.approval-brief"),author:uiCopy("ui.my-prs"),failedCI:uiCopy('ui.failed-ci-page'),codexChat:uiCopy("ui.ai-tasks"),storage:uiCopy("ui.data-management"),identity:uiCopy("ui.people-identities"),projects:uiCopy("ui.projects"),profile:uiCopy("ui.review-profile"),activity:uiCopy("ui.activity"),updates:uiCopy("ui.update-log"),evolution:uiCopy("evolution.title"),deployments:uiCopy("ui.deployments"),traffic:uiCopy("traffic.title"),settings:uiCopy("ui.connections-settings")};
 const phases = {checking:uiCopy("ui.loading"),queued:uiCopy("ui.needs-my-review"),ready:uiCopy("ui.draft-ready"),reviewer:uiCopy("ui.needs-my-review"),manualReview:uiCopy("ui.needs-manual-review"),author:uiCopy("ui.waiting-for-author"),quiet:uiCopy("ui.reviewed-without-comment"),
-  approved:uiCopy("ui.approved"),approvalDismissed:uiCopy("ui.approval-dismissed-awaiting-review"),merged:uiCopy("ui.merged"),paused:uiCopy("ui.paused"),ignored:uiCopy("ui.ignored"),closed:uiCopy("ui.closed"),draftPR:'Draft PR',private:uiCopy("ui.private-repository"),own:uiCopy("ui.own-pr"),
+  approved:uiCopy("ui.approved"),approvalDismissed:uiCopy("ui.approval-dismissed-awaiting-review"),merged:uiCopy("ui.merged"),paused:uiCopy("ui.paused"),ignored:uiCopy("ui.ignored"),closed:uiCopy("ui.closed"),draftPR:uiCopy('ui.draft-pr-state'),private:uiCopy("ui.private-repository"),own:uiCopy("ui.own-pr"),
   old:uiCopy("ui.outside-activity-window"),disabled:uiCopy("ui.project-disabled"),filtered:uiCopy("ui.requester-filtered"),needs:uiCopy("ui.needs-attention"),prepared:uiCopy("ui.candidate-verified"),running:uiCopy("ui.waiting-for-ci"),watching:uiCopy("ui.watching"),
   labels:uiCopy("ui.labels-suggested"),working:uiCopy("ui.in-progress"),reviewing:uiCopy("ui.reviewing"),publishing:uiCopy("ui.publishing"),error:uiCopy("ui.needs-investigation"),protected:uiCopy("ui.special-purpose-validation"),oversize:uiCopy("ui.outside-automatic-review-scope")};
 const filters = {all:uiCopy("ui.all"),automaticFollowup:uiCopy("ui.automatic-follow-up"),automatic:uiCopy("ui.automatic-review-queue"),quotaFree:uiCopy("ui.requests-without-quota-limit"),reviewed:uiCopy("ui.reviewed-prs"),running:uiCopy("ui.in-progress-2"),deferred:uiCopy("ui.waiting-for-daily-quota"),retrying:uiCopy("ui.waiting-to-retry"),oversize:uiCopy("ui.outside-automatic-review-scope"),manualReview:uiCopy("ui.needs-manual-review"),review:uiCopy("ui.needs-my-review"),author:uiCopy("ui.waiting-for-author"),paused:uiCopy("ui.paused"),complete:uiCopy("ui.other")};
@@ -1517,7 +1517,7 @@ function authorPage() {
     <td>${authorPhase(pr)}${authorCISource(pr)}</td><td>${pr.checks?.length?`<div class="description">${pr.checks.length} ${uiCopy("ui.failed-checks-2")}</div>`:''}
     ${escape(pr.full?fullStatus[pr.full.state]:pr.checksPending?uiCopy("ui.waiting-for-ci"):pr.checks?.length?'':'—')}</td>
     <td>${authorConflict(pr)?`<span class="chip error">${uiCopy("ui.conflicts")}</span>`:pr.behind?uiCopy("ui.behind-base"):'—'}</td>
-    <td>${when(pr.remoteUpdated)}</td><td><div class="row-actions">${action(uiCopy("ui.details"),'own-detail',pr.id,'ghost')}${!pr.paused && !['old','closed','merged','draftPR'].includes(pr.phase)?action('Review now','own-review',pr.id,'ghost'):''}
+    <td>${when(pr.remoteUpdated)}</td><td><div class="row-actions">${action(uiCopy("ui.details"),'own-detail',pr.id,'ghost')}${!pr.paused && !['old','closed','merged','draftPR'].includes(pr.phase)?action(uiCopy('ui.review-now'),'own-review',pr.id,'ghost'):''}
     ${['old','closed','merged'].includes(pr.phase)?'':action(pr.paused?uiCopy("ui.resume"):uiCopy("ui.pause"),'own-pause',pr.id)}</div></td></tr>`).join('');
   const mode={observe:uiCopy("ui.observe-mode"),labels:uiCopy("ui.auto-label"),auto:uiCopy("ui.automatic-maintenance")}[state.config.authorMode];
   return hero(uiCopy("ui.my-prs"),`${mode} · ${all.length} ${uiCopy("ui.pr")} ${all.filter(authorNeedsAttention).length} ${uiCopy("ui.label-2")} ${state.config.days} ${uiCopy("ui.label-3")}`,action(uiCopy("ui.sync-my-prs"),'own-sync','','primary')) +
@@ -1556,7 +1556,7 @@ function authorDetail(key) {
       ${witnesses.join(' · ')} ${fix?`<a href="${fix}" target="_blank" rel="noreferrer">${uiCopy("ui.separate-fix-pr")}</a>`:ciFixState[finding.fixState] || ''}</div>`:'');
   };
   openDrawer(pr.title,external(pr.url,label(pr)),`
-    <div class="actions">${active?action('Review now','own-review',key,'primary'):''}${terminal?'':action(pr.paused?uiCopy("ui.resume-maintenance"):uiCopy("ui.pause-maintenance"),'own-pause',key)}
+    <div class="actions">${active?action(uiCopy('ui.review-now'),'own-review',key,'primary'):''}${terminal?'':action(pr.paused?uiCopy("ui.resume-maintenance"):uiCopy("ui.pause-maintenance"),'own-pause',key)}
     ${active && pr.canPush ? action(uiCopy("ui.prepare-rebase"),'own-rebase',key)+action(uiCopy("ui.prepare-fix"),'own-repair',key) : ''}
     ${active && (plan.add.length || plan.remove.length)?action(uiCopy("ui.apply-labels"),'own-labels',key):''}
     ${active && candidate?.head && candidate.source===pr.head && candidate.base===pr.baseSha && !['failed','baseline'].includes(candidate.validation?.testStatus)? action(uiCopy("ui.publish-candidate"),'own-publish',key,'primary'):''}</div>
@@ -1851,7 +1851,7 @@ function reviewDayPage() {
       <label>${uiCopy("ui.slack-channel")} <small>${uiCopy("ui.channel-name-or-id")}</small><input name="channel" value="${escape(slack.channel)}" required></label>
       <div><button class="button">${uiCopy("ui.save-slack-source")}</button></div>
     </form></details>`:'';
-  return hero('Review Day',uiCopy("ui.automatically-import-github-and-slack-prs-during-the-configured"),refresh)+reviewDayWindowMarkup(board)+sources+
+  return hero(uiCopy('ui.review-day-page'),uiCopy("ui.automatically-import-github-and-slack-prs-during-the-configured"),refresh)+reviewDayWindowMarkup(board)+sources+
     (board.error?`<p class="notice">${escape(board.error)}</p>`:'')+
     reviewDayCharts(board)+
     `<section class="panel"><div class="panel-heading"><div class="actions">${tabs}
@@ -1973,7 +1973,7 @@ function ciIncidentsPage() {
         ${!group.canJira?uiCopy("ui.configure-a-jira-destination-project"):''}</p>`:''}
     </details>`;
   }).join('');
-  return hero('Failed CI',uiCopy("ui.only-failed-required-checks-expand-a-group-for-affected"),action(uiCopy("ui.configure-good-second-parent"),'ci-good-second-config')+action(uiCopy("ui.configure-jira-destination"),'ci-jira-config'))+
+  return hero(uiCopy('ui.failed-ci-page'),uiCopy("ui.only-failed-required-checks-expand-a-group-for-affected"),action(uiCopy("ui.configure-good-second-parent"),'ci-good-second-config')+action(uiCopy("ui.configure-jira-destination"),'ci-jira-config'))+
     `<section class="panel"><div class="panel-heading"><div class="actions">${filters}</div></div>
       ${list || `<p class="empty">${uiCopy("ui.no-matching-ci-findings")}</p>`}</section>`;
 }

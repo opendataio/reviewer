@@ -39,7 +39,9 @@ try {
   const base='http://127.0.0.1:'+port;
   gateway=createCloudServer({publicOrigin:base,username:'owner',database,verify:passwordVerifier(await hashPassword(secret),'owner')});
   await new Promise(resolve=>gateway.listen(port,'127.0.0.1',resolve));
-  child=spawn(chrome,['--headless=new','--remote-debugging-port=0','--user-data-dir='+join(temporary,'chrome'),'--no-first-run','about:blank'],{stdio:'ignore'});
+  const args=['--headless=new','--remote-debugging-port=0','--user-data-dir='+join(temporary,'chrome'),'--no-first-run'];
+  if (process.env.REVIEWER_TEST_CHROME_ISOLATED==='1') args.push('--no-sandbox','--disable-gpu');
+  child=spawn(chrome,[...args,'about:blank'],{stdio:'ignore'});
   const debugPort=(await until(()=>readFile(join(temporary,'chrome','DevToolsActivePort'),'utf8'))).split('\n')[0];
   const targets=await until(()=>fetch('http://127.0.0.1:'+debugPort+'/json/list').then(r=>r.json()));
   socket=new WebSocket(targets.find(target=>target.type==='page').webSocketDebuggerUrl);await once(socket,'open');
