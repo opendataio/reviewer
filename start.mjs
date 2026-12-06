@@ -4,6 +4,7 @@ import {deployedRelease} from './version.mjs';
 import {commitPattern,readUpdateFile} from './release-update.mjs';
 import {pathToFileURL} from 'node:url';
 import { resolve } from 'node:path';
+import {applyDeploymentProfile} from './deployment-profile.mjs';
 
 const state=resolve(process.argv[2] || process.env.REVIEWER_STATE || '.reviewer');
 const config=resolve(process.env.REVIEWER_CONFIG || resolve(state,'config.json'));
@@ -19,6 +20,7 @@ try {
 } catch (error) {
   if (error.code!=='ENOENT') throw error;
 }
+await applyDeploymentProfile(state,process.env);
 if(process.env.REVIEWER_MODE!=='admin') addToolPaths(state);
 process.env.REVIEWER_STATE=state;
 process.env.REVIEWER_CONFIG=config;

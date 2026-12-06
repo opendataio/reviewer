@@ -737,6 +737,10 @@ lines.on('line',line=>{
   await evaluate(`(() => {
     const original=window.fetch;
     window.fetch=async (url,options)=>{
+      if(url==='/api/deployment-profile-select') {
+        window.selectedDeployment=JSON.parse(options.body);
+        return new Response(JSON.stringify({status:'preparing'}),{status:202});
+      }
       if(url==='/api/instance-cleanup') {
         window.cleanedInstances=JSON.parse(options.body).ids;
         window.fixtureCleaned=true;
@@ -753,7 +757,9 @@ lines.on('line',line=>{
             lastHeartbeat:'2026-11-30T16:30:05Z',startedAt:'2026-11-30T16:00:00Z',version:null},
         ]};
       if(window.fixtureCleaned) deployments.instances=deployments.instances.filter(row=>row.online);
-      return new Response(JSON.stringify({...state,mode:'admin',workerOnline:false,trackingPaused:true,deployments}));
+      const deploymentProfile={supported:true,current:'admin',mongoConfigured:true,
+        notice:window.selectedDeployment?{status:'draining',selection:window.selectedDeployment.selection}:{}};
+      return new Response(JSON.stringify({...state,mode:'admin',workerOnline:false,trackingPaused:true,deployments,deploymentProfile}));
     };
     window.fixtureRefresh();
   })()`);
@@ -771,6 +777,11 @@ lines.on('line',line=>{
   await evaluate("document.querySelector('[data-tab=deployments]').click()");
   await until(()=>evaluate("document.querySelector('.instance-table')"));
   assert.equal(await evaluate("document.querySelector('#deployment-count').textContent"),'1');
+  assert.equal(await evaluate("document.querySelector('[data-action=deployment-profile-select][data-id=admin]').disabled"),true);
+  await evaluate("document.querySelector('[data-action=deployment-profile-select][data-id=local]').click()");
+  await until(()=>evaluate("document.querySelector('.deployment-profile-controls [role=status]')?.textContent.includes('Waiting for running work')"));
+  assert.deepEqual(await evaluate('window.selectedDeployment'),{selection:'local'});
+  assert.equal(await evaluate("document.querySelector('[data-action=deployment-profile-select][data-id=worker]').disabled"),true);
   assert.match(await evaluate("document.querySelector('[data-instance-id=fixture-admin]').innerText"),/Admin Mac.*Current instance[\s\S]*Administrator[\s\S]*Online/);
   assert.match(await evaluate("document.querySelector('[data-instance-id=fixture-worker]').innerText"),/Worker Mac[\s\S]*Worker[\s\S]*Offline/);
   assert.match(await evaluate("document.querySelector('[data-instance-id=fixture-admin] time').textContent"),/00:32:10.*GMT\+8/);

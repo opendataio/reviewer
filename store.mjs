@@ -1,6 +1,7 @@
 import {policyFor,validPolicy,validCollectionPolicy,pruneIDs,pinned,valueTime,recordBytes,totalRecordBytes,totalRecords,maxBuckets,transientActivity,activityFingerprint} from './retention-policy.mjs';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync } from 'node:fs';
+import { existsSync,mkdirSync } from 'node:fs';
+import {checkLocalRecords,initializeRecordTables,seedLocalRecords} from './sqlite-records.mjs';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { localConfig } from './local-config.mjs';
@@ -22,11 +23,7 @@ const sqliteFile = 'reviewer.sqlite';
 mkdirSync(stateDir, { recursive: true, mode: 0o700 });
 const db = new DatabaseSync(mongo ? ':memory:' : stateDir + '/' + sqliteFile);
 if (!mongo) db.exec('PRAGMA journal_mode = WAL');
-db.exec(`
-CREATE TABLE IF NOT EXISTS records (bucket TEXT, id TEXT, value TEXT NOT NULL, PRIMARY KEY (bucket, id));`);
-db.exec(`PRAGMA foreign_keys=ON;
-CREATE TABLE IF NOT EXISTS record_retention (bucket TEXT,id TEXT,storedAt INTEGER NOT NULL,
-PRIMARY KEY(bucket,id),FOREIGN KEY(bucket,id) REFERENCES records(bucket,id) ON DELETE CASCADE);`);
+initializeRecordTables(db);
 db.prepare('DELETE FROM record_retention WHERE NOT EXISTS (SELECT 1 FROM records r WHERE r.bucket=record_retention.bucket AND r.id=record_retention.id)').run();
 db.prepare('INSERT OR IGNORE INTO record_retention SELECT bucket,id,? FROM records').run(new Date().getTime());
 const saveTime=db.prepare('INSERT INTO record_retention VALUES (?,?,?) ON CONFLICT(bucket,id) DO UPDATE SET storedAt=excluded.storedAt');
@@ -45,6 +42,36 @@ if (mongo) {
 export const storageTarget = mongoTarget ?? {engine:storage, target:sqliteFile, hosts:[]};
 export const sharedRuntime = () => adminRuntime;
 export const mongoControl = (action,input) => mongo.control(action,input);
+export const deploymentMongoConfigured=Boolean(mongoURI);
+export async function prepareDeploymentStorage(selection,connection) {
+  if (selection==='local') {
+    const path=stateDir+'/'+sqliteFile;
+    if (existsSync(path)) {
+      try {checkLocalRecords(path);}
+      catch {throw Error('deploymentSwitch.sqliteInvalid');}
+    } else {
+      const {records}=await mongoControl('deployment-snapshot',{});
+      await seedLocalRecords(path,records);
+    }
+    return;
+  }
+  const uri=connection || mongoURI;
+  if (!uri) throw Error('deploymentSwitch.mongoRequired');
+  if (connection) {
+    const {validateMongoURI}=await import('./cloud-runtime.mjs');
+    try {validateMongoURI(connection);}
+    catch {throw Error('deploymentSwitch.invalidMongo');}
+  }
+  const {MongoClient}=await import('mongodb');
+  let client;
+  try {
+    client=new MongoClient(uri,{serverSelectionTimeoutMS:6000,socketTimeoutMS:8000,maxPoolSize:1});
+    await client.connect();
+    await client.db('reviewer').collection('records').findOne({},{projection:{_id:1}});
+  } catch {throw Error('deploymentSwitch.mongoUnavailable');}
+  finally {await client?.close().catch(()=>{});}
+}
+
 let refreshing;
 export async function refreshAdminStorage() {
   if (!adminMode) return;

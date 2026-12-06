@@ -945,9 +945,32 @@ function updatesPage() {
     ${rows?`<ol class="timeline update-log">${rows}</ol>`:`<p class="empty">${uiCopy("ui.no-commit-history-for-this-deployment")}</p>`}</section>`;
 }
 const selectedInstances=new Set();
+const deploymentOptions=['local','worker','admin'];
+const deploymentChanges=new Set(['preparing','draining','switching']);
+function deploymentProfilePanel() {
+  const profile=state.deploymentProfile;
+  if (!profile?.supported) return '';
+  const {notice={},current}=profile;
+  const changing=deploymentChanges.has(notice.status);
+  const message=notice.error || (notice.status && 'deploymentSwitch.'+notice.status);
+  return `<section class="panel"><div class="panel-heading"><h2>${uiCopy('deploymentSwitch.title')}</h2></div>
+    <div class="deployment-profile-controls">
+      <p class="description">${uiCopy('deploymentSwitch.help')}</p>
+      <div class="actions">${deploymentOptions.map(option=>`<button class="button ${current===option?'primary':''}"
+        data-action="deployment-profile-select" data-id="${option}" ${changing || current===option?'disabled':''}
+        aria-pressed="${current===option}">${uiCopy('deploymentSwitch.'+option)}</button>`).join('')}</div>
+      ${message?`<p class="notice" role="status">${uiCopy(message)}</p>`:''}
+    </div></section>`;
+}
+async function selectDeployment(selection,mongoURI) {
+  const result=await request('deployment-profile-select',{selection,...(mongoURI?{mongoURI}:{})});
+  state.deploymentProfile.notice={selection,status:result.status};
+  render();
+  void refresh(true).catch(()=>{});
+}
 function deploymentsPage() {
   const info=state.deployments;
-  const heading=hero(uiCopy("ui.deployments"),uiCopy("ui.reviewer-services-sharing-this-mongodb-database-report-every-5"));
+  const heading=hero(uiCopy("ui.deployments"),uiCopy("ui.reviewer-services-sharing-this-mongodb-database-report-every-5"))+deploymentProfilePanel();
   if (!info?.available) {
     const message=info?.reason==='sqlite'?uiCopy("ui.this-service-uses-local-sqlite-a-shared-instance-list"):uiCopy("ui.the-deployment-registry-is-currently-unavailable");
     return heading+`<section class="panel"><p class="empty">${message}</p></section>`;
@@ -2495,6 +2518,21 @@ document.addEventListener('click', async event => {
     } catch (error) {toast(text(error.message));}
     return;
   }
+  if (name==='deployment-profile-select') {
+    if (!deploymentOptions.includes(id)) return;
+    if (id!=='local' && !state.deploymentProfile?.mongoConfigured) {
+      openDrawer(uiCopy('deploymentSwitch.'+id),uiCopy('deploymentSwitch.connectionHelp'),`<form class="form"
+        data-form="deployment-profile" data-id="${id}"><label>${uiCopy('deploymentSwitch.connection')}
+        <input name="mongoURI" type="password" maxlength="4096" autocomplete="off" required></label>
+        <div><button class="button primary" type="submit">${uiCopy('deploymentSwitch.switch')}</button></div></form>`);
+      return;
+    }
+    button.disabled=true;
+    try {await selectDeployment(id);}
+    catch (error) {toast(uiCopy(error.message) || error.message);}
+    finally {if (button.isConnected) button.disabled=false;}
+    return;
+  }
   if (name==='approval-filter') { approvalFilter=id;render();return; }
   if (name==='instances-select-all' || name==='instances-select-none') {
     selectedInstances.clear();
@@ -3071,6 +3109,15 @@ document.addEventListener('submit',async event => {
   if (!form.dataset.form) return;
   event.preventDefault();
   const button = event.submitter || form.querySelector('button[type=submit]') || form.querySelector('button');
+  if (form.dataset.form==='deployment-profile') {
+    button.disabled=true;
+    try {
+      await selectDeployment(form.dataset.id,form.elements.mongoURI.value.trim());
+      if (drawer.contains(form)) drawer.close();
+    } catch (error) {toast(uiCopy(error.message) || error.message);}
+    finally {button.disabled=false;}
+    return;
+  }
   if(form.dataset.form==='retention') {
     button.disabled=true;
     try {await request('retention-save',{...(storageSource==='records'?{bucket:storageBucket}:{collection:storageSource}),maxEntries:Number(form.elements.maxEntries.value),ttlDays:Number(form.elements.ttlDays.value)});await loadStorage();toast(uiCopy("ui.retention-policy-saved"));}

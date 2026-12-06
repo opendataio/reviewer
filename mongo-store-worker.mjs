@@ -81,6 +81,7 @@ async function commit(changes) {
 }
 
 async function controlRequest(action,input) {
+  if (action==='deployment-snapshot') return {records:await readRecords()};
   if (action==='traffic-read' && admin && /^[a-f0-9-]{36}$/.test(input.source || '')) {
     const [snapshot]=await traffic.aggregate([
       {$match:{_id:input.source,expiresAt:{$gt:new Date()}}},
