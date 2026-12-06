@@ -1,4 +1,11 @@
 export const messages = {
+  "jobs.name.syncSlackChannel": "Slack 频道收录",
+  "jobs.detail.syncSlackChannel": "检查已配置 Slack 频道里的 PR 链接和直接 @，将符合条件的请求收录到队列，并在值班窗口记录频道里的 PR 链接。",
+  "jobs.result.slackCredentialMissing": "等待 Slack 授权",
+  "jobs.result.slackChannelScanned": "已检查 Slack 频道",
+  "connections.slackChannel.connected": "Reviewer 频道收录已连接",
+  "connections.slackChannel.awaiting": "已配置，请在周期性任务查看 Slack 频道收录状态。",
+  "connections.slackChannel.missing": "Reviewer 频道收录等待 Slack 授权",
   "deploymentSwitch.title": "切换当前实例",
   "deploymentSwitch.help": "切换会重启当前实例。首次从 MongoDB 切到 SQLite 时，会复制共享记录并暂停本地自动跟进。此后两边分别保存自己的更改。",
   "deploymentSwitch.local": "本地 SQLite Worker",

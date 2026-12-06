@@ -1289,7 +1289,9 @@ function settingsPage() {
   const items = [
     ...Object.entries(connectionToolIds).map(([name,id])=>[name,
       uiCopy('connections.auth.'+connectionToolStatus(id))]),
-    ['Slack', connections.slackStatus.connected ? uiCopy("ui.connected") : connections.slackBridgeRuns?.length
+    ['Slack', connections.slackChannel ? uiCopy(connections.slackChannel.connected?'connections.slackChannel.connected':
+      connections.slackChannel.configured?'connections.slackChannel.awaiting':'connections.slackChannel.missing')
+      : connections.slackStatus.connected ? uiCopy("ui.connected") : connections.slackBridgeRuns?.length
       ? translate(uiCopy("ui.using-the-existing-chatgpt-slack-connection"))+' · '+when(connections.slackBridgeRuns[0].at)
       : connections.slackBridgeConfigured ? uiCopy("ui.chatgpt-slack-connection-configured-awaiting-sync")
       : connections.slackConfigured ? (connections.slackStatus.error || uiCopy("ui.connecting")) : uiCopy("ui.needs-slack-app-credentials")],

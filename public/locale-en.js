@@ -1,4 +1,11 @@
 export const messages = {
+  "jobs.name.syncSlackChannel": "Slack channel intake",
+  "jobs.detail.syncSlackChannel": "Finds PR links and direct mentions in the configured Slack channel. Adds eligible requests to the queue and captures PR links during Review Day.",
+  "jobs.result.slackCredentialMissing": "Slack authorization required",
+  "jobs.result.slackChannelScanned": "Slack channel checked",
+  "connections.slackChannel.connected": "Connected through Reviewer channel intake",
+  "connections.slackChannel.awaiting": "Configured. See Slack channel intake in Periodic jobs.",
+  "connections.slackChannel.missing": "Slack authorization required for Reviewer channel intake",
   "deploymentSwitch.title": "Switch this instance",
   "deploymentSwitch.help": "Switching restarts this instance. The first switch from MongoDB to SQLite copies shared records and pauses local tracking. SQLite and MongoDB then keep their own changes.",
   "deploymentSwitch.local": "Local SQLite Worker",

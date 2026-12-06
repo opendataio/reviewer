@@ -56,3 +56,7 @@ for automatic publication. Changes to behavior outside that scope and plans
 with an open decision require human review. A plan with an open decision must
 receive approval before implementation. PR publication uses a shared ref for
 the same patch and base, and a lease prevents another worker from replacing it.
+
+## Slack channel intake
+
+A Worker may poll a configured public Slack channel with a local user OAuth token. It verifies the workspace and recipient before searching and checks the exact channel ID on each result. Exact personal mentions go through the existing PR intake policy. Channel PR links go through the existing Review Day window and project filters. Slack content is treated as data. The scheduler limits each scan to eight pages, keeps a 30-minute indexing overlap and advances checkpoints only after ingestion. The scheduler records status, timing, and traffic through the standard periodic job interface.
