@@ -57,7 +57,7 @@ export function indexPR(pr,options={}) {
   const fields={...pr,...options};
   const {number,repo,author,headRef,baseRef,labels,reviewers,assignees,phase,draft,approved,merged,paused,result,recommendation}=fields;
   const githubState=normalize(fields.state || fields.githubState || (phase==='closed' || phase==='merged'?phase:''));
-  const disposition=merged===true?'merged':githubState;
+  const disposition=merged===true || phase==='merged'?'merged':githubState;
   const is=[disposition,draft===true?'draft':draft===false?'ready-for-review':'',approved?'approved':'',paused?'paused':'',
     fields.conflict?'conflict':'',fields.ready?'mergeable':'',fields.quotaFree?'quota-free':'',
     fields.autoMerge==='suggested'?'auto-merge-suggested':'',fields.autoMerge==='enabled'?'auto-merge-enabled':'',
