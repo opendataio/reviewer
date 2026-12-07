@@ -48,7 +48,10 @@ export function suggestPRFilters(query,caret,rows) {
     const fragmentFor=value=>value==='@me'?fragment:loginFragment;
     options=[...available].filter(value=>value.includes(fragmentFor(value)))
       .sort((a,b)=>Number(!a.startsWith(fragmentFor(a)))-Number(!b.startsWith(fragmentFor(b))))
-      .map(value=>({value:sign+key+':'+(/[\s"\\]/.test(value)?JSON.stringify(value):value),detail:qualifiers[key]}));
+      .map(value=>{
+        const quoted=/[\s"\\]/.test(value)?'"'+value.replace(/["\\]/g,'\\$&')+'"':value;
+        return {value:sign+key+':'+quoted,detail:qualifiers[key]};
+      });
   } else options=[];
   return {start,end,options:options.slice(0,14)};
 }
