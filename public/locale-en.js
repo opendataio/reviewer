@@ -202,6 +202,7 @@ export const messages = {
   "approval.authoredByMe": "My PR · Reviewed by others",
   "approval.filter.all": "All briefs",
   "approval.filter.mine": "My PRs",
+  "approval.filter.hideMerged": "Hide merged PRs",
   "approval.filter.needsMe": "Needs my attention",
   "approval.noMatchingBriefs": "No approval briefs match this filter.",
   "approval.lastKnown": "Last known · Refresh unavailable",

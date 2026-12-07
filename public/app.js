@@ -42,6 +42,7 @@ function tableHeader(view,key,name) {
 }
 let reviewedFilter=savedPrefs.reviewedFilter || 'all';
 let approvalFilter='all';
+let hideMergedApprovals=false;
 let reviewDayGroup=savedPrefs.reviewDayGroup || 'all';
 let reviewDayMerge=savedPrefs.reviewDayMerge || 'all';
 let reviewDaySort=savedPrefs.reviewDaySort || 'merge';
@@ -1930,7 +1931,8 @@ function approvalStatusUpdated(item) {
     item.prStatus?.checkedAt?when(item.prStatus.checkedAt):uiCopy('ui.awaiting-confirmation');
 }
 function approvalsPage() {
-  const items=state.approvals.filter(matchesProject);
+  const projectItems=state.approvals.filter(matchesProject);
+  const items=hideMergedApprovals ? projectItems.filter(item=>item.prStatus?.state!=='merged') : projectItems;
   const mine=items.filter(item=>item.own);
   const needsMe=items.filter(approvalNeedsMe);
   const views={all:items,mine,needsMe};
@@ -1946,14 +1948,16 @@ function approvalsPage() {
     <td>${when(item.checked)}</td><td>${action(uiCopy("ui.view-bilingual-brief"),'approval-detail',item.id)}</td></tr>`).join('');
   const filters=Object.entries(views).map(([view,list])=>`<button type="button" data-action="approval-filter" data-id="${view}"
     class="button ${view===approvalFilter?'primary':''}" aria-pressed="${view===approvalFilter}">
-    ${uiCopy('approval.filter.'+view)} · ${list.length}</button>`).join('');
+    ${uiCopy('approval.filter.'+view)} · ${list.length}</button>`).join('')+
+    `<button type="button" data-action="approval-hide-merged" class="button ${hideMergedApprovals?'primary':''}"
+      aria-pressed="${hideMergedApprovals}">${uiCopy('approval.filter.hideMerged')}</button>`;
   return hero(uiCopy("ui.approval-brief"),uiCopy("ui.automatically-capture-the-background-changes-and-validation-after-approval"))+
     `<section class="panel"><div class="panel-heading"><h2>${uiCopy("ui.available-briefs")}</h2><div class="actions">${filters}</div></div>
     ${rows?`<div class="table-wrap"><table class="approval-table"><thead><tr>
     ${tableHeader('approvals','pr',uiCopy('ui.pull-request'))}<th scope="col">${uiCopy("ui.merge-status")}</th>
     <th scope="col">${uiCopy('approval.autoMerge')}</th><th scope="col">CI</th>
     ${tableHeader('approvals','updated',uiCopy("ui.summary-updated"))}<th scope="col">${uiCopy("ui.actions")}</th></tr></thead>
-    <tbody>${rows}</tbody></table></div>`:`<p class="empty">${uiCopy(items.length?'approval.noMatchingBriefs':'ui.briefs-are-generated-after-approval')}</p>`}</section>`;
+    <tbody>${rows}</tbody></table></div>`:`<p class="empty">${uiCopy(projectItems.length?'approval.noMatchingBriefs':'ui.briefs-are-generated-after-approval')}</p>`}</section>`;
 }
 const incidentKinds={all:uiCopy("ui.all"),flaky:uiCopy("ui.likely-flaky"),failure:uiCopy("ui.test-or-build-failure"),unknown:uiCopy("ui.cause-unconfirmed-2")};
 function ciIncidentsPage() {
@@ -2538,6 +2542,12 @@ document.addEventListener('click', async event => {
     return;
   }
   if (name==='approval-filter') { approvalFilter=id;render();return; }
+  if (name==='approval-hide-merged') {
+    hideMergedApprovals=!hideMergedApprovals;
+    render();
+    document.querySelector('[data-action=approval-hide-merged]')?.focus();
+    return;
+  }
   if (name==='instances-select-all' || name==='instances-select-none') {
     selectedInstances.clear();
     if (name==='instances-select-all') for (const row of state.deployments.instances.filter(row=>!row.online).slice(0,200)) selectedInstances.add(row.id);

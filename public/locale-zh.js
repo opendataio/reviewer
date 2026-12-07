@@ -202,6 +202,7 @@ export const messages = {
   "approval.authoredByMe": "我的 PR · 他人审查",
   "approval.filter.all": "全部摘要",
   "approval.filter.mine": "我的 PR",
+  "approval.filter.hideMerged": "忽略已合并的 PR",
   "approval.filter.needsMe": "需要我跟进",
   "approval.noMatchingBriefs": "没有符合此筛选条件的批准摘要。",
   "approval.lastKnown": "上次状态 · 暂时无法刷新",

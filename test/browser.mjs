@@ -251,6 +251,13 @@ lines.on('line',line=>{
   assert.match(await approvalRow(63),/Required checks failed[\s\S]*Buildkite fixture[\s\S]*Overall CI failed/);
   assert.match(await approvalRow(64),/Awaiting confirmation[\s\S]*Auto-merge unknown/);
   assert.match(await approvalRow(65),/Closed fixture[\s\S]*Closed/);
+  const hideMerged='[data-action=approval-hide-merged]';
+  await evaluate(`document.querySelector('${hideMerged}').click()`);
+  assert.equal(await evaluate(`document.querySelector('${hideMerged}').getAttribute('aria-pressed')`),'true');
+  assert.equal(await approvalRow(61),undefined);
+  assert.match(await approvalRow(65),/Closed fixture/);
+  assert.match(await approvalRow(64),/Legacy status fixture/);
+  assert.match(await evaluate("document.querySelector('[data-action=approval-filter][data-id=all]').textContent"),/· 5/);
   await evaluate("document.querySelector('[data-action=approval-filter][data-id=mine]').click()");
   assert.equal(await evaluate("document.querySelectorAll('[data-approval-row]').length"),1);
   await evaluate("document.querySelector('[data-action=approval-filter][data-id=needsMe]').click()");
@@ -258,10 +265,14 @@ lines.on('line',line=>{
   await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
   await evaluate("document.querySelector('[data-action=language]').click()");
   await until(async()=>(await approvalRow(2))?.includes('需要人工合并'));
+  assert.match(await evaluate(`document.querySelector('${hideMerged}').textContent`),/忽略已合并的 PR/);
   await evaluate("document.querySelector('[data-action=language]').click()");
   await until(async()=>(await approvalRow(2))?.includes('Needs manual merge'));
   await send('Emulation.clearDeviceMetricsOverride');
   await evaluate("document.querySelector('[data-action=approval-filter][data-id=all]').click()");
+  assert.equal(await approvalRow(61),undefined);
+  await evaluate(`document.querySelector('${hideMerged}').click()`);
+  assert.match(await approvalRow(61),/Merged fixture/);
   await evaluate(`document.querySelector('[data-approval-row="${approvalId}"] [data-action=approval-detail]').click()`);
   const evidence=()=>evaluate("document.querySelector('[data-approval-review]').textContent");
   assert.match(await evidence(),/@other-reviewer/);
