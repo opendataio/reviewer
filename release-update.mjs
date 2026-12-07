@@ -77,7 +77,7 @@ export async function writeUpdateFile(directory,key,value) {
   } finally { await rm(temporary,{force:true}).catch(()=>{}); }
 }
 
-export function releaseUpdater({directory,version,launch,endpoint,busy,readOnly=false,clock=Date.now,head=mainHead,history=mainHistory,historyInterval=300000,
+export function releaseUpdater({directory,version,launch,endpoint,busy,cancelRefresh=()=>{},readOnly=false,clock=Date.now,head=mainHead,history=mainHistory,historyInterval=300000,
   start=(...args)=>{
     const child=spawn(process.execPath,[helper,...args],{detached:true,stdio:'ignore'});
     child.on('error',()=>{});
@@ -156,10 +156,12 @@ export function releaseUpdater({directory,version,launch,endpoint,busy,readOnly=
           await stage(notice);
         }
         draining=supported && (config.enabled || notice.manual) && ['ready','installing'].includes(notice.status) && notice.commit!==version;
-        if (notice.status==='ready' && supported && (config.enabled || notice.manual) && !busy()) {
-          draining=true;
-          try { await writeUpdateFile(directory,'release-notice',{...notice,status:'installing'}); }
-          catch(error) {draining=false;throw error;}
+        if (draining && notice.status==='ready') {
+          cancelRefresh();
+          if (!busy()) {
+            try { await writeUpdateFile(directory,'release-notice',{...notice,status:'installing'}); }
+            catch(error) {draining=false;throw error;}
+          }
         }
         if (['staging','ready','installing'].includes(notice.status) && notice.commit!==version && now-notice.dueAt>20*60000)
           await writeUpdateFile(directory,'release-notice',{...notice,status:'failed',error:'updateTimedOut'});

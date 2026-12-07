@@ -355,6 +355,7 @@ export async function syncReviewDay(manual=false) {
   const window=reviewDayWindow();
   if (trackingPaused() || !window.windowActive || status.running) return;
   const currentWindow=()=>{
+    checkJobCancellation();
     const current=reviewDayWindow();
     return !trackingPaused() && current.windowActive && current.id===window.id;
   };
@@ -388,6 +389,7 @@ export async function syncReviewDay(manual=false) {
         }
       }
       catch (error) {
+        checkJobCancellation();
         failures.push(repo+' · '+error.message);
         for (const row of tracked) rows.set(row.id,{...row,stale:true,ready:false});
       }

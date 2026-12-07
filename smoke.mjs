@@ -823,6 +823,11 @@ const now=Date.now;
 try {
   Date.now=()=>Date.parse(shutdownWindow.windowEnd)-1;
   assert.deepEqual(reviewDaySlackOutbox().map(item=>item.step).sort(),['reply','seen']);
+  const {withJobSignal}=await import('./job-context.mjs');
+  const cancelled=new AbortController();
+  cancelled.abort();
+  await assert.rejects(withJobSignal(cancelled.signal,()=>syncReviewDay()),{name:'AbortError'});
+  assert.deepEqual(store.get('reviewDayBoard','current'),savedBoard);
   Date.now=()=>Date.parse(shutdownWindow.windowEnd);
   await syncReviewDay();
   await importReviewDaySlack({workspace:'T1234',channel:'reviews',through:shutdownWindow.windowEnd,links:[]});

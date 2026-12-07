@@ -44,7 +44,7 @@ import { adminCommandStatus, adminWorkerOnline, startAdminCommands, submitAdminC
 import { instancePresence } from './instance-presence.mjs';
 import {checkedPeriodicInterval} from './periodic-job-policy.mjs';
 import {periodicJobs} from './periodic-jobs.mjs';
-import {jobSignal} from './job-context.mjs';
+import {jobSignal,withJobSignal} from './job-context.mjs';
 import {trafficMonitor,trafficCutoff} from './traffic-monitor.mjs';
 import {releaseUpdater} from './release-update.mjs';
 import {deploymentSwitcher} from './deployment-profile.mjs';
@@ -63,16 +63,21 @@ const internalToken=process.env.REVIEWER_INTERNAL_TOKEN;
 delete process.env.REVIEWER_INTERNAL_TOKEN;
 if (internalToken && (!adminMode || !/^[a-f0-9]{64}$/.test(internalToken)))
   throw Error('Invalid private administrator configuration');
-let adminBusy=()=>false,backgroundBusy=0,routeBusy=0;
+let adminBusy=()=>false,backgroundBusy=0,routeBusy=0,reviewDaySync;
 const historyInterval=runtime.intervals.releaseHistory ?? 300000;
 const busy=()=>storageFailure() || activeReviews().length || authorStatus.running ||
   activeCodexChat() || adminBusy() || backgroundBusy || routeBusy || evolutionBusy() ||
   troubleshootingBusy() || scheduler.snapshot().some(job=>['traffic','retentionSweep'].includes(job.id) && job.status==='running');
 const updater=releaseUpdater({historyInterval,directory:stateDir,version:version?.commit,launch:launchTarget(),
-  endpoint,readOnly:Boolean(internalToken),busy:()=>switcher.draining() || busy()});
+  endpoint,readOnly:Boolean(internalToken),busy:()=>switcher.draining() || busy(),
+  cancelRefresh:()=>{
+    if (!reviewDaySync || reviewDaySync.signal.aborted) return;
+    scheduler.cancel(syncReviewDay.name);
+    reviewDaySync.abort();
+  }});
 const switcher=deploymentSwitcher({directory:stateDir,mode:serviceMode,storage,endpoint,launch:launchTarget(),
   supported:process.platform==='darwin' && !internalToken,hasMongo:deploymentMongoConfigured,
-  prepare:prepareDeploymentStorage,busy,updateBusy:async()=>
+  prepare:prepareDeploymentStorage,busy:()=>Boolean(reviewDaySync) || busy(),updateBusy:async()=>
     ['staging','ready','installing'].includes((await updater.snapshot()).notice.status)});
 const draining=()=>switcher.draining() || updater.draining();
 const presence = instancePresence({mode:serviceMode,port,version});
@@ -112,6 +117,15 @@ const nonce = randomBytes(24).toString('hex');
 const background = (task, ...args) => runBackground(task.name, async () => {
   if (adminMode || draining() || storageFailure()) return {status:'skipped',summary:'unavailable'};
   if (task!==slack && trackingPaused()) return {status:'skipped',summary:'paused'};
+  if (task===syncReviewDay) {
+    if (reviewDaySync) return {status:'skipped',summary:'busy'};
+    const controller=new AbortController();
+    reviewDaySync=controller;
+    try {return await withJobSignal(controller.signal,()=>task(...args));}
+    catch (error) {if (!controller.signal.aborted) throw error;}
+    finally {reviewDaySync=undefined;}
+    return;
+  }
   backgroundBusy++;
   try {return await task(...args);}
   finally {backgroundBusy--;}

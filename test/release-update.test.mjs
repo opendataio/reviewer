@@ -4,6 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
 import {releaseUpdater,writeUpdateFile} from '../release-update.mjs';
+import {periodicJobs} from '../periodic-jobs.mjs';
 
 test('default countdown, cancellation, rescheduling and idle handoff',async()=>{
   const directory=await mkdtemp(join(tmpdir(),'reviewer-update-test-'));
@@ -81,4 +82,39 @@ test('history retains a bounded snapshot and admits an immediate selected main c
     assert.equal((await updater.snapshot()).notice.status,'installing');
     assert.equal((await updater.snapshot()).config.enabled,false);
   } finally { await rm(directory,{recursive:true,force:true}); }
+});
+
+
+test('validated release cancels Review Day refresh and still waits for an active publication',async()=>{
+  const directory=await mkdtemp(join(tmpdir(),'reviewer-update-refresh-'));
+  const scheduler=periodicJobs();
+  const refreshStopped=Promise.withResolvers();
+  const stop=scheduler.start('syncReviewDay',120000,async({signal})=>{
+    await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));
+    refreshStopped.resolve();
+  });
+  try {
+    const version='a'.repeat(40),commit='b'.repeat(40);
+    let publishing=true;
+    const updater=releaseUpdater({directory,version,launch:'gui/501/test',endpoint:'http://127.0.0.1:1234',
+      busy:()=>publishing,cancelRefresh:()=>scheduler.cancel('syncReviewDay')});
+    if (!(await updater.snapshot()).supported) return;
+    const notice={commit,manual:true,dueAt:Date.now()};
+    await writeUpdateFile(directory,'release-notice',{...notice,status:'staging'});
+    await updater.tick({checkHead:false});
+    assert.equal(scheduler.snapshot()[0].status,'running');
+    await writeUpdateFile(directory,'release-notice',{...notice,status:'ready'});
+    await updater.tick({checkHead:false});
+    await refreshStopped.promise;
+    assert.equal(scheduler.snapshot()[0].status,'cancelled');
+    assert.equal((await updater.snapshot()).notice.status,'ready');
+    assert.equal(updater.draining(),true);
+    publishing=false;
+    await updater.tick({checkHead:false});
+    assert.equal((await updater.snapshot()).notice.status,'installing');
+  } finally {
+    scheduler.cancel('syncReviewDay');
+    stop();
+    await rm(directory,{recursive:true,force:true});
+  }
 });
