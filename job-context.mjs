@@ -27,12 +27,6 @@ function track(child) {
   while (processes.size>maxTrackedProcesses) processes.delete(processes.keys().next().value);
   return child;
 }
-export function reattributeProcess(child) {
-  const entry=processes.get(child?.pid);
-  const context=scope.getStore();
-  if (entry && context) entry.context=context;
-  else if (context) track(child);
-}
 function execOptions(file,args,{trackTransport,jobReadOnly,...options}={}) {
   const signal=jobSignal();
   if (!signal) return options;
