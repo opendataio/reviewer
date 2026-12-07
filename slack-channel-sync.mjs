@@ -33,20 +33,28 @@ export function slackChannelItems(matches,account,from,to) {
   return {mentions:[...events.values()].sort((a,b)=>Number(a.ts)-Number(b.ts)),board:[...board.values()]};
 }
 
-export async function sendReviewDayEyes(account,readOutbox,receiveReceipt,send) {
-  const byMessage=new Map();
+export async function sendReviewDayReactions(account,readOutbox,receiveReceipt,send,verifyApproval=()=>false) {
+  const byReaction=new Map();
   for (const task of readOutbox()) {
-    if (task.step!=='seen' || task.workspace!==account.workspace ||
+    if (!['seen','check'].includes(task.step) || task.workspace!==account.workspace ||
         task.channelId!==account.reviewChannel.id || !timestamp.test(task.ts)) continue;
-    if (!byMessage.has(task.ts)) byMessage.set(task.ts,[]);
-    byMessage.get(task.ts).push(task.id);
+    const key=task.step+':'+task.ts;
+    if (!byReaction.has(key)) byReaction.set(key,[]);
+    byReaction.get(key).push(task);
   }
   let failures=0;
-  for (const [ts,ids] of [...byMessage].slice(0,10)) {
+  for (const tasks of [...byReaction.values()].slice(0,10)) {
     checkJobCancellation();
+    const {step,ts}=tasks[0];
     try {
-      await send(account.reviewChannel.id,ts);
-      for (const id of ids) await receiveReceipt({id,step:'seen'});
+      let verified=step==='seen';
+      for (const task of tasks) {
+        if (verified) break;
+        verified=await verifyApproval(task);
+      }
+      if (!verified) continue;
+      await send(account.reviewChannel.id,ts,step==='check'?'white_check_mark':'eyes');
+      for (const {id} of tasks) await receiveReceipt({id,step});
     } catch {
       checkJobCancellation();
       failures++;
@@ -55,7 +63,7 @@ export async function sendReviewDayEyes(account,readOutbox,receiveReceipt,send) 
   return failures;
 }
 
-export function slackChannelSync({account,token,reviewDay,receiveMentions,receiveReviewDay,readOutbox=()=>[],receiveReceipt=()=>{},request=jobFetch,clock=Date.now}) {
+export function slackChannelSync({account,token,reviewDay,receiveMentions,receiveReviewDay,readOutbox=()=>[],receiveReceipt=()=>{},verifyApproval,request=jobFetch,clock=Date.now}) {
   let verified=false, lastScan=0;
   const status={configured:Boolean(token),connected:false};
   async function call(method,params={},httpMethod='GET') {
@@ -119,8 +127,8 @@ export function slackChannelSync({account,token,reviewDay,receiveMentions,receiv
       }
       lastScan=now;
       status.connected=true;
-      const failures=await sendReviewDayEyes(account,readOutbox,receiveReceipt,(channel,timestamp)=>
-        call('reactions.add',{channel,timestamp,name:'eyes'},'POST'));
+      const failures=await sendReviewDayReactions(account,readOutbox,receiveReceipt,(channel,timestamp,name)=>
+        call('reactions.add',{channel,timestamp,name},'POST'),verifyApproval);
       return {summary:failures?'slackReactionFailed':'slackChannelScanned',count:mentions.length};
     } catch(error) {
       status.connected=false;

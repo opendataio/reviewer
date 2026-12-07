@@ -25,7 +25,7 @@ import { saveConnection } from './connection-config.mjs';
 import { nextApproval, refreshApprovalStatuses } from './approval.mjs';
 import { approvalReviewNotes, nextApprovalReviews, refreshApprovalReviews } from './approval-reviews.mjs';
 import { analyzeReviewDayCI, askReviewDayRebase, assignedPRSnapshot, importReviewDaySlack, removeReviewDayRows, reviewDaySnapshot,
-  reviewDaySlackConfig, reviewDaySlackOutbox, reviewDaySlackReceipt, queueReviewDaySlack, saveReviewDaySlack, syncAssignedPRs, syncReviewDay } from './review-day.mjs';
+  reviewDaySlackConfig, reviewDaySlackOutbox, reviewDaySlackReceipt, verifyReviewDaySlackApproval, queueReviewDaySlack, saveReviewDaySlack, syncAssignedPRs, syncReviewDay } from './review-day.mjs';
 import { pendingReviewDayReport, queueReviewDayReport, reviewDayReportActive, reviewDayWindow, saveReviewDayWindow, updateReviewDayReport } from './review-day-window.mjs';
 import { runBackground } from './background.mjs';
 import { actOnCIIncident, actOnOwnCIIncident, ciIncidentSnapshot, jiraConfigFor, nextRequiredCIScan, pendingCIJira, saveCIJira, scanRequiredCI, updateCIJira } from './ci-incidents.mjs';
@@ -142,7 +142,7 @@ const receiveSlackMentions=(workspace,messages)=>importSlackMentions(workspace,m
   (payload,message,source)=>onSlack(payload,message,{...source,backfill:true}),{backfill:true});
 const slackServices={account:slackAccount,reviewDay:reviewDaySlackConfig,
   receiveMentions:receiveSlackMentions,receiveReviewDay:importReviewDaySlack,
-  readOutbox:reviewDaySlackOutbox,receiveReceipt:reviewDaySlackReceipt};
+  readOutbox:reviewDaySlackOutbox,receiveReceipt:reviewDaySlackReceipt,verifyApproval:verifyReviewDaySlackApproval};
 const slackCodex=validSlackCodexSettings(runtime.slackCodex,slackAccount) &&
   slackCodexIntake({...slackServices,config:runtime.slackCodex,
     readCheckpoint:()=>get('config','slackCodexCheckpoint')?.[slackAccount.reviewChannel.id],
@@ -425,7 +425,6 @@ async function route(action, input, fromAdmin=false) {
     return;
   }
   if (action==='review-day-slack') { if (!trackingPaused()) await importReviewDaySlack(input); return; }
-  if (action==='review-day-slack-receipt') { await reviewDaySlackReceipt(input); return; }
   if (action==='review-day-remove') { removeReviewDayRows(input.ids,input.removed!==false); return; }
   if (action==='review-day-queue' || action==='assigned-queue') {
     const assigned=action==='assigned-queue';
@@ -785,7 +784,6 @@ async function handleRequest(req, res, remote) {
     if (adminMode && url.pathname.startsWith('/api/')) return send(res,403,{error:'管理员模式不支持此操作'});
     if (url.pathname === '/api/slack-bridge' && !remote)
       return send(res,200,{nonce,slackSeen:recentSlackProfiles(),reviewDay:{slack:reviewDaySlackConfig()}});
-    if (url.pathname === '/api/review-day-slack-outbox' && !remote) return send(res,200,trackingPaused()?[]:reviewDaySlackOutbox());
     if (url.pathname === '/api/review-day-report-outbox' && !remote) return send(res,200,trackingPaused()?null:pendingReviewDayReport());
     if (url.pathname === '/api/review-day-report-check' && !remote)
       return send(res,200,{active:!trackingPaused() && reviewDayReportActive(url.searchParams.get('id'))});

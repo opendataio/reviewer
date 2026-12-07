@@ -4,7 +4,7 @@ import {isAbsolute,join} from 'node:path';
 import {createInterface} from 'node:readline';
 import {resolveCodexBinary} from './task-agents.mjs';
 import {spawn,checkJobCancellation,jobSignal} from './job-context.mjs';
-import {slackChannelItems,validSlackChannel,sendReviewDayEyes} from './slack-channel-sync.mjs';
+import {slackChannelItems,validSlackChannel,sendReviewDayReactions} from './slack-channel-sync.mjs';
 
 const slackApp='asdk_app_69a1d78e929881919bba0dbda1f6436d';
 const readChannel='slack.slack_read_channel',searchDM='slack.slack_search_public_and_private',addReaction='slack.slack_add_reaction';
@@ -111,8 +111,8 @@ async function runCodex({model,linkId,binary=resolveCodexBinary()},query,process
     if (!threadId) throw Error('slackCodexFailed');
     const call=(tool,args)=>rpc('mcpServer/tool/call',{threadId,server:'codex_apps',tool,arguments:args});
     const snapshot=await readSlackCodexSnapshot(call,{...query,linkId});
-    return await processSnapshot(snapshot,async(channel_id,message_ts)=>{
-      const result=await call(addReaction,{link_id:linkId,channel_id,message_ts,emoji:'eyes'});
+    return await processSnapshot(snapshot,async(channel_id,message_ts,emoji)=>{
+      const result=await call(addReaction,{link_id:linkId,channel_id,message_ts,emoji});
       const data=toolResult(result);
       if (!result || result.isError || data?.ok===false || data?.success===false || data?.error)
         throw Error('slackReactionFailed');
@@ -129,7 +129,7 @@ async function runCodex({model,linkId,binary=resolveCodexBinary()},query,process
   }
 }
 
-export function slackCodexIntake({account,config,reviewDay,receiveMentions,receiveReviewDay,readOutbox=()=>[],receiveReceipt=()=>{},readCheckpoint=()=>null,writeCheckpoint=()=>{},run=runCodex,clock=Date.now}) {
+export function slackCodexIntake({account,config,reviewDay,receiveMentions,receiveReviewDay,readOutbox=()=>[],receiveReceipt=()=>{},verifyApproval,readCheckpoint=()=>null,writeCheckpoint=()=>{},run=runCodex,clock=Date.now}) {
   const checkpoint=readCheckpoint();
   let lastChannel=Number(checkpoint?.channel) || 0,lastDM=Number(checkpoint?.dm) || 0;
   const status={configured:true,connected:false,lastDMCount:null};
@@ -164,7 +164,7 @@ export function slackCodexIntake({account,config,reviewDay,receiveMentions,recei
         status.lastDMCount=dmCount;
         if (dmCount!==null) lastDM=now;
         writeCheckpoint({channel:lastChannel,dm:lastDM});
-        const failures=await sendReviewDayEyes(account,readOutbox,receiveReceipt,sendReaction);
+        const failures=await sendReviewDayReactions(account,readOutbox,receiveReceipt,sendReaction,verifyApproval);
         if (dmCount===null) return {status:'failed',summary:'slackCodexDMUnavailable',count:mentions.length};
         return {summary:failures?'slackReactionFailed':'slackCodexScanned',count:mentions.length};
       });

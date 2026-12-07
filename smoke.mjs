@@ -822,7 +822,7 @@ const savedBoard=store.get('reviewDayBoard','current');
 const now=Date.now;
 try {
   Date.now=()=>Date.parse(shutdownWindow.windowEnd)-1;
-  assert.deepEqual(reviewDaySlackOutbox().map(item=>item.step).sort(),['reply','seen']);
+  assert.deepEqual(reviewDaySlackOutbox().map(item=>item.step).sort(),['seen']);
   const {withJobSignal}=await import('./job-context.mjs');
   const cancelled=new AbortController();
   cancelled.abort();
@@ -891,6 +891,8 @@ if (endpoint==='rate-fixture') {
 }
 const approvalDismissed=existsSync(process.env.FIXTURE_MAINTENANCE_WRITES+'-dismissed');
 const updatedHead=existsSync(process.env.FIXTURE_MAINTENANCE_WRITES+'-updated-head');
+const slackHeadChanged=existsSync(process.env.REVIEWER_STATE+'/slack-new-head');
+const slackRevoked=existsSync(process.env.REVIEWER_STATE+'/slack-revoked');
 const workflowEdit=existsSync(process.env.FIXTURE_MAINTENANCE_WRITES+'-workflow-edit');
 const saved=comment=>{
   const file=${JSON.stringify(temporary)}+'/edited-'+comment.id;
@@ -961,7 +963,10 @@ const data={
     previous_filename:workflowEdit?'.github/workflows/old.yml':undefined,patch:'@@ -1 +1 @@\\n+if not value: return'}]],
   'repos/${repo}/pulls?state=open&head=author%3Atopic&per_page=100':[[${JSON.stringify(maintenancePR)}]],
   'repos/${repo}/pulls/42':{...${JSON.stringify(maintenancePR)},number:42,additions:1,deletions:0,
-    title:'Slack bulletin',html_url:'https://github.com/${repo}/pull/42'},
+    title:'Slack bulletin',html_url:'https://github.com/${repo}/pull/42',
+    head:{sha:slackHeadChanged?'new-head':'${maintenanceHead}'}},
+  'repos/${repo}/pulls/42/reviews?per_page=100':[[{id:42,state:slackRevoked?'DISMISSED':'APPROVED',
+    commit_id:'${maintenanceHead}',user:{login:'viewer'}}]],
   '${maintenanceEndpoint}':[{workflow_runs:[${JSON.stringify(workflowRun)},
     {...${JSON.stringify(workflowRun)},id:82,head_branch:'other'}, {...${JSON.stringify(workflowRun)},id:83,pull_requests:[{number:78}]}]}],
 };
@@ -1021,8 +1026,9 @@ const slackBackfillState=await mkdtemp(join(temporary,'review-slack-backfill-'))
 const slackBackfillFixture=spawnSync(process.execPath,['--input-type=module','-e',`
 import assert from 'node:assert/strict';
 import {get,put,settings} from './store.mjs';
+import {writeFileSync,unlinkSync} from 'node:fs';
 import {saveReviewDayWindow} from './review-day-window.mjs';
-import {importReviewDaySlack,reviewDaySlackConfig,reviewDaySlackOutbox,reviewDaySlackReceipt} from './review-day.mjs';
+import {importReviewDaySlack,reviewDaySlackConfig,reviewDaySlackOutbox,reviewDaySlackReceipt,verifyReviewDaySlackApproval} from './review-day.mjs';
 const source={workspace:'T1234',channel:'C1234'};
 const through='2020-01-02T11:00:00.000Z';
 Date.now=()=>Date.parse(through);
@@ -1044,6 +1050,20 @@ assert.equal(reviewDaySlackConfig().since,through);
 assert.equal(get('pr','${repo}#42')?.phase,'queued');
 assert.equal(get('reviewDaySlackWork',work.id)?.trigger,work.id);
 assert.equal(get('reviewDaySlackWork',work.id)?.seen,undefined);
+const stored=get('reviewDaySlackWork',work.id);
+put('draft','${repo}#42',{head:stored.head,version:'fixture-approval',trigger:work.id,state:'approved',
+  approvalOrigin:'reviewer',approvalUrl:'https://github.com/${repo}/pull/42#pullrequestreview-42'});
+const check=reviewDaySlackOutbox().find(row=>row.step==='check');
+assert.ok(check);
+assert.equal(await verifyReviewDaySlackApproval(check),true);
+writeFileSync(process.env.REVIEWER_STATE+'/slack-new-head','');
+assert.equal(await verifyReviewDaySlackApproval(check),false);
+unlinkSync(process.env.REVIEWER_STATE+'/slack-new-head');
+writeFileSync(process.env.REVIEWER_STATE+'/slack-revoked','');
+assert.equal(await verifyReviewDaySlackApproval(check),false);
+unlinkSync(process.env.REVIEWER_STATE+'/slack-revoked');
+await reviewDaySlackReceipt(check);
+assert.ok(!reviewDaySlackOutbox().some(row=>row.step==='check'));
 await reviewDaySlackReceipt({id:work.id,step:'seen'});
 await importReviewDaySlack(batch);
 assert.equal(get('pr','${repo}#42').triggers.length,1);

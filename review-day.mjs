@@ -1,7 +1,7 @@
 import { requiredReviewDayCI } from './pr-status.mjs';
 export { requiredReviewDayCI } from './pr-status.mjs';
 import { createHash } from 'node:crypto';
-import { gh, parsePR, pull, viewer } from './github.mjs';
+import { gh, parsePR, pull, pullReviews, viewer } from './github.mjs';
 import { ciPlan, fullLabelFor } from './author-policy.mjs';
 import { changedLines } from './review-policy.mjs';
 import { enqueueManual, nextReview } from './review.mjs';
@@ -542,33 +542,49 @@ export async function importReviewDaySlack({workspace,channel,links,through,comp
   if (complete) await queueReviewDaySlack();
 }
 
-function slackOutcome(task) {
-  if (task.outcome) return task.outcome;
+function slackApproval(task) {
   const draft=get('draft',task.pr);
-  if (!task.trigger || draft?.trigger!==task.trigger || draft.head!==task.head) return '';
-  if (draft.state==='approved') return draft.approvalOrigin==='reviewer'?'approved':'already approved';
-  if (draft.mergeConflict && ['sent','quiet','resolved'].includes(draft.state)) return 'conflict';
-  if (draft.state==='sent') return 'commented';
-  if (['quiet','resolved'].includes(draft.state)) return 'reviewed';
-  return '';
+  return task.trigger && draft?.trigger===task.trigger && draft.head===task.head &&
+    draft.state==='approved' && draft.approvalOrigin==='reviewer' && draft.approvalUrl ? draft : null;
 }
 
 const activeSlackTask=(task,config)=>config.enabled && task.workspace===config.workspace && task.channel===config.channel &&
   task.at>=config.windowStart && task.at<config.windowEnd;
+const slackMessageKey=task=>[task.workspace,task.channelId,task.ts].join(':');
 
 export function reviewDaySlackOutbox() {
   const config=reviewDaySlackConfig();
   if (trackingPaused() || !config.enabled || !config.windowActive) return [];
   const rows=savedRows();
-  return list('reviewDaySlackWork').filter(task=>activeSlackTask(task,config) && !prTrackingPaused(task.pr) && !rows.get(task.pr)?.draft)
-    .flatMap(task=>{
-      const outcome=slackOutcome(task);
-      const step=!task.seen?'seen':outcome && !task.replied?'reply':task.replied && !task.reacted?'react':
-        task.reacted && outcome==='approved' && !task.checked?'check':'';
-      return step?[{id:task.id,workspace:task.workspace,channelId:task.channelId,ts:task.ts,step,
-        ...(step==='reply'?{text:`${outcome==='conflict'?'Merge conflict. Could you rebase?':outcome[0].toUpperCase()+outcome.slice(1)+'.'} ${task.url}`}:{emoji:step==='seen'?'eyes':step==='check'?'white_check_mark':'speech_balloon'}),
-      }]:[];
-    }).slice(0,40);
+  const tasks=list('reviewDaySlackWork').filter(task=>activeSlackTask(task,config));
+  const checked=new Set(tasks.filter(task=>task.checked).map(slackMessageKey));
+  const checks=[],seen=[];
+  for (const task of tasks) {
+    if (prTrackingPaused(task.pr) || rows.get(task.pr)?.draft) continue;
+    const target={id:task.id,workspace:task.workspace,channelId:task.channelId,ts:task.ts};
+    if (!checked.has(slackMessageKey(task)) && slackApproval(task))
+      checks.push({...target,step:'check',emoji:'white_check_mark'});
+    if (!task.seen) seen.push({...target,step:'seen',emoji:'eyes'});
+  }
+  return [...checks.slice(0,20),...seen].slice(0,40);
+}
+
+export async function verifyReviewDaySlackApproval({id}) {
+  const task=get('reviewDaySlackWork',id);
+  const config=reviewDaySlackConfig();
+  const draft=task && slackApproval(task);
+  const target=task && parsePR(task.url);
+  if (!draft || !target || task.checked || !config.windowActive || !activeSlackTask(task,config) ||
+      trackingPaused() || prTrackingPaused(task.pr)) return false;
+  const [remote,reviews]=await Promise.all([pull(target.repo,target.number),pullReviews(target.repo,target.number)]);
+  const reviewId=draft.approvalUrl.match(/#pullrequestreview-(\d+)$/)?.[1];
+  const approval=reviews.find(review=>review.html_url===draft.approvalUrl || reviewId===String(review.id));
+  const login=approval?.user?.login;
+  const latest=login && reviews.findLast(review=>review.user?.login===login && ['APPROVED','CHANGES_REQUESTED','DISMISSED'].includes(review.state));
+  const current=reviewDaySlackConfig();
+  return Boolean(!trackingPaused() && !prTrackingPaused(task.pr) && current.windowActive && activeSlackTask(task,current) &&
+    slackApproval(task)?.version===draft.version && remote.head?.sha===task.head && !remote.draft && (remote.state==='open' || remote.merged===true) &&
+    approval?.state==='APPROVED' && approval.commit_id===task.head && latest?.state==='APPROVED' && latest.commit_id===task.head);
 }
 
 let slackQueueRun;
@@ -627,11 +643,7 @@ export async function reviewDaySlackReceipt({id,step}) {
   if (!task || !activeSlackTask(task,config)) return;
   if (step==='seen' && !task.seen) {
     if (config.windowActive) put('reviewDaySlackWork',id,{...task,seen:true});
-  } else if (step==='reply' && task.seen && !task.replied && slackOutcome(task)) {
-    put('reviewDaySlackWork',id,{...task,replied:true,outcome:slackOutcome(task)});
-  } else if (step==='react' && task.replied && !task.reacted) {
-    put('reviewDaySlackWork',id,{...task,reacted:true});
-  } else if (step==='check' && task.reacted && task.outcome==='approved' && !task.checked) {
+  } else if (step==='check' && !task.checked) {
     put('reviewDaySlackWork',id,{...task,checked:true});
   }
 }

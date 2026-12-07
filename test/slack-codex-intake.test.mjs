@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {sendReviewDayReactions} from '../slack-channel-sync.mjs';
 import {readSlackCodexSnapshot,slackCodexIntake} from '../slack-codex-intake.mjs';
 
 const query={channel:'C12345',linkId:'link_12345',oldest:1796600000,latest:1796612400,dmAfter:1796611500};
@@ -59,5 +60,20 @@ test('eyes delivery is limited to configured messages, runs after intake, and re
   assert.equal((await sync()).summary,'slackCodexScanned');
   assert.deepEqual(receipts,['request','same-message']);
   await sync();
-  assert.deepEqual(calls,[[task.channelId,task.ts],[task.channelId,task.ts]]);
+  assert.deepEqual(calls,[[task.channelId,task.ts,'eyes'],[task.channelId,task.ts,'eyes']]);
+});
+
+test('a verified approval sends one check to the original message regardless of the eyes receipt',async()=>{
+  const account={workspace:'T12345',reviewChannel:{id:query.channel}};
+  const task={id:'old-head',channelId:query.channel,workspace:account.workspace,ts:'1796612340.000001',step:'check'};
+  const tasks=[task,{...task,id:'current'},{...task,id:'another-pr'},{...task,id:'ack',step:'seen'}];
+  const sent=[],receipts=[];
+  await sendReviewDayReactions(account,()=>tasks,async receipt=>receipts.push(receipt),
+    async(...args)=>sent.push(args),async row=>row.id==='current');
+  assert.deepEqual(sent,[[task.channelId,task.ts,'white_check_mark'],[task.channelId,task.ts,'eyes']]);
+  assert.ok(receipts.some(row=>row.id==='current' && row.step==='check'));
+  sent.length=0;
+  await sendReviewDayReactions(account,()=>[task],()=>assert.fail('stale approval cannot be acknowledged'),
+    async(...args)=>sent.push(args),async()=>false);
+  assert.deepEqual(sent,[]);
 });
