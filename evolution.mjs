@@ -194,7 +194,7 @@ export function directEvolutionFix(plan,files,changes,edits) {
   if (additions?.length) return additions.every(state=>indexedStates.has(state));
   // Retain the existing suggestion ranking scope.
   const start='available.add(value);\n';
-  const end='      .map(value=>({value:sign+key+';
+  const end='      .map(value=>';
   const begin=before.indexOf(start)+start.length;
   const finish=before.indexOf(end,begin);
   return before.includes(start) && finish>begin && after.startsWith(before.slice(0,begin)) &&

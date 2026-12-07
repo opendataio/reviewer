@@ -70,7 +70,7 @@ else process.exit(1);
       assert.ok(!canMergeAuditedPlan({...candidatePlan,linkedPull:true},pull,githubCheck));
       const filter='public/pr-filter.js';
       const source=readFileSync(filter,'utf8');
-      const anchor='      .map(value=>({value:sign+key+';
+      const anchor='      .map(value=>';
       const changed=source.replace(anchor,'      .sort((a,b)=>a.localeCompare(b))\\n'+anchor);
       assert.notEqual(changed,source);
       const direct=(plan,body)=>directEvolutionFix(plan,{[filter]:source},{[filter]:body},[{old:'old sort',replacement:'new sort'}]);
