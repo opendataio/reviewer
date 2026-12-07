@@ -100,13 +100,15 @@ export function drawReviewDayCharts(root,bins,{language,timeZone,dark,throughLab
       const stride=Math.max(1,Math.ceil(bins.length/6));
       const endLabel=time.format(end);
       const endLabelLeft=right-ctx.measureText(endLabel).width/2;
+      let previousLabelRight=-Infinity;
       for (let index=0;index<bins.length;index+=stride) {
         const at=bins[index].at;
         const label=time.format(at);
         const labelX=x(at);
-        const labelRight=labelX+ctx.measureText(label).width/2;
-        if (labelRight+8>endLabelLeft) break;
+        const halfWidth=ctx.measureText(label).width/2;
+        if (labelX-halfWidth<previousLabelRight+8 || labelX+halfWidth+8>endLabelLeft) continue;
         ctx.fillText(label,labelX,bottom+19);
+        previousLabelRight=labelX+halfWidth;
       }
       ctx.fillText(endLabel,right,bottom+19);
       if (cursor) {
