@@ -17,12 +17,20 @@ export function compilePRFilter(query,viewer) {
     const key=normalize(word.slice(0,split));
     const qualified=split>0 && Object.hasOwn(qualifiers,key);
     const value=normalize(unquote(qualified?word.slice(split+1):word));
-    return {key:qualified?key:'',value:logins.has(key) && value!=='@me'?value.replace(/^@/,''):value,negate};
+    const reference=qualified?null:/^(?:([a-z0-9-]+\/[a-z0-9_.-]+))?#(\d+)$/.exec(value);
+    return {key:qualified?key:'',value:logins.has(key) && value!=='@me'?value.replace(/^@/,''):value,negate,reference};
   }).filter(term=>term.value);
-  return row=>terms.every(({key,value,negate})=>{
+  return row=>terms.every(({key,value,negate,reference})=>{
     const target=logins.has(key) && value==='@me'?normalize(viewer):value;
-    const found=key?(row[key] || []).includes(target):
-      /^#\d+$/.test(value)?row.number===Number(value.slice(1)):row.text.includes(value);
+    let found;
+    if (key) {
+      found=(row[key] || []).includes(target);
+    } else if (reference) {
+      const [,repo,number]=reference;
+      found=row.number===Number(number) && (!repo || (row.repo || []).includes(repo));
+    } else {
+      found=row.text.includes(value);
+    }
     return negate?!found:found;
   });
 }
