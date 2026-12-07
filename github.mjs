@@ -64,9 +64,19 @@ export async function gh(endpoint, payload, pages = false, { allowEmpty = false,
   });
 }
 export async function search(qualifiers, limit = 40) {
-  const data = await gh('search/issues?q=' + encodeURIComponent('is:pr ' + qualifiers) +
-    '&sort=updated&order=desc&per_page=' + limit);
-  return data.items.map(x => parsePR(x.html_url)).filter(Boolean);
+  const query='is:pr '+qualifiers;
+  try {
+    const result=await gh('graphql',{query:`query{search(type:ISSUE,first:${limit},
+      query:${JSON.stringify(query+' sort:updated-desc')}){nodes{... on PullRequest{number repository{nameWithOwner}}}}}`});
+    const nodes=result.data?.search?.nodes;
+    if (!Array.isArray(nodes) || result.errors?.length) throw Error();
+    return nodes.filter(row=>row?.number && row.repository?.nameWithOwner)
+      .map(row=>({repo:row.repository.nameWithOwner,number:row.number}));
+  } catch {
+    checkJobCancellation();
+    const data=await gh('search/issues?q='+encodeURIComponent(query)+'&sort=updated&order=desc&per_page='+limit);
+    return data.items.map(item=>parsePR(item.html_url)).filter(Boolean);
+  }
 }
 export const pull = (repo, number) => gh(`repos/${repo}/pulls/${number}`);
 export const pullFiles = (repo, number) => gh(`repos/${repo}/pulls/${number}/files?per_page=100`,undefined,true).then(pages=>pages.flat());
