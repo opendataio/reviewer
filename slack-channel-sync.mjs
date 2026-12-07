@@ -33,17 +33,42 @@ export function slackChannelItems(matches,account,from,to) {
   return {mentions:[...events.values()].sort((a,b)=>Number(a.ts)-Number(b.ts)),board:[...board.values()]};
 }
 
-export function slackChannelSync({account,token,reviewDay,receiveMentions,receiveReviewDay,request=jobFetch,clock=Date.now}) {
+export async function sendReviewDayEyes(account,readOutbox,receiveReceipt,send) {
+  const byMessage=new Map();
+  for (const task of readOutbox()) {
+    if (task.step!=='seen' || task.workspace!==account.workspace ||
+        task.channelId!==account.reviewChannel.id || !timestamp.test(task.ts)) continue;
+    if (!byMessage.has(task.ts)) byMessage.set(task.ts,[]);
+    byMessage.get(task.ts).push(task.id);
+  }
+  let failures=0;
+  for (const [ts,ids] of [...byMessage].slice(0,10)) {
+    checkJobCancellation();
+    try {
+      await send(account.reviewChannel.id,ts);
+      for (const id of ids) await receiveReceipt({id,step:'seen'});
+    } catch {
+      checkJobCancellation();
+      failures++;
+    }
+  }
+  return failures;
+}
+
+export function slackChannelSync({account,token,reviewDay,receiveMentions,receiveReviewDay,readOutbox=()=>[],receiveReceipt=()=>{},request=jobFetch,clock=Date.now}) {
   let verified=false, lastScan=0;
   const status={configured:Boolean(token),connected:false};
   async function call(method,params={},httpMethod='GET') {
     const url=new URL('https://slack.com/api/'+method);
-    url.search=new URLSearchParams(params);
+    const post=httpMethod==='POST';
+    if (!post) url.search=new URLSearchParams(params);
     const response=await request(url,{method:httpMethod,headers:{Authorization:'Bearer '+token},
+      ...(post && {body:new URLSearchParams(params).toString(),headers:{Authorization:'Bearer '+token,
+        'Content-Type':'application/x-www-form-urlencoded'}}),
       redirect:'error',signal:AbortSignal.timeout(15000)});
     if (!response.ok) throw Error('Slack HTTP '+response.status);
     const data=await response.json();
-    if (!data.ok) throw Error('Slack '+(/^[a-z_]{1,40}$/.test(data.error || '')?data.error:'request_failed'));
+    if (!data.ok && !(method==='reactions.add' && data.error==='already_reacted')) throw Error('Slack '+(/^[a-z_]{1,40}$/.test(data.error || '')?data.error:'request_failed'));
     return data;
   }
   async function run() {
@@ -94,7 +119,9 @@ export function slackChannelSync({account,token,reviewDay,receiveMentions,receiv
       }
       lastScan=now;
       status.connected=true;
-      return {summary:'slackChannelScanned',count:mentions.length};
+      const failures=await sendReviewDayEyes(account,readOutbox,receiveReceipt,(channel,timestamp)=>
+        call('reactions.add',{channel,timestamp,name:'eyes'},'POST'));
+      return {summary:failures?'slackReactionFailed':'slackChannelScanned',count:mentions.length};
     } catch(error) {
       status.connected=false;
       throw error;

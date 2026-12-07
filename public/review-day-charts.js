@@ -75,7 +75,7 @@ export function drawReviewDayCharts(root,bins,{language,timeZone,dark,throughLab
     const start=bins[0].at;
     const end=bins.at(-1).until;
     const x=at=>left+(right-left)*(at-start)/(end-start);
-    const pointX=bin=>x(bin.counts?bin.through:bin.until);
+    const pointX=bin=>x(bin.counts?bin.through:bin.at);
     const highest=Math.max(1,...bins.flatMap(bin=>selected.map(({key})=>bin.counts?.[key] || 0)));
     const step=Math.ceil(highest/4);
     const maximum=Math.ceil(highest/step)*step;
@@ -100,13 +100,15 @@ export function drawReviewDayCharts(root,bins,{language,timeZone,dark,throughLab
       const stride=Math.max(1,Math.ceil(bins.length/6));
       const endLabel=time.format(end);
       const endLabelLeft=right-ctx.measureText(endLabel).width/2;
+      let previousLabelRight=-Infinity;
       for (let index=0;index<bins.length;index+=stride) {
         const at=bins[index].at;
         const label=time.format(at);
         const labelX=x(at);
-        if (labelX+ctx.measureText(label).width/2+4<=endLabelLeft) {
-          ctx.fillText(label,labelX,bottom+19);
-        }
+        const halfWidth=ctx.measureText(label).width/2;
+        if (labelX-halfWidth<previousLabelRight+8 || labelX+halfWidth+8>endLabelLeft) continue;
+        ctx.fillText(label,labelX,bottom+19);
+        previousLabelRight=labelX+halfWidth;
       }
       ctx.fillText(endLabel,right,bottom+19);
       if (cursor) {

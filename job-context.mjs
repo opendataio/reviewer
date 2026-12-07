@@ -7,6 +7,14 @@ const processes=new Map();
 const execPromise=promisify(nativeExecFile);
 const maxTrackedProcesses=1024;
 export const runInJob=(context,task)=>scope.run(context,task);
+export function withJobSignal(signal,task) {
+  const context=scope.getStore();
+  return scope.run({
+    ...context,
+    signal:context ? AbortSignal.any([context.signal,signal]) : signal,
+    account:context?.account || (()=>{}),
+  },task);
+}
 export function withoutJobCancellation(task) {
   const context=scope.getStore();
   return context?scope.run({...context,signal:new AbortController().signal},task):task();

@@ -17,12 +17,20 @@ export function compilePRFilter(query,viewer) {
     const key=normalize(word.slice(0,split));
     const qualified=split>0 && Object.hasOwn(qualifiers,key);
     const value=normalize(unquote(qualified?word.slice(split+1):word));
-    return {key:qualified?key:'',value:logins.has(key) && value!=='@me'?value.replace(/^@/,''):value,negate};
+    const reference=qualified?null:/^(?:([a-z0-9-]+\/[a-z0-9_.-]+))?#(\d+)$/.exec(value);
+    return {key:qualified?key:'',value:logins.has(key) && value!=='@me'?value.replace(/^@/,''):value,negate,reference};
   }).filter(term=>term.value);
-  return row=>terms.every(({key,value,negate})=>{
+  return row=>terms.every(({key,value,negate,reference})=>{
     const target=logins.has(key) && value==='@me'?normalize(viewer):value;
-    const found=key?(row[key] || []).includes(target):
-      /^#\d+$/.test(value)?row.number===Number(value.slice(1)):row.text.includes(value);
+    let found;
+    if (key) {
+      found=(row[key] || []).includes(target);
+    } else if (reference) {
+      const [,repo,number]=reference;
+      found=row.number===Number(number) && (!repo || (row.repo || []).includes(repo));
+    } else {
+      found=row.text.includes(value);
+    }
     return negate?!found:found;
   });
 }
@@ -48,7 +56,10 @@ export function suggestPRFilters(query,caret,rows) {
     const fragmentFor=value=>value==='@me'?fragment:loginFragment;
     options=[...available].filter(value=>value.includes(fragmentFor(value)))
       .sort((a,b)=>Number(!a.startsWith(fragmentFor(a)))-Number(!b.startsWith(fragmentFor(b))))
-      .map(value=>({value:sign+key+':'+(/[\s"\\]/.test(value)?JSON.stringify(value):value),detail:qualifiers[key]}));
+      .map(value=>{
+        const quoted=/[\s"\\]/.test(value)?'"'+value.replace(/["\\]/g,'\\$&')+'"':value;
+        return {value:sign+key+':'+quoted,detail:qualifiers[key]};
+      });
   } else options=[];
   return {start,end,options:options.slice(0,14)};
 }
@@ -57,7 +68,7 @@ export function indexPR(pr,options={}) {
   const fields={...pr,...options};
   const {number,repo,author,headRef,baseRef,labels,reviewers,assignees,phase,draft,approved,merged,paused,result,recommendation}=fields;
   const githubState=normalize(fields.state || fields.githubState || (phase==='closed' || phase==='merged'?phase:''));
-  const disposition=merged===true?'merged':githubState;
+  const disposition=merged===true || phase==='merged'?'merged':githubState;
   const is=[disposition,draft===true?'draft':draft===false?'ready-for-review':'',approved?'approved':'',paused?'paused':'',
     fields.conflict?'conflict':'',fields.ready?'mergeable':'',fields.quotaFree?'quota-free':'',
     fields.autoMerge==='suggested'?'auto-merge-suggested':'',fields.autoMerge==='enabled'?'auto-merge-enabled':'',

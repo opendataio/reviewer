@@ -26,9 +26,38 @@ test('a successful scan forwards channel data and only exposes private-message t
   const forwarded=[];
   const {sync,status}=slackCodexIntake({account,config:{},clock:()=>query.latest*1000,
     reviewDay:()=>({}),receiveMentions:async (w,m)=>forwarded.push([w,m]),receiveReviewDay:async()=>{},
-    run:async()=>readSlackCodexSnapshot(async tool=>tool.endsWith('read_channel')?
-      reply({messages,pagination_info:complete}):reply({results:'No results found.'}),query)});
+    run:async(_config,_query,process)=>process(await readSlackCodexSnapshot(async tool=>tool.endsWith('read_channel')?
+      reply({messages,pagination_info:complete}):reply({results:'No results found.'}),query))});
   assert.deepEqual(await sync(),{summary:'slackCodexScanned',count:1});
   assert.equal(forwarded[0][1][0].urls[0],url);
   assert.equal(status.lastDMCount,0);
+});
+
+
+test('eyes delivery is limited to configured messages, runs after intake, and retries without blocking the scan',async()=>{
+  const account={workspace:'T12345',recipient:'U12345',reviewChannel:{id:'C12345',name:'pr-reviews'}};
+  const task={id:'request',step:'seen',workspace:account.workspace,channelId:query.channel,ts:'1796612340.000001'};
+  const receipts=[],calls=[];
+  let fail=true,stored=false;
+  const {sync,status}=slackCodexIntake({account,config:{},clock:()=>query.latest*1000,
+    reviewDay:()=>({enabled:true,windowActive:true,workspace:account.workspace,channel:'pr-reviews',
+      windowStart:new Date(query.oldest*1000).toISOString()}),
+    receiveMentions:async()=>{},receiveReviewDay:async()=>{stored=true;},
+    readOutbox:()=>[task,{...task,id:'same-message'},{...task,id:'other-channel',channelId:'C99999'}]
+      .filter(row=>!receipts.includes(row.id)),
+    receiveReceipt:async({id})=>receipts.push(id),
+    run:async(_config,_query,process)=>process({messages:[],dmCount:0},async(...args)=>{
+      assert.equal(stored,true);
+      calls.push(args);
+      if (fail) throw Error('Slack declined');
+    }),
+  });
+  assert.equal((await sync()).summary,'slackReactionFailed');
+  assert.equal(status.connected,true);
+  assert.deepEqual(receipts,[]);
+  fail=false;
+  assert.equal((await sync()).summary,'slackCodexScanned');
+  assert.deepEqual(receipts,['request','same-message']);
+  await sync();
+  assert.deepEqual(calls,[[task.channelId,task.ts],[task.channelId,task.ts]]);
 });

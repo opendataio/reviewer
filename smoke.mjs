@@ -823,6 +823,11 @@ const now=Date.now;
 try {
   Date.now=()=>Date.parse(shutdownWindow.windowEnd)-1;
   assert.deepEqual(reviewDaySlackOutbox().map(item=>item.step).sort(),['reply','seen']);
+  const {withJobSignal}=await import('./job-context.mjs');
+  const cancelled=new AbortController();
+  cancelled.abort();
+  await assert.rejects(withJobSignal(cancelled.signal,()=>syncReviewDay()),{name:'AbortError'});
+  assert.deepEqual(store.get('reviewDayBoard','current'),savedBoard);
   Date.now=()=>Date.parse(shutdownWindow.windowEnd);
   await syncReviewDay();
   await importReviewDaySlack({workspace:'T1234',channel:'reviews',through:shutdownWindow.windowEnd,links:[]});
@@ -955,6 +960,8 @@ const data={
   'repos/${repo}/pulls/77/files?per_page=100':[[{filename:workflowEdit?'renamed.yml':'src/change.py',
     previous_filename:workflowEdit?'.github/workflows/old.yml':undefined,patch:'@@ -1 +1 @@\\n+if not value: return'}]],
   'repos/${repo}/pulls?state=open&head=author%3Atopic&per_page=100':[[${JSON.stringify(maintenancePR)}]],
+  'repos/${repo}/pulls/42':{...${JSON.stringify(maintenancePR)},number:42,additions:1,deletions:0,
+    title:'Slack bulletin',html_url:'https://github.com/${repo}/pull/42'},
   '${maintenanceEndpoint}':[{workflow_runs:[${JSON.stringify(workflowRun)},
     {...${JSON.stringify(workflowRun)},id:82,head_branch:'other'}, {...${JSON.stringify(workflowRun)},id:83,pull_requests:[{number:78}]}]}],
 };
@@ -1013,9 +1020,9 @@ checks.push('GitHub secondary rate limit backs off REST and GraphQL requests');
 const slackBackfillState=await mkdtemp(join(temporary,'review-slack-backfill-'));
 const slackBackfillFixture=spawnSync(process.execPath,['--input-type=module','-e',`
 import assert from 'node:assert/strict';
-import {get,put} from './store.mjs';
+import {get,put,settings} from './store.mjs';
 import {saveReviewDayWindow} from './review-day-window.mjs';
-import {importReviewDaySlack,reviewDaySlackConfig,reviewDaySlackOutbox} from './review-day.mjs';
+import {importReviewDaySlack,reviewDaySlackConfig,reviewDaySlackOutbox,reviewDaySlackReceipt} from './review-day.mjs';
 const source={workspace:'T1234',channel:'C1234'};
 const through='2020-01-02T11:00:00.000Z';
 Date.now=()=>Date.parse(through);
@@ -1031,9 +1038,15 @@ await importReviewDaySlack({...batch,complete:false});
 assert.equal(reviewDaySlackConfig().since,'');
 const [work]=reviewDaySlackOutbox();
 assert.deepEqual(reviewDaySlackOutbox(),[{id:work.id,workspace:source.workspace,channelId:source.channel,ts:first.ts,step:'seen',emoji:'eyes'}]);
-put('reviewDaySlackWork',work.id,{...get('reviewDaySlackWork',work.id),seen:true});
+put('config','settings',{...settings(),scan:true,reviewMode:'paused'});
 await importReviewDaySlack(batch);
 assert.equal(reviewDaySlackConfig().since,through);
+assert.equal(get('pr','${repo}#42')?.phase,'queued');
+assert.equal(get('reviewDaySlackWork',work.id)?.trigger,work.id);
+assert.equal(get('reviewDaySlackWork',work.id)?.seen,undefined);
+await reviewDaySlackReceipt({id:work.id,step:'seen'});
+await importReviewDaySlack(batch);
+assert.equal(get('pr','${repo}#42').triggers.length,1);
 assert.deepEqual(reviewDaySlackOutbox(),[]);
 `],{cwd:root,env:{...process.env,PATH:temporary+':'+process.env.PATH,REVIEWER_STATE:slackBackfillState},encoding:'utf8',timeout:10000});
 assert.equal(slackBackfillFixture.status,0,slackBackfillFixture.stderr || String(slackBackfillFixture.error));

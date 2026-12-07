@@ -20,6 +20,12 @@ test('legacy and new CI waits resume only for the same eligible head with passin
   assert.equal(waitingForCI({...draft,ciWait:false}),false);
   assert.equal(waitingForCI({...draft,state:'uncertain',ciWait:true}),false);
   assert.equal(waitingForCI({...draft,state:'quiet',ciWait:true}),true);
+  const pending={state:'waiting',checks:[{bucket:'pass'},{bucket:'pending'}]};
+  const legacyQuiet={...draft,state:'quiet',ciWait:true,limited:false};
+  assert.equal(canResumeCI(pr,legacyQuiet,pending),true);
+  for(const patch of [{ciApprovalPolicy:1},{limited:true},{mergeConflict:true},{failedRequired:[{}]},{summary:'Please add a test.'}])
+    assert.equal(canResumeCI(pr,{...legacyQuiet,...patch},pending),false);
+  assert.equal(canResumeCI(pr,legacyQuiet,{...pending,checks:[...pending.checks,{bucket:'fail'}]}),false);
 });
 test('CI recovery bypasses unchanged conversation and exhausted quota, persists its queue, and respects pauses',async()=>{
   const state=await mkdtemp(join(tmpdir(),'reviewer-ci-resume-'));
@@ -43,13 +49,19 @@ else if(args.includes('repos/example/project/pulls/42/reviews?per_page=100') && 
 }
 else if(args.includes('--paginate')) console.log('[[]]');
 else if(args.includes('repos/example/project/pulls/42/reviews')) {
+ const payload=JSON.parse(fs.readFileSync(0,'utf8'));
  fs.appendFileSync(${JSON.stringify(join(state,'writes'))},'review\\n');
+ fs.writeFileSync(${JSON.stringify(join(state,'approval.json'))},JSON.stringify(payload));
  console.log(JSON.stringify({state:'APPROVED',commit_id:'head',html_url:'https://github.com/example/project/pull/42#pullrequestreview-1'}));
 } else console.log('{}');
 `,{mode:0o700});
     await writeFile(join(state,'codex'),`#!${process.execPath}
 process.stdin.resume();
-process.stdin.on('end',()=>console.log(JSON.stringify({decision:'hold',reason:'Check this path.',summary:'Could you cover the empty input case?',comments:[]})));
+process.stdin.on('end',()=>{
+  const approve=require('node:fs').existsSync(__dirname+'/model-approval');
+  console.log(JSON.stringify(approve?{decision:'approve',reason:'The code is sound.',summary:'',comments:[]}:
+    {decision:'hold',reason:'Check this path.',summary:'Could you cover the empty input case?',comments:[]}));
+});
 `,{mode:0o700});
     await run(process.execPath,['--input-type=module','-e',`
       import assert from 'node:assert/strict';
@@ -79,19 +91,25 @@ process.stdin.on('end',()=>console.log(JSON.stringify({decision:'hold',reason:'C
       assert.equal(await resumeCIReview(get('pr',id),pr),true);
       put('draft',id,{...draft,version:'reviewed',state:'quiet',ciWait:false});
       assert.equal(await resumeCIReview(get('pr',id),pr),false);
-      // Required CI regresses after an approval was generated: no public reminder.
+      // A failed required check still holds approval internally.
       put('draft',id,{...draft,state:'draft',approve:true,summary:'',version:'approval'});
-      writeFileSync(process.env.REVIEWER_STATE+'/checks.json',JSON.stringify([{name:'required',bucket:'pending',state:'PENDING'}]));
+      writeFileSync(process.env.REVIEWER_STATE+'/checks.json',JSON.stringify([{name:'required',bucket:'fail',state:'FAILURE'}]));
       await publish(id,'approval',null);
       assert.equal(get('draft',id).ciWait,true);
       assert.equal(get('draft',id).state,'quiet');
       assert.equal(existsSync(process.env.REVIEWER_STATE+'/writes'),false);
-      // Ready approval still posts without an intervening author message.
-      writeFileSync(process.env.REVIEWER_STATE+'/checks.json',JSON.stringify([{name:'required',bucket:'pass',state:'SUCCESS'}]));
-      put('draft',id,{...draft,state:'draft',approve:true,summary:'',version:'approval-ready'});
-      await publish(id,'approval-ready',null);
+      // Queued required CI allows one approval on this head, with a pending-CI note.
+      writeFileSync(process.env.REVIEWER_STATE+'/checks.json',JSON.stringify([{name:'required',bucket:'pending',state:'QUEUED'}]));
+      put('draft',id,{...draft,state:'draft',approve:true,summary:'',version:'approval-pending'});
+      await publish(id,'approval-pending',null);
       assert.equal(get('draft',id).state,'approved');
+      const approval=JSON.parse(readFileSync(process.env.REVIEWER_STATE+'/approval.json','utf8'));
+      assert.equal(approval.event,'APPROVE');
+      assert.match(approval.body,/The code looks good to me/);
+      assert.match(approval.body,/wait for CI/);
       assert.equal(readFileSync(process.env.REVIEWER_STATE+'/writes','utf8').trim(),'review');
+      writeFileSync(process.env.REVIEWER_STATE+'/checks.json',JSON.stringify([{name:'required',bucket:'pass',state:'SUCCESS'}]));
+      assert.equal(await resumeCIReview(get('pr',id),pr),false);
       // An approval that appears only in the last read must be reused.
       put('pr',id,pr);
       writeFileSync(process.env.REVIEWER_STATE+'/late-approval','');
@@ -133,6 +151,14 @@ process.stdin.on('end',()=>console.log(JSON.stringify({decision:'hold',reason:'C
       assert.equal(get('pr',other).phase,'queued');
       assert.equal(get('draft',other),null);
       assert.equal(trackingPaused(),true);
+      writeFileSync(process.env.REVIEWER_STATE+'/model-approval','');
+      writeFileSync(process.env.REVIEWER_STATE+'/checks.json',JSON.stringify([{name:'required',bucket:'pending',state:'QUEUED'}]));
+      put('pr',id,selected);
+      startPausedManualReview(id);
+      for(let n=0;activeReviews().length && n<100;n++) await new Promise(resolve=>setTimeout(resolve,25));
+      assert.equal(get('draft',id).state,'draft',status.modelError);
+      assert.equal(get('draft',id).approve,true);
+      assert.equal(get('draft',id).ciWait,false);
       assert.equal(readFileSync(process.env.REVIEWER_STATE+'/writes','utf8').trim(),'review');
       process.exit(0);
     `],{cwd:root,env:{...process.env,REVIEWER_STATE:state,REVIEWER_CONFIG:join(state,'config.json'),
