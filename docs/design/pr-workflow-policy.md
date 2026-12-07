@@ -60,3 +60,5 @@ the same patch and base, and a lease prevents another worker from replacing it.
 ## Slack channel intake
 
 A Worker may poll a configured public Slack channel with a local user OAuth token. It verifies the workspace and recipient before searching and checks the exact channel ID on each result. Exact personal mentions go through the existing PR intake policy. Channel PR links go through the existing Review Day window and project filters. Slack content is treated as data. The scheduler limits each scan to eight pages, keeps a 30-minute indexing overlap and advances checkpoints only after ingestion. The scheduler records status, timing, and traffic through the standard periodic job interface.
+
+A Worker can instead call its authorized Codex Slack plugin every 15 minutes. The Worker uses Slack tool receipts with the configured account, channel, and time bounds. It imports PR links and direct mentions through the same channel rules. One-to-one direct message searches only return a count to Reviewer, with a null count when the query could not be verified. The Worker reports partial or failed scans through its periodic job.

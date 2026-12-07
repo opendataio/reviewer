@@ -32,6 +32,7 @@ import { actOnCIIncident, actOnOwnCIIncident, ciIncidentSnapshot, jiraConfigFor,
 import { autoReviewRequested, handledAuthorReply, manualPriority, manualReviewReason, otherReviewHold, quotaExempt, reviewPriority, outsideReviewScope } from './review-policy.mjs';
 import { slack, slackStatus, slackConfigured, slackBridgeConfigured, importSlackMentions } from './slack.mjs';
 import {slackChannelSync,validSlackChannel} from './slack-channel-sync.mjs';
+import {slackCodexIntake,slackCodexInterval,validSlackCodexSettings} from './slack-codex-intake.mjs';
 import { codexModels } from './model-options.mjs';
 import { endpoint,launchTarget,localConfig, mobileServe, port, reviewDayPolicy, runtime, trafficPolicy } from './local-config.mjs';
 import { seriesNames } from './public/review-day-charts.js';
@@ -123,13 +124,14 @@ const background = (task, ...args) => runBackground(task.name, async () => {
   return {status:'failed',summary:'failed'};
 });
 const slackAccount=!adminMode && localConfig.slackAccounts?.find(validSlackChannel);
-const slackChannel=slackAccount && slackChannelSync({
-  account:slackAccount,token:process.env.SLACK_SEARCH_TOKEN,
-  reviewDay:reviewDaySlackConfig,
-  receiveMentions:(workspace,messages)=>importSlackMentions(workspace,messages,
-    (payload,message,source)=>onSlack(payload,message,{...source,backfill:true}),{backfill:true}),
-  receiveReviewDay:importReviewDaySlack,
-});
+const receiveSlackMentions=(workspace,messages)=>importSlackMentions(workspace,messages,
+  (payload,message,source)=>onSlack(payload,message,{...source,backfill:true}),{backfill:true});
+const slackServices={account:slackAccount,reviewDay:reviewDaySlackConfig,
+  receiveMentions:receiveSlackMentions,receiveReviewDay:importReviewDaySlack};
+const slackCodex=validSlackCodexSettings(runtime.slackCodex,slackAccount) &&
+  slackCodexIntake({...slackServices,config:runtime.slackCodex});
+const slackChannel=slackAccount && !slackCodex &&
+  slackChannelSync({...slackServices,token:process.env.SLACK_SEARCH_TOKEN});
 delete process.env.SLACK_SEARCH_TOKEN;
 if (!adminMode) addToolPaths(stateDir);
 const assets = { '/': ['index.html','text/html'], '/style.css': ['style.css','text/css'], '/app.js': ['app.js','text/javascript'], '/i18n.js': ['i18n.js','text/javascript'] };
@@ -164,7 +166,7 @@ async function body(req, limit=32000) {
 }
 if (!adminMode && !trackingPaused()) backfillReviewHistory();
 function connectionState() {
-  return {terminalLogin:process.platform==='darwin',toolAuth:connectionAuthState(),installable:connectionInstallers(),installedTools:installedToolPaths(stateDir),slackConfigured,slackStatus,slackBridgeConfigured,slackChannel:slackChannel?.status,
+  return {terminalLogin:process.platform==='darwin',toolAuth:connectionAuthState(),installable:connectionInstallers(),installedTools:installedToolPaths(stateDir),slackConfigured,slackStatus,slackBridgeConfigured,slackChannel:slackChannel?.status,slackCodex:slackCodex?.status,
     buildkiteConfigured:Boolean(process.env.BUILDKITE_API_TOKEN),slackMembers:process.env.SLACK_USER_IDS || '',
     doubao:Boolean(runtime.doubaoEndpoint && process.env.ARK_API_KEY && process.env.ARK_MODEL)};
 }
@@ -312,7 +314,8 @@ async function route(action, input, fromAdmin=false) {
       background(poll,true);
       background(pollAuthor,true);
       background(syncReviewDay);
-      if (slackChannel) scheduler.run('syncSlackChannel');
+      if (slackCodex) scheduler.run('syncSlackCodex');
+      else if (slackChannel) scheduler.run('syncSlackChannel');
       background(syncAssignedPRs);
     }
     return;
@@ -399,7 +402,8 @@ async function route(action, input, fromAdmin=false) {
   if (action==='review-day-ci-plan') { await analyzeReviewDayCI(input.id); return; }
   if (action==='review-day-slack-settings') {
     saveReviewDaySlack(input);
-    if (slackChannel) scheduler.run('syncSlackChannel');
+    if (slackCodex) scheduler.run('syncSlackCodex');
+    else if (slackChannel) scheduler.run('syncSlackChannel');
     return;
   }
   if (action==='review-day-slack') { if (!trackingPaused()) await importReviewDaySlack(input); return; }
@@ -908,11 +912,12 @@ createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', (
     workspaceTitle:runtime.workspaceTitle, quotaTimeZone:runtime.quotaTimeZone, connections:connectionState(),periodicJobs:scheduler.snapshot(),trafficSource:traffic.source,
   }),error=>console.error('Reviewer database control:',error.message),()=>!draining(),scheduler.start);
   if (process.env.REVIEWER_NO_BACKGROUND) return;
-  if (slackChannel) scheduler.start('syncSlackChannel',120000,async()=>{
+  if (slackCodex || slackChannel) scheduler.start(slackCodex?'syncSlackCodex':'syncSlackChannel',
+    slackCodex?slackCodexInterval:120000,async()=>{
     if (draining() || storageFailure()) return {status:'skipped',summary:'unavailable'};
     if (trackingPaused()) return {status:'skipped',summary:'paused'};
     backgroundBusy++;
-    try {return await slackChannel.run();}
+    try {return await (slackCodex?slackCodex.sync():slackChannel.run());}
     finally {backgroundBusy--;}
   });
   background(checkRate);

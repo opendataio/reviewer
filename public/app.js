@@ -1187,7 +1187,7 @@ function periodicJobsMarkup() {
       <td>${stamp(job.lastAt)}</td><td>${stamp(job.finishedAt)}</td>
       <td>${stamp(job.nextAt)}</td><td>${uiCopy('jobs.state.'+job.status)}</td>
       <td>${uiCopy('jobs.result.'+job.summary)}${job.count===undefined?'':' · '+escape(job.count)}
-      ${job.error?`<small data-no-translate>${escape(job.error)}</small>`:''}</td>
+      ${job.error?`<small data-no-translate>${escape(uiCopy(job.error) || job.error)}</small>`:''}</td>
       <td class="job-traffic">${job.traffic?`<div>${uiCopy('jobs.trafficLast')} <span data-no-translate>${jobTrafficCounts(job.traffic.last)}</span></div>
         <div>${uiCopy('jobs.trafficTotal')} <span data-no-translate>${jobTrafficCounts(job.traffic.total)}</span></div>`:'—'}</td>
       <td><div class="actions">${job.traffic?`<button class="button ghost" type="button" data-action="periodic-job-run"
@@ -1289,7 +1289,9 @@ function settingsPage() {
   const items = [
     ...Object.entries(connectionToolIds).map(([name,id])=>[name,
       uiCopy('connections.auth.'+connectionToolStatus(id))]),
-    ['Slack', connections.slackChannel ? uiCopy(connections.slackChannel.connected?'connections.slackChannel.connected':
+    ['Slack', connections.slackCodex ? uiCopy(connections.slackCodex.connected?'connections.slackCodex.connected':'connections.slackCodex.awaiting')+
+      (connections.slackCodex.lastDMCount===null?'':' · '+text('connections.slackCodex.dmCount').replace('{count}',connections.slackCodex.lastDMCount))
+      : connections.slackChannel ? uiCopy(connections.slackChannel.connected?'connections.slackChannel.connected':
       connections.slackChannel.configured?'connections.slackChannel.awaiting':'connections.slackChannel.missing')
       : connections.slackStatus.connected ? uiCopy("ui.connected") : connections.slackBridgeRuns?.length
       ? translate(uiCopy("ui.using-the-existing-chatgpt-slack-connection"))+' · '+when(connections.slackBridgeRuns[0].at)
