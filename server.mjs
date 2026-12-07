@@ -162,14 +162,14 @@ const send = (res, code, value) => {
   res.end(JSON.stringify(value));
 };
 const cleanList = (array, regex) => {
-  if (!Array.isArray(array) || array.length > 40 || array.some(x => typeof x !== 'string' || !regex.test(x))) throw Error('列表格式无效');
+  if (!Array.isArray(array) || array.length > 40 || array.some(x => typeof x !== 'string' || !regex.test(x))) throw Error(shellCopy['api.error.invalidList']);
   const values = new Map(array.map(x => [x.toLowerCase(), x]));
   return [...values.values()];
 };
 function rules(input) {
   const category = String(input.category || '').trim();
   const text = String(input.text || '').trim();
-  if (!category || category.length > 30 || !text || text.length > 500) throw Error('请输入分类和规则');
+  if (!category || category.length > 30 || !text || text.length > 500) throw Error(shellCopy['api.error.ruleRequired']);
   return { category, text };
 }
 async function body(req, limit=32000) {
@@ -177,7 +177,7 @@ async function body(req, limit=32000) {
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > limit) throw Error('输入过长');
+    if (size > limit) throw Error(shellCopy['api.error.inputTooLong']);
     chunks.push(chunk);
   }
   return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
@@ -286,7 +286,7 @@ async function requestReviewDayReport(manual=false) {
   const due=manual?['active','ended'].includes(window.state):window.autoReportDue;
   if (due && !status.login) status.login=(await viewer()).login;
   const task=queueReviewDayReport(manual,status.login);
-  if (manual && !task) throw Error('报告窗口尚未开始');
+  if (manual && !task) throw Error(shellCopy['api.error.reportWindowNotStarted']);
 }
 function controlPeriodicJob(action,input) {
   if (input.role!==serviceMode || typeof input.id!=='string') throw Error('jobs.invalidInterval');
@@ -320,11 +320,11 @@ async function route(action, input, fromAdmin=false) {
   if(action==='retention-save') {saveRetention(input);if (input.collection) await mongoControl('storage-sweep',{});return {ok:true};}
   if(action==='storage-sweep-records') {sweepRetention();if(storage==='mongodb') databaseUsage=await mongoControl('storage-sweep',{});return {ok:true};}
   if (action==='codex-chat-run') {
-    if (!fromAdmin) throw Error('请从 Codex 对话窗口发送');
+    if (!fromAdmin) throw Error(shellCopy['api.error.sendFromAITasks']);
     return answerChat(input);
   }
   if (action==='tracking-control') {
-    if (typeof input.paused!=='boolean') throw Error('无效的跟进状态');
+    if (typeof input.paused!=='boolean') throw Error(shellCopy['api.error.invalidTrackingState']);
     if (trackingPaused()===input.paused) return;
     put('config','trackingPaused',{paused:input.paused,at:time()});
     log(input.paused?'已暂停所有自动跟进':'已恢复所有自动跟进');
@@ -381,7 +381,7 @@ async function route(action, input, fromAdmin=false) {
   if (action==='own-review') return reviewOwnPR(input.id);
   if (action==='pr-ci-repair') {
     const {pr,checks}=await repairSelection(input);
-    if (get('own',pr.id) && (!settings().authorEnabled || authorStatus.running)) throw Error('自己的 PR 维护未启用或已有任务在运行');
+    if (get('own',pr.id) && (!settings().authorEnabled || authorStatus.running)) throw Error(shellCopy['api.error.authorMaintenanceUnavailable']);
     const authorized=()=>{
       const current=knownPR(pr.id);
       return !trackingPaused() && !current.paused && current.head===pr.head;
@@ -390,7 +390,7 @@ async function route(action, input, fromAdmin=false) {
     const findings=await scanRequiredCI(pr,{force:true,selectedChecks:checks,authorized});
     for (const finding of findings) log('CI 分析 · '+finding.name+' · '+(finding.conclusion?.origin || 'unknown')+' · '+(finding.conclusion?.action || 'hold'),pr.id);
     if (get('own',pr.id)) {
-      if (!settings().authorEnabled || authorStatus.running) throw Error('自己的 PR 维护未启用或已有任务在运行');
+      if (!settings().authorEnabled || authorStatus.running) throw Error(shellCopy['api.error.authorMaintenanceUnavailable']);
       await runAuthor(pr.id,'repair',false,checks);
     } else {
       // Only independently reproduced base failures may create a fix in our configured fork.
@@ -405,13 +405,13 @@ async function route(action, input, fromAdmin=false) {
   if (action==='ci-incident-action') { await actOnCIIncident(input.id,input.kind); return; }
   if (action==='ci-incident-scan') {
     const current=get('pr',input.id) || get('own',input.id);
-    if (!current || current.paused || !current.head) throw Error('PR 状态已变化，请先同步');
+    if (!current || current.paused || !current.head) throw Error(shellCopy['api.error.prChanged']);
     await scanRequiredCI(current,{force:true});
     return;
   }
   if (action==='approval-review-refresh') { await refreshApprovalReviews(input.id,input.force===true); return; }
   if (action==='review-day-sync') {
-    if (!reviewDayWindow().windowActive) throw Error('只能在 Review Day 时间窗口内同步 PR');
+    if (!reviewDayWindow().windowActive) throw Error(shellCopy['ui.pr-sync-is-available-during-the-review-day-window']);
     background(syncReviewDay,true);
     return;
   }
@@ -430,7 +430,7 @@ async function route(action, input, fromAdmin=false) {
   if (action==='review-day-queue' || action==='assigned-queue') {
     const assigned=action==='assigned-queue';
     const row=(assigned?assignedPRSnapshot():reviewDaySnapshot()).rows.find(item=>item.id===input.id);
-    if (!row || row.removed || (row.state && row.state!=='OPEN') || row.draft) throw Error('这个 PR 当前无法转入审查队列');
+    if (!row || row.removed || (row.state && row.state!=='OPEN') || row.draft) throw Error(shellCopy['api.error.cannotQueuePR']);
     await enqueueManual(row.url,true,row.repo,undefined,{assigned,adminReview:fromAdmin});
     background(nextReview);
     return;
@@ -444,7 +444,7 @@ async function route(action, input, fromAdmin=false) {
     if (action==='slack-mentions') put('slackBridgeRun',input.workspace,{workspace:input.workspace,at:time()});
     return;
   }
-  if (action === 'sync') { if (!settings().scan) throw Error('请先恢复后台跟进'); background(poll,true); return; }
+  if (action === 'sync') { if (!settings().scan) throw Error(shellCopy['api.error.resumeTracking']); background(poll,true); return; }
   if (action === 'track') {
     const id = await enqueueManual(input.pr,input.urgent===true,input.repo,undefined,{adminReview:fromAdmin && input.urgent===true});
     if (id && input.urgent===true && (trackingPaused() || !settings().scan || settings().reviewMode==='paused')) startPausedManualReview(id);
@@ -457,7 +457,7 @@ async function route(action, input, fromAdmin=false) {
     const updatingModel = Object.hasOwn(input,'codexModel') || Object.hasOwn(input,'reasoningEffort');
     const explicitEffort = Object.hasOwn(input,'reasoningEffort');
     input={...config,...input};
-    if (!reviewProviderIds.includes(input.provider)) throw Error('不支持的审查工具');
+    if (!reviewProviderIds.includes(input.provider)) throw Error(shellCopy['api.error.unsupportedReviewer']);
     const change = {
       repos: cleanList(input.repos, /^(?:\*|[\w.-]{1,100}\/[\w.-]{1,100})$/),
       ignore: cleanList(input.ignore, /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/),
@@ -470,9 +470,9 @@ async function route(action, input, fromAdmin=false) {
     };
     if (updatingModel) {
       const choice=codexModels.find(model=>model.id===change.codexModel);
-      if (!choice) throw Error('这个 Codex 模型不可用');
+      if (!choice) throw Error(shellCopy['api.error.codexModelUnavailable']);
       if (choice.efforts.length && !choice.efforts.includes(change.reasoningEffort)) {
-        if (explicitEffort) throw Error('这个模型不支持所选思考深度');
+        if (explicitEffort) throw Error(shellCopy['api.error.codexEffortUnavailable']);
         change.reasoningEffort=choice.defaultEffort;
       } else if (explicitEffort && !choice.efforts.length) throw Error('reviewEffortUnavailable');
     }
@@ -493,35 +493,35 @@ async function route(action, input, fromAdmin=false) {
     }
     change.reviewConcurrency=Number(input.reviewConcurrency ?? config.reviewConcurrency);
     if (!Number.isInteger(change.reviewConcurrency) || change.reviewConcurrency<1 || change.reviewConcurrency>20)
-      throw Error('并发度可以设为 1 到 20');
+      throw Error(shellCopy['api.error.reviewConcurrencyRange']);
     change.dailyLimit=Number(input.dailyLimit ?? config.dailyLimit);
-    if (!Number.isInteger(change.dailyLimit)||change.dailyLimit<1||change.dailyLimit>100) throw Error('每天可审查 1 到 100 个 PR');
+    if (!Number.isInteger(change.dailyLimit)||change.dailyLimit<1||change.dailyLimit>100) throw Error(shellCopy['api.error.dailyReviewLimitRange']);
     change.autoReviewMaxLines=Number(input.autoReviewMaxLines);
     if (!Number.isSafeInteger(change.autoReviewMaxLines) || change.autoReviewMaxLines<1 || change.autoReviewMaxLines>100000)
-      throw Error('自动审查上限可设为 1 到 100000 行');
+      throw Error(shellCopy['api.error.reviewLineLimitRange']);
     change.days = Number(input.days ?? config.days);
-    if (!Number.isInteger(change.days) || change.days < 1 || change.days > 365) throw Error('关注范围为 1 到 365 天');
+    if (!Number.isInteger(change.days) || change.days < 1 || change.days > 365) throw Error(shellCopy['api.error.trackingDaysRange']);
     change.restrictActors = input.restrictActors ?? config.restrictActors;
-    if (typeof change.restrictActors !== 'boolean') throw Error('VIP 设置无效');
+    if (typeof change.restrictActors !== 'boolean') throw Error(shellCopy['api.error.invalidVIP']);
     change.allowedActors = cleanVipNames(input.allowedActors ?? config.allowedActors);
     change.authorEnabled = input.authorEnabled ?? config.authorEnabled;
-    if (typeof change.authorEnabled !== 'boolean') throw Error('自己的 PR 开关无效');
+    if (typeof change.authorEnabled !== 'boolean') throw Error(shellCopy['api.error.invalidAuthorToggle']);
     change.authorAutoPushLimit=Number(input.authorAutoPushLimit ?? config.authorAutoPushLimit);
     if (!Number.isSafeInteger(change.authorAutoPushLimit) || change.authorAutoPushLimit<1)
-      throw Error('每个 PR 的自动推送上限须为正整数');
+      throw Error(shellCopy['api.error.authorPushLimit']);
     change.authorMode = ['observe','labels','auto'].includes(input.authorMode) ? input.authorMode : config.authorMode;
     if (change.authorMode !== config.authorMode && change.authorMode !== 'observe' && input.confirmAuthor !== true)
-      throw Error('请确认自动维护授权');
+      throw Error(shellCopy['api.error.confirmAuthorMaintenance']);
     change.evolutionMode=['off','report','publish'].includes(input.evolutionMode)?input.evolutionMode:'publish';
     change.evolutionHours=Number(input.evolutionHours ?? 24);
     if (!Number.isInteger(change.evolutionHours) || change.evolutionHours<1 || change.evolutionHours>168) throw Error('evolutionInterval');
     change.selfTroubleshooting=input.selfTroubleshooting!==false;
     change.maintenance = ['off','recover','repair'].includes(input.maintenance) ? input.maintenance : config.maintenance;
     if (change.maintenance === 'repair' && config.maintenance !== 'repair' && input.confirmMaintenance !== true)
-      throw Error('请确认自动修复和部署授权');
+      throw Error(shellCopy['api.error.confirmEvolution']);
     if (change.provider!==config.provider && !reviewProviderCapabilities().some(agent=>agent.id===change.provider && agent.available))
-      throw Error('Worker 尚未安装或配置所选审查工具');
-    if (change.mode === 'auto' && config.mode !== 'auto' && input.confirmAuto !== true) throw Error('请确认授权自动发布');
+      throw Error(shellCopy['api.error.workerReviewerUnavailable']);
+    if (change.mode === 'auto' && config.mode !== 'auto' && input.confirmAuto !== true) throw Error(shellCopy['api.error.confirmAutoPublish']);
     change.reviewMode=config.reviewMode;
     const modelChanged=change.provider!==config.provider ||
       (updatingProviderModel && JSON.stringify(change.reviewModelPreferences)!==JSON.stringify(config.reviewModelPreferences || {})) ||
@@ -681,12 +681,12 @@ async function route(action, input, fromAdmin=false) {
   if (action === 'own-pause') { pauseOwn(input.id,input.paused===true); return; }
   if (action === 'own-labels') { await applyLabels(input.id); return; }
   if (action === 'own-run') {
-    if (!['repair','rebase','publish'].includes(input.kind)) throw Error('维护操作无效');
+    if (!['repair','rebase','publish'].includes(input.kind)) throw Error(shellCopy['api.error.invalidMaintenanceAction']);
     if (input.kind==='publish') { await runAuthor(input.id,input.kind); return; }
     const item=get('own',input.id);
-    if (!item) throw Error('找不到这个 PR');
+    if (!item) throw Error(shellCopy['ui.pr-not-found']);
     if (item.paused || item.protectedIntent || authorStatus.running || !settings().authorEnabled)
-      throw Error('PR 已暂停、已有任务在运行或处于专项验证');
+      throw Error(shellCopy['api.error.maintenanceBlocked']);
     void runAuthor(input.id,input.kind).catch(error=>log(error.message,input.id));
     return;
   }
@@ -698,7 +698,7 @@ async function route(action, input, fromAdmin=false) {
     if (!input.id) record('profile', { ...values, source: '用户指定' });
     else {
       const existing = get('profile', input.id);
-      if (!existing) throw Error('规则不存在');
+      if (!existing) throw Error(shellCopy['api.error.ruleNotFound']);
       put('profile', input.id, { ...existing, ...values, edited: true });
     }
     log('已更新画像规则');
@@ -711,14 +711,14 @@ async function route(action, input, fromAdmin=false) {
   }
   if (action === 'proposal') {
     const proposal = get('proposal', input.id);
-    if (!proposal || !learningProposalVisible(proposal)) throw Error('建议不存在');
+    if (!proposal || !learningProposalVisible(proposal)) throw Error(shellCopy['api.error.suggestionNotFound']);
     if (input.accept) record('profile', { ...rules(proposal), source: proposal.source });
     del('proposal', input.id);
     log(input.accept ? '已采纳画像建议' : '已略过画像建议');
     return;
   }
   const pr = get('pr', input.id);
-  if (!pr) throw Error('PR 不存在');
+  if (!pr) throw Error(shellCopy['ui.pr-not-found-2']);
   if (action === 'pause') {
     if(!input.paused) del('trackingHold',pr.id);
     put('pr', pr.id, { ...pr, paused: input.paused === true });
@@ -734,13 +734,13 @@ async function route(action, input, fromAdmin=false) {
   }
   if (action === 'draft-save') {await saveDraft(pr.id,input); return;}
   if (action === 'feedback') {
-    if (get('draft', pr.id)?.version !== input.version) throw Error('草稿已更新，请重新打开');
+    if (get('draft', pr.id)?.version !== input.version) throw Error(shellCopy['api.error.draftChanged']);
     saveFeedback(pr.id, input);
     background(learn);
     return;
   }
   if (action === 'publish') { await publish(pr.id, input.version, input.edited); return; }
-  throw Error('操作不存在');
+  throw Error(shellCopy['api.error.actionNotFound']);
 }
 
 async function handleRequest(req, res, remote) {
@@ -827,10 +827,10 @@ async function handleRequest(req, res, remote) {
       if (action==='codex-chat-send') {
         if (!adminMode && draining()) throw Error('update.installing');
         const tasks=taskModelContext(settings(),adminMode?sharedRuntime():null);
-        if (adminMode && !tasks.agents.length) throw Error('当前 Worker 版本不支持 AI 任务，请先更新执行器；管理员端无需切换角色');
+        if (adminMode && !tasks.agents.length) throw Error(shellCopy['ui.the-worker-version-does-not-support-ai-tasks-update']);
         const agent=tasks.agents.find(item=>item.id===(input.provider || 'codex'));
         if (!agent?.available && (input.effort!==undefined || input.provider && input.provider!=='codex'))
-          throw Error('Worker 未安装所选工具或尚未更新，请先更新 Worker 并完成工具登录');
+          throw Error(shellCopy['api.error.workerToolUnavailable']);
         if (input.effort!==undefined) {
           if (!agent?.modelOptions) throw Error('taskOptionsUpdateWorker');
           const choice=agent.models.find(model=>model.id===input.model);

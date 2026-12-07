@@ -6,6 +6,7 @@ const renderFiles=['public/app.js','public/index.html','cloud-runtime.mjs','serv
 const messageFiles=['public/locale-en.js','public/locale-zh.js'];
 const designSources={
   'configuration.md':['local-config.mjs','config.example.json'],
+  'deployment-profiles.md':['deployment-profile.mjs','start.mjs','server.mjs'],
   'internationalization.md':['public/i18n.js',...renderFiles,...messageFiles],
   'retention.md':['retention-policy.mjs','mongo-retention.mjs'],
   'periodic-jobs.md':['periodic-job-policy.mjs','periodic-jobs.mjs'],
@@ -14,12 +15,17 @@ const designSources={
   'self-evolution.md':['evolution.mjs','evolution-audit.mjs','test/browser.mjs'],
 };
 export const designTestFiles=['test/config-transfer.test.mjs','test/retention.test.mjs','test/periodic-jobs.test.mjs',
-  'test/follow-through.test.mjs','test/pr-details.test.mjs','test/cloud-admin.test.mjs'];
+  'test/follow-through.test.mjs','test/pr-details.test.mjs','test/cloud-admin.test.mjs','test/deployment-profile.test.mjs'];
 
-const listLiteral=(sources,path,body,pattern,group=2)=>{
+const invariantExamples=new Set([
+  'owner/repo#123','owner/repo','https://github.com/owner/repo/issues/123',
+  'https://example.atlassian.net','PROJECT','xapp-…','xoxb-…',
+]);
+
+const listLiteral=(sources,path,body,pattern,group=2,ignored=new Set())=>{
   for (const match of body.matchAll(pattern)) {
     const value=match[group]?.trim();
-    if (!value || !/\p{L}/u.test(value) || /[{}$]|^[+'"]/.test(value)) continue;
+    if (!value || ignored.has(value) || !/\p{L}/u.test(value) || /[{}$]|^[+'"]/.test(value)) continue;
     const line=body.slice(0,match.index).split('\n').length;
     sources.push({path,line,text:value.slice(0,160)});
   }
@@ -29,7 +35,8 @@ export function hardcodedCopy(path,body) {
   listLiteral(findings,path,body,/\b(?:action|hero|toast)\(\s*(['"])([^'"\\\n]{2,160})\1(?=\s*[,)])/g);
   listLiteral(findings,path,body,/\.(?:textContent|innerText)\s*=\s*(['"])([^'"\\\n]{2,160})\1/g);
   listLiteral(findings,path,body,/<(?:button|label|h1|h2|h3|p|option)\b[^>\n]*>([^<{\n]{2,160})<\//gi,1);
-  listLiteral(findings,path,body,/\b(?:aria-label|placeholder)="([^"{$\n]{2,160})"/g,1);
+  listLiteral(findings,path,body,/\baria-label="([^"{$\n]{2,160})"/g,1);
+  listLiteral(findings,path,body,/\bplaceholder="([^"{$\n]{2,160})"/g,1,invariantExamples);
   listLiteral(findings,path,body,/<button\b[^>\n]*><span\b[^>]*>[^<]*<\/span>\s*([^<{\n]{2,160})(?=<)/gi,1);
   if (path==='server.mjs')
     listLiteral(findings,path,body,/\bthrow Error\(\s*(['"])([^'"\\\n]*\p{Script=Han}[^'"\\\n]*)\1/gu);
@@ -92,4 +99,53 @@ export async function localizedActionMigration(directory,before,after) {
       return call+'('+JSON.stringify(equivalents.length===1?equivalents[0]:literal);
     });
   return canonicalize(before)===canonicalize(after);
+}
+
+const auditKey=/^(?:i18n|page:[a-z][\w-]{0,40}|design:[a-z][\w-]{0,60}\.md)$/i;
+const auditMarker=key=>'<!-- reviewer-audit:'+key+' -->';
+const validIssue=issue=>!issue?.pull_request && Number.isSafeInteger(issue?.number) && issue.number>0;
+
+export async function publishAuditFindings({checks,previous=[],runId,base,repository,request}) {
+  const candidates=checks.filter(check=>check.outcome==='finding' && auditKey.test(check.auditKey || ''));
+  if (!candidates.length) return {checks,issues:[],failed:false};
+  const known=new Map(previous.flatMap(report=>(report.checks || []).flatMap(check=>
+    check.issue && auditKey.test(check.auditKey || '') && validIssue(check.issue) ? [[check.auditKey,check.issue]] : [])));
+  let findFailed=false;
+  if (candidates.some(check=>!known.has(check.auditKey))) {
+    try {
+      const recent=await request(`repos/${repository}/issues?state=all&per_page=100`);
+      for (const issue of recent.filter(validIssue)) {
+        const key=issue.body?.match(/<!-- reviewer-audit:([^ ]+) -->/)?.[1];
+        if (key && auditKey.test(key)) known.set(key,{number:issue.number,title:issue.title,state:issue.state});
+      }
+    } catch {findFailed=true;}
+  }
+  const root='https://github.com/'+repository;
+  let attempts=0,failed=findFailed;
+  for (const check of candidates) {
+    const key=check.auditKey;
+    if (known.has(key) || findFailed || attempts>=8) continue;
+    attempts++;
+    try {
+      const files=key==='i18n'?['evolution-audit.mjs','docs/design/internationalization.md']:
+        key.startsWith('design:')?['evolution-audit.mjs','docs/design/'+key.slice(7)]:['test/browser.mjs','public/app.js'];
+      const links=files.map(file=>'- ['+file+']('+root+'/blob/'+base+'/'+file+')');
+      const title='Reviewer audit: '+key;
+      const issue=await request(`repos/${repository}/issues`,{title,body:[
+        auditMarker(key),'','Reviewer self-evolution detected a reproducible audit finding.','',
+        'Audit key: `'+key+'`  ','Run: `'+runId+'`  ','Source revision: [`'+base.slice(0,12)+'`]('+root+'/commit/'+base+')',
+        '','## Measured evidence','',check.auditEvidence,'','## Source','',...links,'',
+      ].join('\n')});
+      if (!validIssue(issue)) throw Error('evolutionIssueTrackingUnavailable');
+      known.set(key,{number:issue.number,title,state:issue.state});
+    } catch {failed=true;}
+  }
+  const issues=new Map();
+  const linked=checks.map(check=>{
+    const issue=known.get(check.auditKey);
+    if (!issue || check.outcome!=='finding') return check;
+    if (issue.state!=='closed') issues.set(issue.number,{number:issue.number,title:issue.title});
+    return {...check,issue,sources:[...check.sources,'issue:'+issue.number]};
+  });
+  return {checks:linked,issues:[...issues.values()],failed};
 }

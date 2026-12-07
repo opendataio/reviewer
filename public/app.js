@@ -828,6 +828,7 @@ function evolutionPage() {
     ${item.points?.length?`<ul class="evolution-points">${item.points.map(point=>`<li>${evolutionCopy(point,true)}</li>`).join('')}</ul>`:
       item.report?`<div class="evolution-markdown" data-no-translate>${evolutionMarkdown(item.report)}</div>`:''}
     ${evolutionError(item)}
+    ${item.issueTrackingFailed?`<p class="notice">${uiCopy('evolution.issueTrackingUnavailable')}</p>`:''}
     ${generated.length || item.status==='reviewed'?`<h4>${uiCopy('evolution.generatedPlans')}</h4>${evolutionPlanLinks(generated)}`:''}
     ${item.evidence?`<details><summary>${uiCopy('evolution.evidence')}</summary><ul class="evolution-points">
       <li>${uiCopy('evolution.usageSource')} · ${escape(Object.values(item.evidence.usage || {}).join(' / '))}</li>

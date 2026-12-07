@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {test} from 'node:test';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
-import {designEvidence,hardcodedCopy,localizedActionMigration,workspaceAudit} from '../evolution-audit.mjs';
+import {designEvidence,hardcodedCopy,localizedActionMigration,workspaceAudit,publishAuditFindings} from '../evolution-audit.mjs';
 
 const run=promisify(execFile);
 test('the design audit finds literal copy on recognized render surfaces',async()=>{
@@ -23,10 +23,43 @@ action(uiCopy("ui.review-now"),'own-review')
   const audit=await designEvidence(root);
   assert.ok(audit.designs.some(item=>item.path==='docs/design/internationalization.md'));
   assert.equal(audit.localeKeyDifferenceCount,0);
+  const deployment=audit.designs.find(item=>item.path==='docs/design/deployment-profiles.md');
+  assert.ok(deployment.sources.some(item=>item.path==='deployment-profile.mjs'));
+  assert.deepEqual(hardcodedCopy('public/app.js','<input placeholder="PROJECT"><button>PROJECT</button>')
+    .map(row=>row.text),['PROJECT']);
   const current="action('Review now','own-review')";
   const translated="action(uiCopy('ui.review-now'),'own-review')";
   assert.equal(await localizedActionMigration(root,current,translated),true);
   assert.equal(await localizedActionMigration(root,current,translated.replace("'own-review'","'other'")),false);
+});
+
+test('measured audit findings reuse GitHub issue receipts and preserve provenance',async()=>{
+  const requests=[];
+  const checks=[
+    {auditKey:'page:reviewDay',outcome:'finding',auditEvidence:'14 unnamed controls.',sources:['audit:page:reviewDay']},
+    {auditKey:'i18n',outcome:'finding',auditEvidence:'One locale key differs.',sources:['design:internationalization.md']},
+    {outcome:'finding',result:{en:'Model-only finding'},sources:[]},
+  ];
+  const base='a'.repeat(40);
+  const args={checks,base,runId:'fixture-run',repository:'opendataio/reviewer',
+    request:async(path,payload)=>{
+      requests.push([path,payload]);
+      if (!payload) return [{number:43,title:'Existing issue',state:'open',body:'<!-- reviewer-audit:i18n -->'}];
+      return {number:44,state:'open'};
+    }};
+  const result=await publishAuditFindings(args);
+  assert.equal(requests.length,2);
+  assert.match(requests[1][1].body,/<!-- reviewer-audit:page:reviewDay -->/);
+  assert.ok(requests[1][1].body.includes(base));
+  assert.match(requests[1][1].body,/fixture-run.*\n/);
+  assert.ok(requests[1][1].body.includes('test/browser.mjs'));
+  assert.deepEqual(result.checks.map(check=>check.sources.at(-1)),['issue:44','issue:43',undefined]);
+  assert.equal(result.failed,false);
+  assert.deepEqual((await publishAuditFindings({...args,previous:[{checks:result.checks}],
+    request:()=>assert.fail('Known issues must not be recreated')})).checks,result.checks);
+  const offline=await publishAuditFindings({...args,request:async()=>{throw Error('offline');}});
+  assert.equal(offline.failed,true);
+  assert.deepEqual(offline.checks,checks);
 });
 
 test('workspace audit requires both locales at both viewport sizes',()=>{

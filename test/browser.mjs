@@ -1128,14 +1128,16 @@ lines.on('line',line=>{
           await evaluate("document.querySelector("+JSON.stringify(selector)+").click()");
           const snapshot=await evaluate("(() => {" +
             "const content=document.querySelector('#content');" +
+            (['reviewDay','failedCI'].includes(page) ? "for(const details of content.querySelectorAll('details')) details.open=true;" : "") +
             "const controls=[...content.querySelectorAll('button,input:not([type=hidden]),select,textarea,a[href]')]" +
-            ".filter(control=>control.getClientRects().length);" +
+            ".filter(control=>control.checkVisibility({visibilityProperty:true,contentVisibilityAuto:true}));" +
             "const name=control=>(control.getAttribute('aria-label')||control.getAttribute('title')||" +
             "control.getAttribute('aria-labelledby')||[...(control.labels||[])].map(label=>label.innerText).join(' ')||" +
             "control.innerText||control.getAttribute('placeholder')||'').trim();" +
             "return {active:document.querySelector('nav [aria-current=page]')?.dataset.tab || (document.querySelector('nav .reviewed-nav[aria-current=page]')?'reviewed':'')," +
             "title:content.querySelector('h1')?.innerText||'',controls:controls.length," +
             "unnamed:controls.filter(control=>!name(control)).length," +
+            "unnamedControls:controls.filter(control=>!name(control)).slice(0,20).map(control=>[control.localName,control.id,control.name,control.getAttribute('type'),control.getAttribute('data-action')].filter(Boolean).join(':'))," +
             "labels:controls.map(name).filter(Boolean).slice(0,10).map(label=>label.slice(0,75))," +
             "horizontalOverflow:Math.max(0,content.scrollWidth-content.clientWidth)}})()");
           assert.equal(snapshot.active,page);

@@ -122,6 +122,11 @@ dialog::backdrop { background:#11292366; }
 dialog .notice { margin:0; }
 @media(max-width:960px) { body { grid-template-columns:190px minmax(0,1fr); } .content,.top { padding-left:20px; padding-right:20px; } }
 @media(max-width:725px) { body { display:block; } .sidebar { position:static; min-height:0; height:auto; padding:13px 12px 9px; } .brand small,.sidebar-footer { display:none; } .brand { padding:0; } .brand-mark { width:27px;height:27px;font-size:16px; } nav { margin-top:10px; display:flex; overflow:auto; } nav button { width:auto; white-space:nowrap; padding:8px 9px; } nav button span { display:none; } .top { min-height:54px; } .content { padding-top:22px; } .metrics { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; } .metric { min-height:75px; } .metric strong { font-size:26px; } .rule { grid-template-columns:70px 1fr; } .rule .actions { grid-column:2; } }
+@media(max-width:725px) {
+  .hero { align-items:start; flex-wrap:wrap; }
+  .hero > * { min-width:0; max-width:100%; }
+  .hero > .button { white-space:normal; overflow-wrap:anywhere; }
+}
 @media(max-width:410px) { .content,.top { padding-left:11px; padding-right:11px; } .mode { display:none; } }
 th:nth-child(2),td:nth-child(2) { width:116px; }
 th:nth-child(3),td:nth-child(3) { width:114px; }
