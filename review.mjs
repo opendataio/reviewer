@@ -537,10 +537,18 @@ export async function poll(requested = false) {
   try {
     status.login = (await viewer()).login;
     const repositories = projectRepos('review');
+    const scope=JSON.stringify([status.login,...repositories.map(repo=>repo.toLowerCase()).sort()]);
+    const began=time();
+    const floor=discoveryFloor();
+    const cursor=get('config','githubNotificationPoll');
+    const overlap=30*60000;
+    const since=cursor?.scope===scope && Number.isFinite(Date.parse(cursor.at))
+      ? new Date(Math.max(Date.parse(floor),Date.parse(cursor.at)-overlap)).toISOString():floor;
+    let notificationFailed=false;
     const qualifier = repoQuery(repositories) + ' updated:>=' + discoveryFloor().slice(0,10);
     const results = repositories.length ? await Promise.allSettled([
       search(`is:open ${qualifier} mentions:${status.login}`, 100),
-      gh('notifications?all=true&since=' + encodeURIComponent(discoveryFloor()) + '&per_page=100', undefined, true).then(x => x.flat()),
+      gh('notifications?all=true&since=' + encodeURIComponent(since) + '&per_page=100', undefined, true).then(x => x.flat()),
     ]) : [];
     status.githubError = results.filter(x => x.status === 'rejected').map(x => x.reason.message).join(' · ');
     const targets = new Map();
@@ -574,7 +582,8 @@ export async function poll(requested = false) {
         if (trackingPaused()) return;
         const chunk = group.slice(offset, offset + 24);
         let batch;
-        try { batch = await pullBatch(group[0].repo, chunk.map(x => x.number)); }
+        try { batch = await pullPollingBatch(group[0].repo,chunk.map(x=>x.number),
+          {forced:chunk.filter(x=>x.notices?.length).map(x=>x.number)}); }
         catch { batch = null; }
         for (let start = 0; start < chunk.length; start += 5) {
           await Promise.all(chunk.slice(start, start + 5).map(async target => {
@@ -588,6 +597,7 @@ export async function poll(requested = false) {
                 if (current) put('pr', key, { ...current, phase: 'closed' });
                 return;
               }
+              if (target.notices?.length) notificationFailed=true;
               status.githubError = target.repo + '#' + target.number + ' · ' + error.message;
             }
           }));
@@ -595,6 +605,8 @@ export async function poll(requested = false) {
       }
     }
     if (trackingPaused()) return;
+    if (results[1]?.status==='fulfilled' && !notificationFailed && !jobSignal()?.aborted)
+      put('config','githubNotificationPoll',{scope,at:began});
     status.lastPoll = time();
     put('config','lastPoll',{at:status.lastPoll});
     advanceReviewQueue();

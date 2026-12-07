@@ -129,7 +129,10 @@ const receiveSlackMentions=(workspace,messages)=>importSlackMentions(workspace,m
 const slackServices={account:slackAccount,reviewDay:reviewDaySlackConfig,
   receiveMentions:receiveSlackMentions,receiveReviewDay:importReviewDaySlack};
 const slackCodex=validSlackCodexSettings(runtime.slackCodex,slackAccount) &&
-  slackCodexIntake({...slackServices,config:runtime.slackCodex});
+  slackCodexIntake({...slackServices,config:runtime.slackCodex,
+    readCheckpoint:()=>get('config','slackCodexCheckpoint')?.[slackAccount.reviewChannel.id],
+    writeCheckpoint:cursor=>put('config','slackCodexCheckpoint',{[slackAccount.reviewChannel.id]:cursor}),
+  });
 const slackChannel=slackAccount && !slackCodex &&
   slackChannelSync({...slackServices,token:process.env.SLACK_SEARCH_TOKEN});
 delete process.env.SLACK_SEARCH_TOKEN;

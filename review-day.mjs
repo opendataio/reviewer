@@ -5,12 +5,13 @@ import { gh, parsePR, pull, viewer } from './github.mjs';
 import { ciPlan, fullLabelFor } from './author-policy.mjs';
 import { changedLines } from './review-policy.mjs';
 import { enqueueManual, nextReview } from './review.mjs';
-import { reviewOrigin } from './review-origin.mjs';
+import { reviewMarkers,reviewOrigin } from './review-origin.mjs';
 import { projectAllowed, projectDays, validRepo } from './projects.mjs';
 import { get, list, put, log, settings, time, trackingPaused, prTrackingPaused } from './store.mjs';
 import { repositoryPolicy } from './repository-policy.mjs';
 import { localConfig, reviewDayPolicy, runtime } from './local-config.mjs';
 import { reviewDayReports, reviewDayWindow } from './review-day-window.mjs';
+import {withoutJobCancellation,checkJobCancellation} from './job-context.mjs';
 
 const {days,lineLimit}=reviewDayPolicy;
 const windowMs = days * 86400000;
@@ -128,14 +129,92 @@ export function reviewDaySnapshot() {
 }
 
 async function targets(repo, cutoff) {
-  const results=await Promise.all(['created:>='+cutoff,'review:approved'].map(qualifier=>
-    gh('search/issues?q='+encodeURIComponent(`is:pr is:open draft:false repo:${repo} ${qualifier}`)+'&per_page=100',undefined,true)));
-  const pages=results.flat();
-  if (pages.some(page=>page.incomplete_results)) throw Error('GitHub 搜索结果不完整');
-  return [...new Set(pages.flatMap(page=>page.items.map(item=>parsePR(item.html_url)?.number).filter(Boolean)))];
+  const terms=['created:>='+cutoff,'review:approved'].map(qualifier=>
+    `is:pr is:open draft:false repo:${repo} ${qualifier}`);
+  const numbers=new Set();
+  let pages=terms.map((term,index)=>({term,index,cursor:null}));
+  for (let page=0;pages.length && page<10;page++) {
+    const aliases=pages.map(({term,index,cursor})=>`s${index}:search(type:ISSUE,first:100,
+      query:${JSON.stringify(term)},after:${JSON.stringify(cursor)}){pageInfo{hasNextPage endCursor} nodes{... on PullRequest{number}}}`);
+    const result=await gh('graphql',{query:'query{'+aliases.join(' ')+'}'});
+    if (result.errors?.length || !result.data) throw Error('GitHub 搜索结果不完整');
+    pages=pages.flatMap(item=>{
+      const response=result.data['s'+item.index];
+      if (!Array.isArray(response?.nodes) || !response.pageInfo) throw Error('GitHub 搜索结果不完整');
+      for (const row of response.nodes) if (Number.isSafeInteger(row?.number)) numbers.add(row.number);
+      return response.pageInfo.hasNextPage && response.pageInfo.endCursor?[{...item,cursor:response.pageInfo.endCursor}]:[];
+    });
+  }
+  if (pages.length) throw Error('GitHub 搜索结果不完整');
+  return [...numbers];
 }
 
-async function inspect(repo,numbers,now,assignee,isActive=()=>true) {
+const discussionCache=new Map();
+const discussionTTL=10*60000, maxDiscussions=180;
+const discussionFields=`
+  reviewThreads(last:20){nodes{isResolved isOutdated comments(last:10){nodes{
+    author{login} createdAt url pullRequestReview{commit{oid}}
+  }}}}
+  reviews(last:20,states:[COMMENTED,APPROVED,CHANGES_REQUESTED]){nodes{
+    author{login __typename} state authorCanPushToRepository submittedAt url body comments(last:2){nodes{author{login} createdAt url}}
+  }}
+  comments(last:20){nodes{author{login} createdAt url}}
+`;
+const discussionSignatures=`
+  comments(last:1){totalCount nodes{id updatedAt}}
+  reviews(last:1,states:[COMMENTED,APPROVED,CHANGES_REQUESTED,DISMISSED]){totalCount nodes{id state updatedAt}}
+  reviewThreads(last:20){nodes{id isResolved isOutdated comments(last:1){totalCount nodes{id updatedAt}}}}
+`;
+function discussionFor(repo,row) {
+  const id=key(repo,row.number);
+  const fingerprint=JSON.stringify([row.headRefOid,row.updatedAt,row.comments,row.reviews,row.reviewThreads]);
+  const cached=discussionCache.get(id);
+  if (cached?.fingerprint===fingerprint && Date.now()<cached.expires) return cached;
+  const entry={fingerprint,expires:Date.now()+discussionTTL};
+  discussionCache.delete(id);
+  discussionCache.set(id,entry);
+  while (discussionCache.size>maxDiscussions) discussionCache.delete(discussionCache.keys().next().value);
+  return entry;
+}
+
+async function boardDiscussions(repo,owner,name,rows) {
+  const inputs=rows.map(row=>discussionFor(repo,row));
+  const missing=inputs.flatMap((entry,index)=>entry.pending?[]:[{entry,row:rows[index]}]);
+  if (missing.length) {
+    const aliases=missing.map(({row})=>`p${row.number}:pullRequest(number:${row.number}){headRefOid updatedAt ${discussionFields}}`);
+    const pending=withoutJobCancellation(()=>gh('graphql',{query:
+      `query{repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){${aliases.join(' ')}}}`}))
+      .then(result=>{
+        if (!result.data?.repository || result.errors?.length) throw Error('GitHub 未能读取 PR 状态');
+        return result.data.repository;
+      });
+    for (const {entry,row} of missing) {
+      const id=key(repo,row.number);
+      entry.pending=pending.then(result=>{
+        const detail=result['p'+row.number];
+        if (!detail || detail.headRefOid!==row.headRefOid || detail.updatedAt!==row.updatedAt) throw Error('GitHub PR 状态已变化');
+        // Keep review provenance and whether a review had text without retaining its prose.
+        for (const review of detail.reviews?.nodes ?? []) {
+          if (review?.body?.trim()) review.body=reviewMarkers(review.body)[0] || '*';
+        }
+        return detail;
+      }).catch(error=>{
+        if (discussionCache.get(id)===entry) discussionCache.delete(id);
+        throw error;
+      });
+    }
+  }
+  const details=await Promise.all(inputs.map(entry=>entry.pending));
+  checkJobCancellation();
+  return rows.map((row,index)=>({...row,...details[index]}));
+}
+
+export function reviewDayDiscussionNeeded(row,known,windowStart) {
+  return known || row.createdAt>=windowStart || !Array.isArray(row.approvalHint?.nodes) ||
+    row.approvalHint.nodes.some(review=>review?.submittedAt>=windowStart);
+}
+
+async function inspect(repo,numbers,now,assignee,isActive=()=>true,windowStart,knownRows) {
   const [owner,name]=repo.split('/');
   const rows=[];
   let batchSize=10;
@@ -157,13 +236,8 @@ async function inspect(repo,numbers,now,assignee,isActive=()=>true) {
         }
       }}}}}
       latestOpinionatedReviews(first:30,writersOnly:true){nodes{state authorCanPushToRepository commit{oid}}}
-      reviewThreads(last:20){nodes{isResolved isOutdated comments(last:10){nodes{
-        author{login} createdAt url pullRequestReview{commit{oid}}
-      }}}}
-      reviews(last:20,states:[COMMENTED,APPROVED,CHANGES_REQUESTED]){nodes{
-        author{login __typename} state authorCanPushToRepository submittedAt url body comments(last:2){nodes{author{login} createdAt url}}
-      }}
-      comments(last:20){nodes{author{login} createdAt url}}
+      ${windowStart?'approvalHint:reviews(last:1,states:[APPROVED]){nodes{submittedAt}}':''}
+      ${discussionSignatures}
     }`).join('\n');
     let result;
     try {
@@ -174,9 +248,13 @@ async function inspect(repo,numbers,now,assignee,isActive=()=>true) {
       continue;
     }
     if (!result.data?.repository || result.errors?.length) throw Error('GitHub 未能读取 PR 状态');
-    for (const row of Object.values(result.data.repository)) {
-      if (!row || prTrackingPaused(key(repo,row.number)) || (row.baseRepository?.isPrivate && !settings().private)) continue;
-      if (assignee && (row.state!=='OPEN' || !row.assignees.nodes.some(user=>user.login.toLowerCase()===assignee))) continue;
+    const eligible=Object.values(result.data.repository).filter(row=>row && !prTrackingPaused(key(repo,row.number)) &&
+      (!row.baseRepository?.isPrivate || settings().private) &&
+      (!windowStart || reviewDayDiscussionNeeded(row,knownRows.has(key(repo,row.number)),windowStart)) &&
+      (!assignee || row.state==='OPEN' && row.assignees.nodes.some(user=>user.login.toLowerCase()===assignee)));
+    for (const row of await boardDiscussions(repo,owner,name,eligible)) {
+      if (!isActive()) return rows;
+      if (prTrackingPaused(key(repo,row.number))) continue;
       const size=changedLines(row);
       const small=size!==undefined && size<=lineLimit && Date.parse(row.createdAt)>=now-windowMs;
       const approved=hasBindingApproval(row);
@@ -296,9 +374,9 @@ export async function syncReviewDay(manual=false) {
       const tracked=[...rows.values()].filter(row=>row.repo.toLowerCase()===repo.toLowerCase() &&
         visibleSource(row,slack) && !get('reviewDayRemoved',row.id) && (!row.private || settings().private));
       try {
-        const candidates=await targets(repo,cutoff);
+        const candidates=await targets(repo,manual?cutoff:window.windowStart);
         const numbers=[...new Set([...tracked.map(row=>row.number),...candidates])];
-        const inspected=await inspect(repo,numbers,now,undefined,currentWindow);
+        const inspected=await inspect(repo,numbers,now,undefined,currentWindow,manual?null:window.windowStart,rows);
         if (!currentWindow()) return;
         for (const row of inspected) {
           const previous=rows.get(row.id);

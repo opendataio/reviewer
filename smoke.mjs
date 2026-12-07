@@ -169,7 +169,22 @@ await byteCache.read('large',oversizedLog);
 assert.equal(downloads,9);
 checks.push('CI logs coalesce one job execution, separate reruns, expire, and obey both cache bounds');
 
-const {createPRPoller}=await import('./github.mjs');
+const {coalescePRPolls,createPRPoller}=await import('./github.mjs');
+const coalescedCalls=[];
+const sharedBatch=coalescePRPolls(async (repo,numbers,details)=>{
+  coalescedCalls.push({repo,numbers,details});
+  return new Map(numbers.map(number=>[number,{number}]));
+});
+const batches=await Promise.all([sharedBatch(repo,[1,2],false),sharedBatch(repo,[2,3],false)]);
+assert.deepEqual(batches.map(rows=>[...rows.keys()]),[[1,2],[2,3]]);
+assert.deepEqual(coalescedCalls,[{repo,numbers:[1,2,3],details:false}]);
+const {reviewDayDiscussionNeeded}=await import('./review-day.mjs');
+const historical={createdAt:'2026-01-02T00:00:00Z',approvalHint:{nodes:[{submittedAt:'2026-01-03T00:00:00Z'}]}};
+const dutyStart='2026-02-03T00:00:00Z';
+assert.equal(reviewDayDiscussionNeeded(historical,false,dutyStart),false);
+assert.equal(reviewDayDiscussionNeeded(historical,true,dutyStart),true);
+assert.equal(reviewDayDiscussionNeeded({...historical,approvalHint:{nodes:[{submittedAt:dutyStart}]}},false,dutyStart),true);
+assert.equal(reviewDayDiscussionNeeded({...historical,approvalHint:undefined},false,dutyStart),true);
 let summaryClock=0;
 let checksNode={databaseId:11,status:'COMPLETED',conclusion:'FAILURE',isRequired:true};
 let remoteHead='fixture';

@@ -1,6 +1,6 @@
 import { requiredReviewDayCI } from './pr-status.mjs';
 import { createHash } from 'node:crypto';
-import { accountJobBytes,execFile } from './job-context.mjs';
+import { accountJobBytes,checkJobCancellation,execFile,withoutJobCancellation } from './job-context.mjs';
 const env = { ...process.env, GH_PROMPT_DISABLED: '1', GH_HOST: 'github.com' };
 export function parsePR(value) {
   const match = String(value).trim().match(/^(?:https:\/\/github\.com\/)?([\w.-]+\/[\w.-]+)(?:\/pull\/|#)([1-9]\d{0,8})(?:\/?(?:[?#][^\s]*)?)$/i);
@@ -197,7 +197,38 @@ export function createPRPoller({query=queryPRBatch,clock=Date.now,maxEntries=128
     return mappedBatch(repo,result);
   };
 }
-export const pullPollingBatch=createPRPoller();
+// Coalesce overlapping read-only polling requests from independently scheduled views.
+export function coalescePRPolls(query) {
+  const pending=new Map();
+  return (repo,numbers,details)=>{
+    const key=repo.toLowerCase()+':'+details;
+    if (!pending.has(key)) {
+      const tasks=[];
+      pending.set(key,tasks);
+      setImmediate(async()=>{
+        pending.delete(key);
+        const unique=[...new Set(tasks.flatMap(task=>task.numbers))];
+        const results=new Map();
+        try {
+          for (let i=0;i<unique.length;i+=24) {
+            const rows=await withoutJobCancellation(()=>query(repo,unique.slice(i,i+24),details));
+            for (const [number,row] of rows) results.set(number,row);
+          }
+          for (const task of tasks) task.resolve(new Map(
+            task.numbers.filter(number=>results.has(number)).map(number=>[number,results.get(number)])));
+        } catch(error) { for (const task of tasks) task.reject(error); }
+      });
+    }
+    return new Promise((resolve,reject)=>pending.get(key).push({numbers,resolve,reject}));
+  };
+}
+const sharedPRPoller=createPRPoller({query:coalescePRPolls(queryPRBatch)});
+export async function pullPollingBatch(...args) {
+  checkJobCancellation();
+  const rows=await sharedPRPoller(...args);
+  checkJobCancellation();
+  return rows;
+}
 
 export async function viewer() {
   const response = await gh('graphql',{query:'query{viewer{login}}'});

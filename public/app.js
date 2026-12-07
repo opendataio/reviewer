@@ -1186,7 +1186,7 @@ function periodicJobsMarkup() {
         ${job.minInterval?action(uiCopy('ui.edit'),'periodic-interval-edit',role+':'+job.id,'ghost'):''}</td>
       <td>${stamp(job.lastAt)}</td><td>${stamp(job.finishedAt)}</td>
       <td>${stamp(job.nextAt)}</td><td>${uiCopy('jobs.state.'+job.status)}</td>
-      <td>${uiCopy('jobs.result.'+job.summary)}${job.count===undefined?'':' · '+escape(job.count)}
+      <td>${uiCopy('jobs.result.'+job.summary) || uiCopy('jobs.state.'+job.status) || '—'}${job.count===undefined?'':' · '+escape(job.count)}
       ${job.error?`<small data-no-translate>${escape(uiCopy(job.error) || job.error)}</small>`:''}</td>
       <td class="job-traffic">${job.traffic?`<div>${uiCopy('jobs.trafficLast')} <span data-no-translate>${jobTrafficCounts(job.traffic.last)}</span></div>
         <div>${uiCopy('jobs.trafficTotal')} <span data-no-translate>${jobTrafficCounts(job.traffic.total)}</span></div>`:'—'}</td>
