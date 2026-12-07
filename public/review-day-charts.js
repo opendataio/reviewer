@@ -63,7 +63,13 @@ export function drawReviewDayCharts(root,bins,{language,timeZone,dark,throughLab
   for (const card of root.querySelectorAll('[data-review-day-chart]')) {
     const canvas=card.querySelector('canvas');
     const ctx=canvas.getContext('2d');
-    if (!ctx || !bins.length) continue;
+    if (!ctx || !bins.length) {
+      ctx?.clearRect(0,0,canvas.width,canvas.height);
+      card.querySelector('output').textContent='';
+      card.querySelector('.trend-tooltip').hidden=true;
+      canvas.onpointermove=canvas.onpointerleave=canvas.onblur=canvas.onkeydown=null;
+      continue;
+    }
     const entries=[...card.querySelectorAll('[data-review-day-series]')].map(input=>{
       const key=input.dataset.reviewDaySeries;
       return {key,input,color:colors[key][Number(dark)],label:input.labels[0].textContent.trim()};
