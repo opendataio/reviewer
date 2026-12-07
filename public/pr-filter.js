@@ -27,7 +27,9 @@ export function compilePRFilter(query,viewer) {
       found=(row[key] || []).includes(target);
     } else if (reference) {
       const [,repo,number]=reference;
-      found=row.number===Number(number) && (!repo || (row.repo || []).includes(repo));
+      const rowNumber=typeof row.number==='string' && /^\d+$/.test(row.number)
+        ? Number(row.number) : row.number;
+      found=rowNumber===Number(number) && (!repo || (row.repo || []).includes(repo));
     } else {
       found=row.text.includes(value);
     }
