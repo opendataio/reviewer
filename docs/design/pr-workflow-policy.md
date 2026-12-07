@@ -31,7 +31,9 @@ My PRs history distinguishes merged PRs from PRs closed without merging. Termina
 
 ## Review queue and automatic follow-up
 
-The tracked list includes PRs admitted into the review queue. The Automatic follow-up filter shows PRs that pass the worker's maintenance eligibility, configured diff scope and request admission rules. It includes eligible PRs waiting for CI or an author response, and excludes individually paused PRs and requests held for manual review. The Automatic review queue remains the list of scheduled review jobs. Global pause controls execution while preserving each PR's eligibility.
+The tracked list includes PRs admitted into the review queue. The Automatic follow-up filter shows PRs that pass the worker's maintenance and request admission rules, including eligible PRs waiting for CI or an author response. It excludes individually paused PRs and requests held for manual review. The Automatic review queue lists scheduled jobs. Global pause controls execution while preserving eligibility.
+
+The worker checks the diff-size limit at automatic admission. Once recorded, admission survives new heads, base updates and size-limit changes while the PR remains tracked. Existing automated review drafts or history can carry admission forward. Oversized requests stay tracked and a later sync admits them if the diff shrinks and the other rules allow it. Review now can start the selected PR regardless of diff size or global automatic-review pause, without admitting an oversized PR to automatic follow-up. Current-head and incomplete-diff publication checks still apply.
 
 When a tracked request needs manual review, the API reports a reason from the same initiating request and quota policy used for admission. An ordinary GitHub mention addressed to several people and an ordinary Slack request remain available for optional manual review. A VIP request can qualify for automatic follow-up. Oversized PRs keep their size status as the primary explanation.
 

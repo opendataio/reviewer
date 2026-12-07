@@ -34,7 +34,7 @@ if(args[0]==='pr' && args[1]==='view') console.log(JSON.stringify({headRefOid:'h
 else if(args[0]==='pr' && args[1]==='checks') console.log(fs.readFileSync(${JSON.stringify(join(state,'checks.json'))},'utf8'));
 else if(args.includes('user')) console.log(JSON.stringify({login:'reviewer'}));
 else if(args.includes('repos/example/project/pulls/42')) console.log(JSON.stringify({state:'open',draft:false,head:{sha:'head'},
-  user:{login:'author'},base:{ref:'main'},changed_files:1,additions:1,deletions:0,labels:[]}));
+  user:{login:'author'},base:{ref:'main'},changed_files:1,additions:750,deletions:0,labels:[]}));
 else if(args.includes('repos/example/project/pulls/42/files?per_page=100')) console.log(JSON.stringify([[{filename:'change.js',patch:'@@ -0,0 +1 @@\\n+newCode();'}]]));
 else if(args.includes('repos/example/project/pulls/42/reviews?per_page=100') && fs.existsSync(process.env.REVIEWER_STATE+'/late-approval')) {
  const count=fs.readFileSync(process.env.REVIEWER_STATE+'/late-approval','utf8');
@@ -54,9 +54,9 @@ process.stdin.on('end',()=>console.log(JSON.stringify({decision:'hold',reason:'C
     await run(process.execPath,['--input-type=module','-e',`
       import assert from 'node:assert/strict';
       import {writeFileSync,existsSync,readFileSync} from 'node:fs';
-      import {put,get,settings,trackingPaused} from './store.mjs';
-      import {resumeCIReview,publish,status,activeReviews,nextReview,startPausedManualReview} from './review.mjs';
-      import {quota,quotaExempt} from './review-policy.mjs';
+      import {put,get,del,settings,trackingPaused} from './store.mjs';
+      import {resumeCIReview,publish,status,activeReviews,nextReview,startPausedManualReview,reviewQueue} from './review.mjs';
+      import {quota,quotaExempt,outsideReviewScope} from './review-policy.mjs';
       status.login='reviewer';
       const id='example/project#42';
       const pr={id,repo:'example/project',number:42,head:'head',phase:'author',githubState:'open',author:'author',
@@ -99,7 +99,24 @@ process.stdin.on('end',()=>console.log(JSON.stringify({decision:'hold',reason:'C
       await publish(id,'late-approval',null);
       assert.match(get('draft',id).approvalUrl,/pullrequestreview-2$/);
       assert.equal(readFileSync(process.env.REVIEWER_STATE+'/writes','utf8').trim(),'review');
-      const selected={...pr,phase:'queued',urgentReview:true,remoteUpdated:new Date().toISOString(),
+      const remoteUpdated=new Date().toISOString();
+      const mention={id:'mention',kind:'mention',verified:true,solo:true,actor:'author',at:remoteUpdated};
+      del('reviewHistory',id);
+      const automatic={...pr,phase:'queued',changedLines:750,remoteUpdated,intake:mention,triggers:[mention]};
+      const budget={prs:[],limit:4,used:0};
+      put('pr',id,automatic);
+      assert.deepEqual(reviewQueue(budget).scheduled,[]);
+      put('pr',id,{...automatic,head:'shrunk-head',changedLines:490});
+      assert.deepEqual(reviewQueue(budget).scheduled.map(row=>row.id),[id]);
+      const grown={...automatic,head:'grown-head',reviewSizeAdmitted:true};
+      put('pr',id,grown);
+      assert.deepEqual(reviewQueue(budget).scheduled.map(row=>row.id),[id]);
+      // A legacy draft from an automatic review survives a new head; a manual draft alone doesn't.
+      put('draft',id,{...draft,trigger:'mention'});
+      assert.equal(outsideReviewScope(automatic),false);
+      put('draft',id,{...draft,trigger:'manual-now'});
+      assert.equal(outsideReviewScope(automatic),true);
+      const selected={...automatic,urgentReview:true,
         triggers:[{id:'manual-now',kind:'manual',urgent:true,head:'head'}]};
       const other='example/project#43';
       put('pr',id,selected);put('pr',other,{...selected,id:other,number:43});
@@ -112,6 +129,7 @@ process.stdin.on('end',()=>console.log(JSON.stringify({decision:'hold',reason:'C
       assert.deepEqual(activeReviews(),[]);
       assert.equal(get('draft',id).state,'draft',status.modelError);
       assert.equal(get('draft',id).trigger,'manual-now');
+      assert.equal(get('pr',id).reviewSizeAdmitted,undefined);
       assert.equal(get('pr',other).phase,'queued');
       assert.equal(get('draft',other),null);
       assert.equal(trackingPaused(),true);

@@ -39,7 +39,19 @@ export function holdOverQuotaMention(pr, entry=quota()) {
   put('reviewQuotaHold',pr.id,{requestId:request.id});
 }
 export const changedLines = pr => Number.isSafeInteger(pr?.additions) && Number.isSafeInteger(pr.deletions) ? pr.additions+pr.deletions : undefined;
-export const bypassReviewSize = pr => newestTrigger(pr)?.kind==='manual' || vipRequest(newestTrigger(pr));
+export function reviewSizeAdmitted(pr) {
+  if (pr?.reviewSizeAdmitted===true) return true;
+  if (!pr?.id || !trackingTrigger(pr)) return false;
+  const draft=get('draft',pr.id);
+  const signal=draft?.trigger && pr.triggers?.find(event=>event.id===draft.trigger);
+  if (signal && signal.kind!=='manual') return true;
+  const intake=trackingTrigger(pr);
+  if (!(directGitHubMention(intake) || vipRequest(intake) || intake.kind==='reviewDaySlack')) return false;
+  const reviewedAt=get('reviewHistory',pr.id)?.reviewedAt;
+  const firstManual=pr.triggers?.find(event=>event.kind==='manual')?.at;
+  return Boolean(reviewedAt && (!firstManual || Date.parse(reviewedAt)<Date.parse(firstManual)));
+}
+export const bypassReviewSize = pr => newestTrigger(pr)?.kind==='manual' || vipRequest(newestTrigger(pr)) || reviewSizeAdmitted(pr);
 export const reviewScopeLines = pr => pr?.reviewScope &&
   pr.reviewScope.pattern===repositoryPolicy(pr.repo)?.reviewSizeExcludePattern?.source
   ? pr.reviewScope.lines : pr?.changedLines;

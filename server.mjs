@@ -432,7 +432,7 @@ async function route(action, input, fromAdmin=false) {
   if (action === 'sync') { if (!settings().scan) throw Error('请先恢复后台跟进'); background(poll,true); return; }
   if (action === 'track') {
     const id = await enqueueManual(input.pr,input.urgent===true,input.repo,undefined,{adminReview:fromAdmin && input.urgent===true});
-    if (id && input.urgent===true && trackingPaused()) startPausedManualReview(id);
+    if (id && input.urgent===true && (trackingPaused() || !settings().scan || settings().reviewMode==='paused')) startPausedManualReview(id);
     else background(nextReview);
     return;
   }
@@ -713,7 +713,7 @@ async function route(action, input, fromAdmin=false) {
   }
   if (action === 'generate') {
     const id = await regenerate(pr.id,input.urgent===true,fromAdmin);
-    if (id && input.urgent===true && trackingPaused()) startPausedManualReview(id);
+    if (id && input.urgent===true && (trackingPaused() || !settings().scan || settings().reviewMode==='paused')) startPausedManualReview(id);
     else background(nextReview);
     return;
   }

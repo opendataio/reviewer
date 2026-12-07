@@ -13,7 +13,7 @@ import { approvalAfterRequest, automatedReviewIds, dismissedApprovalIds, publicR
 import { approveWaitingWorkflows } from './review-workflows.mjs';
 import { model, reviewModelInfo } from './model.mjs';
 import { autoReviewRequested, newestTrigger, reviewRequest, trackingTrigger, manualPriority, manualQuotaRequired, holdOverQuotaMention, githubMentions,
-  compareReviewPriority, reviewPriority, claim, quota, quotaExempt, quotaPartition, changedLines, outsideReviewScope, bypassReviewSize, vipRequest, focusedChange, reviewScopedDiff,
+  compareReviewPriority, reviewPriority, claim, quota, quotaExempt, quotaPartition, changedLines, outsideReviewScope, bypassReviewSize, reviewSizeAdmitted, reviewScopeLines, vipRequest, focusedChange, reviewScopedDiff,
   handledAuthorReply, otherReviewHold } from './review-policy.mjs';
 import { repositoryPolicy } from './repository-policy.mjs';
 import { localConfig, runtime } from './local-config.mjs';
@@ -234,7 +234,7 @@ async function measureReviewScope(target, remote, previous, files) {
   const changed=changedLines(remote);
   const pattern=repositoryPolicy(target.repo)?.reviewSizeExcludePattern;
   const size={changedLines:changed,reviewScope:null};
-  if (!pattern || !(changed>settings().autoReviewMaxLines)) return {size,files};
+  if (!pattern || (previous && bypassReviewSize(previous)) || !(changed>settings().autoReviewMaxLines)) return {size,files};
   const base=reviewBase(remote);
   const cached=previous?.reviewScope;
   if (!files && base && cached?.base===base && previous.head===remote.head.sha &&
@@ -272,7 +272,7 @@ export async function enqueueManual(value,urgent = false,selectedRepo,channelEve
   };
   pr=get('pr',key);
   if (!canQueue() || pr?.paused || (channelEvent && (trackingPaused() || !settings().scan)) || !allowed(target.repo) || blocked(remote.user.login)) return false;
-  if (channelEvent && (pr?.approvalDismissed || outsideReviewScope({...size,repo:target.repo}))) return null;
+  if (channelEvent && (pr?.approvalDismissed || outsideReviewScope({...size,repo:target.repo,reviewSizeAdmitted:reviewSizeAdmitted(pr)}))) return null;
   const signal=newestTrigger(pr);
   if (pr?.head===remote.head.sha && (runningReviews.has(key) ||
       (channelEvent && ['queued','ready','quiet','author','approved'].includes(pr.phase) && signal?.kind==='reviewDaySlack') ||
@@ -385,6 +385,10 @@ async function refresh(target, notices = [], discover = false, metadata) {
   }
 
   let source = old();
+  const admitted=reviewSizeAdmitted(source);
+  if (source && admitted && !source.reviewSizeAdmitted) {
+    source=put('pr',key,{...source,reviewSizeAdmitted:true});
+  }
   const scoped=source && autoReviewRequested(source);
   if (scoped) {
     const measurement=await measureReviewScope(target,data,source);
@@ -517,8 +521,11 @@ async function refresh(target, notices = [], discover = false, metadata) {
     Object.assign(info,measurement.size);
   }
   if (trackingPaused() || old()?.paused) return;
-  put('pr', key, { ...old(), ...info, phase, checked: time(), remoteUpdated: data.updated_at, approved, handledFollowup,otherReview,pendingAuthorReply,
-    actorConfig:JSON.stringify(settings().allowedActors), lastSignal: signal?.id });
+  const refreshed={...old(),...info,phase,checked:time(),remoteUpdated:data.updated_at,approved,handledFollowup,otherReview,pendingAuthorReply,
+    actorConfig:JSON.stringify(settings().allowedActors),lastSignal:signal?.id};
+  if (!refreshed.reviewSizeAdmitted && signal?.kind!=='manual' && maintainable(refreshed) && !manualQuotaRequired(refreshed) &&
+      Number.isSafeInteger(reviewScopeLines(refreshed)) && !outsideReviewScope(refreshed)) refreshed.reviewSizeAdmitted=true;
+  put('pr',key,refreshed);
   if (!onHold && phase==='queued' && followupPending && autoReviewRequested(next)) advanceReviewQueue();
 }
 
@@ -742,20 +749,22 @@ async function generate(pr,epoch,manualWhilePaused=false) {
   const activeProfile = profile();
   const head=await pull(pr.repo,pr.number);
   if (head.head.sha!==pr.head || head.state!=='open' || head.draft || !processable(statusFor(pr))) return;
-  const {size,files:scopedFiles}=await measureReviewScope(pr,head);
+  const {size,files:scopedFiles}=await measureReviewScope(pr,head,pr);
   const current=statusFor(pr);
   if ((!manualWhilePaused && trackingPaused()) || current?.head!==pr.head || newestTrigger(current)?.id!==signal.id || !processable(current)) return;
   const sized={...current,...size,changedLines:size.changedLines ?? current.changedLines};
   if (!bypassReviewSize(sized) && !Number.isSafeInteger(sized.changedLines)) throw Error('GitHub 未返回改动行数');
   put('pr',pr.id,sized);
   if (outsideReviewScope(sized) || settings().reviewEpoch!==epoch || !claim(sized)) return;
+  if (signal.kind!=='manual' && !sized.reviewSizeAdmitted) put('pr',pr.id,{...sized,reviewSizeAdmitted:true});
   pendingQuotaClaims.delete(pr.id);
-  const [files, parts, checks, requiredState] = await Promise.all([
+  const [fetchedFiles, parts, checks, requiredState] = await Promise.all([
     scopedFiles ?? pullFiles(pr.repo,pr.number),
     conversation(pr.repo, pr.number),
     checksFor(pr),
     requiredCheckState(pr),
   ]);
+  const files=scopedFiles ?? reviewScopedDiff(pr.repo,head,fetchedFiles)?.files ?? fetchedFiles;
   if (holdDismissedApproval(pr.id,parts[2],status.login)) return;
   const failures=requiredState?.checks.filter(check=>['fail','cancel'].includes(check.bucket))
     .map(({name,state,workflow,link})=>({name,state,workflow,url:link})) ?? null;
@@ -1095,7 +1104,7 @@ async function publishTurn(key, version, edited, autoSince) {
       draft.approve ? requiredCheckState(pr) : null,
     ]);
     if (current.head.sha===draft.head) {
-      const {size}=autoSince?await measureReviewScope(pr,current,undefined,files):
+      const {size}=autoSince?await measureReviewScope(pr,current,pr,files):
         {size:{changedLines:changedLines(current),reviewScope:get('pr',key)?.reviewScope}};
       const row=get('pr',key);
       if (row?.head!==draft.head) throw Error('GitHub 上的 PR 状态已变化');
