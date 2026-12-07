@@ -75,7 +75,7 @@ export function drawReviewDayCharts(root,bins,{language,timeZone,dark,throughLab
     const start=bins[0].at;
     const end=bins.at(-1).until;
     const x=at=>left+(right-left)*(at-start)/(end-start);
-    const pointX=bin=>x(bin.counts?bin.through:bin.until);
+    const pointX=bin=>x(bin.counts?bin.through:bin.at);
     const highest=Math.max(1,...bins.flatMap(bin=>selected.map(({key})=>bin.counts?.[key] || 0)));
     const step=Math.ceil(highest/4);
     const maximum=Math.ceil(highest/step)*step;
