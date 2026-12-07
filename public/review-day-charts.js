@@ -154,7 +154,11 @@ export function drawReviewDayCharts(root,bins,{language,timeZone,dark,throughLab
     canvas.onpointermove=event=>{
       const bounds=canvas.getBoundingClientRect();
       const target=(event.clientX-bounds.left)*canvas.width/bounds.width;
-      point=bins.reduce((best,bin,index)=>Math.abs(pointX(bin)-target)<Math.abs(pointX(bins[best])-target)?index:best,0);
+      point=bins.reduce((best,bin,index)=>{
+        const candidateX=pointX(bin);
+        const bestX=pointX(bins[best]);
+        return candidateX===bestX || Math.abs(candidateX-target)<Math.abs(bestX-target) ? index : best;
+      },0);
       render(true);
     };
     canvas.onpointerleave=canvas.onblur=()=>{point=Math.max(0,latest);render(false);};
