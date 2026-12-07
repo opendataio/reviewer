@@ -2,6 +2,7 @@ import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {isAbsolute,join} from 'node:path';
 import {createInterface} from 'node:readline';
+import {resolveCodexBinary} from './task-agents.mjs';
 import {spawn,checkJobCancellation,jobSignal} from './job-context.mjs';
 import {slackChannelItems,validSlackChannel} from './slack-channel-sync.mjs';
 
@@ -65,7 +66,7 @@ export async function readSlackCodexSnapshot(call,{channel,linkId,oldest,latest,
   throw Error('slackCodexChannelIncomplete');
 }
 
-async function runCodex({model,linkId,binary='codex'},query) {
+async function runCodex({model,linkId,binary=resolveCodexBinary()},query) {
   const directory=await mkdtemp(join(tmpdir(),'reviewer-slack-codex-'));
   const deadline=AbortSignal.timeout(45000);
   const signal=jobSignal()?AbortSignal.any([jobSignal(),deadline]):deadline;

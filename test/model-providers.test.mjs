@@ -1,12 +1,41 @@
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
-import {cp,mkdtemp,rm,writeFile} from 'node:fs/promises';
+import {cp,mkdir,mkdtemp,realpath,rm,symlink,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {promisify} from 'node:util';
 
+import {resolveCodexBinary} from '../task-agents.mjs';
+
 const run = promisify(execFile);
+
+test('Codex uses the desktop CLI in place of the default standalone install on macOS',async()=>{
+  const home=await realpath(await mkdtemp(join(tmpdir(),'reviewer-codex-binary-')));
+  try {
+    const standalone=join(home,'.codex','packages','standalone','bin');
+    const localBin=join(home,'bin');
+    const bundled=join(home,'bundled-codex');
+    await mkdir(standalone,{recursive:true});
+    await mkdir(localBin);
+    await writeFile(join(standalone,'codex'),'',{mode:0o700});
+    await writeFile(bundled,'',{mode:0o700});
+    await symlink(join(standalone,'codex'),join(localBin,'codex'));
+    const env={HOME:home,PATH:localBin};
+    const mac={platform:'darwin',bundled};
+    assert.equal(resolveCodexBinary(env,mac),bundled);
+    assert.equal(resolveCodexBinary({...env,REVIEWER_CODEX_BIN:'selected-codex'},mac),'selected-codex');
+    assert.equal(resolveCodexBinary(env,{...mac,platform:'linux'}),'codex');
+    assert.equal(resolveCodexBinary(env,{...mac,bundled:join(home,'missing')}),'codex');
+    await rm(join(localBin,'codex'));
+    assert.equal(resolveCodexBinary(env,mac),bundled);
+    await writeFile(join(localBin,'codex'),'',{mode:0o700});
+    assert.equal(resolveCodexBinary(env,mac),'codex');
+  } finally {
+    await rm(home,{recursive:true,force:true});
+  }
+});
+
 
 test('review agents consume structured responses without loading tools or falling back to Codex',async()=>{
   const state = await mkdtemp(join(tmpdir(),'reviewer-provider-test-'));

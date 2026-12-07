@@ -1,5 +1,5 @@
-import {accessSync,constants} from 'node:fs';
-import {delimiter,isAbsolute,join} from 'node:path';
+import {accessSync,constants,realpathSync} from 'node:fs';
+import {delimiter,isAbsolute,join,sep} from 'node:path';
 
 const builtins={
   codex:{label:'Codex',format:'codex',bin:'codex'},
@@ -7,6 +7,21 @@ const builtins={
   doubao:{label:'Doubao CLI',format:'text',bin:'doubao'},
   workbuddy:{label:'WorkBuddy Code',format:'claude',bin:'codebuddy'},
 };
+const bundledCodex='/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex';
+
+export function resolveCodexBinary(env=process.env,{platform=process.platform,bundled=bundledCodex}={}) {
+  if (env.REVIEWER_CODEX_BIN) return env.REVIEWER_CODEX_BIN;
+  if (platform!=='darwin' || !agentAvailable(bundled,env)) return 'codex';
+  const onPath=(env.PATH || '').split(delimiter).map(path=>join(path,'codex'))
+    .find(path=>isAbsolute(path) && agentAvailable(path,env));
+  if (!onPath) return bundled;
+  const standalone=env.HOME && join(env.HOME,'.codex','packages','standalone')+sep;
+  try {
+    if (standalone && realpathSync(onPath).startsWith(standalone)) return bundled;
+  } catch {}
+  return 'codex';
+}
+
 export function taskAgents(env=process.env) {
   let custom={};
   if(env.REVIEWER_TASK_AGENTS) {
@@ -14,7 +29,9 @@ export function taskAgents(env=process.env) {
     if(!custom || Array.isArray(custom) || typeof custom!=='object' || Object.keys(custom).length>16) throw Error('REVIEWER_TASK_AGENTS must contain at most 16 agents');
   }
   return Object.entries({...builtins,...custom}).map(([id,value])=>{
-    const row={...value,bin:env['REVIEWER_'+id.toUpperCase()+'_BIN'] || value.bin};
+    const bin=env['REVIEWER_'+id.toUpperCase()+'_BIN'] ||
+      (id==='codex' && !Object.hasOwn(custom,id) ? resolveCodexBinary(env) : value.bin);
+    const row={...value,bin};
     if(!/^[a-z][a-z0-9_-]{0,39}$/.test(id) || typeof row.label!=='string' || row.label.length>80 ||
       typeof row.bin!=='string' || !row.bin || row.bin.length>2000 || !['codex','claude','text'].includes(row.format) ||
       row.args!==undefined && (!Array.isArray(row.args) || row.args.length>40 || row.args.some(arg=>typeof arg!=='string' || arg.length>2000))) throw Error('Invalid worker task agent configuration');

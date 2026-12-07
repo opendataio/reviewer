@@ -2,7 +2,7 @@ import {jobFetch} from './job-context.mjs';
 import { execFile } from './job-context.mjs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { agentAvailable } from './task-agents.mjs';
+import { agentAvailable, resolveCodexBinary } from './task-agents.mjs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,7 +13,6 @@ import {codexModels,refreshCodexModels} from './model-options.mjs';
 import {claudeCatalog,workbuddyCatalog,isolatedCliFlags,parseCliResult} from './provider-models.mjs';
 const directory = fileURLToPath(new URL('.', import.meta.url));
 const environment = { HOME: process.env.HOME, PATH: process.env.PATH, LANG: 'en_US.UTF-8' };
-const codexBin = process.env.REVIEWER_CODEX_BIN || 'codex';
 
 const cliProviders = {
   claude: { label:'Claude Code', bin:process.env.REVIEWER_CLAUDE_BIN || 'claude', flags:['--restricted'] },
@@ -42,7 +41,7 @@ export function refreshReviewCatalogs() {
 export function reviewProviderCapabilities() {
   const arkModel=process.env.ARK_MODEL;
   return [
-    {id:'codex',label:'Codex',available:agentAvailable(codexBin),models:codexModels},
+    {id:'codex',label:'Codex',available:agentAvailable(resolveCodexBinary()),models:codexModels},
     {id:'doubao-cli',label:'Doubao CLI',available:agentAvailable(doubaoBin),models:catalogs['doubao-cli'] || []},
     {id:'doubao',label:'Doubao · Volcano Ark',available:Boolean(runtime.doubaoEndpoint && process.env.ARK_API_KEY && arkModel),
       models:arkModel?[{id:arkModel,name:arkModel,efforts:[]}]:[]},
@@ -163,9 +162,13 @@ export async function model(settings, kind, instructions, data) {
     '--disable', 'hooks', '-c', 'approval_policy="never"', '-c', 'web_search="disabled"',
     '-C', process.env.REVIEWER_MODEL_DIR || stateDir, '--output-schema', directory + 'schemas/' + kind + '.json', '-'];
   return new Promise((resolve, reject) => {
-    const child = execFile(codexBin, args, { env: environment, timeout: 180000, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
+    const child = execFile(resolveCodexBinary(), args, { env: environment, timeout: 180000, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
       if (error) {
-        const message = stderr.match(/(?:^|\n)ERROR: ([^\n]{1,220})/)?.[1];
+        const errors = [...stderr.matchAll(/^ERROR: (.+)$/gm)];
+        const detail = errors.at(-1)?.[1];
+        let message = detail;
+        try { message = JSON.parse(detail)?.error?.message || detail; } catch {}
+        if (typeof message === 'string') message = message.slice(0,220);
         reject(Error(message || 'Codex 请求失败：' + (error.killed ? '超时' : '检查登录和配额')));
         return;
       }
