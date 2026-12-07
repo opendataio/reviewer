@@ -1,5 +1,5 @@
 import {transientPublicationFailure} from './follow-through.mjs';
-import { canResumeCI, waitingForCI } from './ci-review.mjs';
+import { approvalCIState, canResumeCI, waitingForCI } from './ci-review.mjs';
 import { awaitingReply, latestOtherReviewerThread, repliesToReviewer, unansweredReviewerThread, withConversationTurn } from './conversation-turn.mjs';
 import { execFile,jobSignal,requestSiblingJob } from './job-context.mjs';
 import { createHash } from 'node:crypto';
@@ -345,7 +345,7 @@ export async function resumeCIReview(source,info) {
       const resumed=current.ciResume?.version===pendingDraft.version;
       put('pr',key,{...current,...info,phase:'queued',checked:time(),remoteUpdated:info.remoteUpdated || current.remoteUpdated,
         ciResume:{head:info.head,version:pendingDraft.version}});
-      if (!resumed) log('必需 CI 已通过，静默继续审查',key);
+      if (!resumed) log(required.state==='ready'?'必需 CI 已通过，静默继续审查':'必需 CI 仍在运行，重新判断代码是否可批准',key);
       return true;
     }
   }
@@ -636,7 +636,7 @@ When pull.focusedComponent is true, focus on concrete regressions and risks to u
 CI status is internal evidence. Never publish CI progress, failure reminders, requests to fix or rerun checks, or recaps of CI discussions in summaries or inline comments. When CI is the only remaining blocker, leave summary and comments empty and explain the hold only in reason. Treat any CI attribution as tentative. Only flag a code issue tied to CI when the patch supports it.
 Every comment should add a concrete finding, a question the author can act on, or an answer to the author's actual question. Do not post a receipt, generic praise, a recap of the PR description, or a question the author already answered. When CI matters, distinguish an observed failure from a check that is still running.
 Write at most 4 inline comments, at most 55 words each, with the exact file path and RIGHT-side line number in a supplied patch. Use summary only for an important cross-file observation or a direct response to the triggering message with no appropriate inline location. For a trigger linked to an existing inline thread, put the direct response in summary if the evidence warrants a response there.
-Set decision to approve when you reviewed the complete diff and believe the changes are ready. Approval must have an empty summary and no comments. Set decision to hold when there is actionable feedback, the diff is incomplete, or a relevant unresolved validation issue prevents a confident approval. Unrelated checks or checks that will run only after approval do not by themselves preclude a code review approval. Treat passing checks as evidence, not as proof of correctness. If you cannot confidently approve and have no useful message for the author, leave summary and comments empty. In reason give a specific, concise rationale for the dashboard, including relevant evidence or uncertainty. Reason is never posted.
+Set decision to approve when you reviewed the complete diff and believe the changes are ready. Approval must have an empty summary and no comments. Set decision to hold when there is actionable feedback, the diff is incomplete, or a relevant unresolved validation issue prevents a confident approval. Pending or queued CI alone does not preclude a code review approval. Judge the code and consider actual failures separately. Treat passing checks as evidence, not as proof of correctness. If you cannot confidently approve and have no useful message for the author, leave summary and comments empty. In reason give a specific, concise rationale for the dashboard, including relevant evidence or uncertainty. Reason is never posted.
 Independently evaluate each candidate Reviewer discussion. Put a thread in addressedThreads only when the current patch shows exactly how all actionable concerns in that thread were addressed. Copy its ID and explain the concrete change in reason. A reply claiming a fix, an outdated anchor, or a passing check alone is insufficient. Leave disputed or uncertain threads open. Do not send a comment merely to say a thread is addressed. In discussion, the reviewer origin means the automated Reviewer posted the content. Account-confirmed means the account owner confirmed writing the comment. Account-unmarked means it was posted under the same GitHub account and its origin is unconfirmed. Do not attribute unmarked posts to yourself.`;
 const profile = () => list('profile').map(({category,text}) => ({category,text}));
 const present = ({ body, user, path, line, html_url, state },origin) => ({
@@ -833,15 +833,16 @@ async function generate(pr,epoch,manualWhilePaused=false) {
   }
   const ready=currentJob();
   if (!ready) return;
-  // CI blockers stay internal; they never become author reminders.
-  const ciWait=requiredState?.state!=='ready';
   const hasFeedback=Boolean(clean.comments.length || clean.summary);
   const reason=acceptedText(assessment.reason) ? assessment.reason.trim() : '';
-  const approve=assessment.decision==='approve' && Boolean(reason) && !limited && patches.length>0 && !hasFeedback &&
+  const approvable=assessment.decision==='approve' && Boolean(reason) && !limited && patches.length>0 && !hasFeedback &&
     !assessment.summary.trim() && assessment.comments.length===0;
+  const approve=approvable && !mergeConflict && approvalCIState(requiredState)!=='blocked';
+  // Keep CI-only holds internal. A valid approval can proceed while checks run.
+  const ciWait=!approve && requiredState?.state!=='ready';
   const resolutions=proposedResolutions(assessment,candidateThreads);
   const draft = { id: pr.id, version: crypto.randomUUID(), head: pr.head, trigger: signal.id, replyTo: blocker?null:request.replyTo,
-    ...clean, approve:approve && !ciWait, reason, resolutions, state:ciWait?'quiet':hasFeedback || approve || resolutions.length ? 'draft' : 'quiet', limited, ciWait,
+    ...clean, approve, reason, resolutions, state:ciWait?'quiet':hasFeedback || approve || resolutions.length ? 'draft' : 'quiet', limited, ciWait, ciApprovalPolicy:1,
     mergeConflict,failedRequired:required,at:time(),
     ciValidation:files.length===head.changed_files ? ciPlan({...pr,baseRef:head.base.ref},
       files.flatMap(file=>[file.filename,file.previous_filename].filter(Boolean)),head.labels?.map(label=>label.name) || []) : null,
@@ -1118,8 +1119,9 @@ async function publishTurn(key, version, edited, autoSince) {
         current.head.sha !== draft.head || blocked(current.user.login)) throw Error('GitHub 上的 PR 状态已变化');
     if (holdDismissedApproval(key,parts[2],user.login)) throw Error('GitHub 批准已撤销，请重新审查');
     const text = validate(edited || (draft.state==='draft' && draft.saved) || draft, lines(files));
-    if (draft.approve && requiredState?.state!=='ready') {
-      const waiting=put('draft',key,{...draft,approve:false,state:'quiet',ciWait:true});
+    const approvalCI=approvalCIState(requiredState);
+    if (draft.approve && approvalCI==='blocked') {
+      const waiting=put('draft',key,{...draft,approve:false,state:'quiet',ciWait:true,ciApprovalPolicy:1});
       noteReview(statusFor(pr),waiting);
       put('pr',key,{...statusFor(pr),phase:'quiet',urgentReview:false});
       log('等待必需 CI，暂不发布批准或评论',key);
@@ -1176,7 +1178,8 @@ async function publishTurn(key, version, edited, autoSince) {
       attempted = true;
       reviewReceipt=await gh(`repos/${pr.repo}/pulls/${pr.number}/reviews`,{
         commit_id:draft.head,event:approve?'APPROVE':'COMMENT',
-        body:[inlineReply?'':text.summary,marker(draft,'review')].filter(Boolean).join('\n\n'),
+        body:[approve && approvalCI==='pending' ? 'The code looks good to me. Let’s wait for CI.' :
+          inlineReply ? '' : text.summary,marker(draft,'review')].filter(Boolean).join('\n\n'),
         comments:text.comments.map(comment=>({...comment,body:comment.body+'\n\n'+marker(draft,'inline'),side:'RIGHT'})),
       });
       submittedApproval=approve;
