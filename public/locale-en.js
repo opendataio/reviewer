@@ -3,6 +3,7 @@ export const messages = {
   "jobs.name.syncSlackCodex": "Slack intake via Codex",
   "jobs.detail.syncSlackCodex": "Uses the Worker’s Codex Slack connection to scan the selected review channel and count new direct messages.",
   "jobs.result.slackCodexDMUnavailable": "Channel checked. Direct message check unavailable.",
+  "jobs.result.slackReactionFailed": "Slack 👀 failed. Will retry.",
   "jobs.result.slackCodexScanned": "Slack checked via Codex",
   "connections.slackCodex.connected": "Connected through Codex",
   "connections.slackCodex.awaiting": "See Slack intake via Codex in Periodic jobs",

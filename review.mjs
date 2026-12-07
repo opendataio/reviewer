@@ -266,6 +266,7 @@ export async function enqueueManual(value,urgent = false,selectedRepo,channelEve
   if (same(remote.user.login,account.login)) throw Error('自己的 PR 请在「我的 PR」里处理');
   if (pr?.paused || blocked(remote.user.login)) throw Error('这个 PR 已暂停或作者已被忽略');
   if (channelEvent && (trackingPaused() || !settings().scan)) return false;
+  if (channelEvent && hasMergeConflict(remote)) return null;
   status.login ||= account.login;
   const {size}=channelEvent?await measureReviewScope(target,remote,pr):{
     size:{changedLines:changedLines(remote),reviewScope:null},
@@ -277,7 +278,7 @@ export async function enqueueManual(value,urgent = false,selectedRepo,channelEve
   if (pr?.head===remote.head.sha && (runningReviews.has(key) ||
       (channelEvent && ['queued','ready','quiet','author','approved'].includes(pr.phase) && signal?.kind==='reviewDaySlack') ||
       (pr.phase==='queued' && signal?.kind==='manual' && (!adminReview || signal.adminReview) &&
-        (manualPriority(pr) || (!urgent && !channelEvent))))) return channelEvent?signal.id:key;
+        (manualPriority(pr) || (!urgent && !channelEvent))))) return channelEvent?signal?.id || key:key;
   const draft=get('draft',key);
   if (publishing.has(key) || (!pr?.approvalDismissed && draft?.head===remote.head.sha && ['sending','uncertain'].includes(draft.state)))
     throw Error('请先核对上次发布结果');

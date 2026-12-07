@@ -3,6 +3,7 @@ export const messages = {
   "jobs.name.syncSlackCodex": "Slack 收录（Codex）",
   "jobs.detail.syncSlackCodex": "由 Worker 调用 Codex 的 Slack 连接，检查指定的审查频道并统计新私信。",
   "jobs.result.slackCodexDMUnavailable": "频道已检查，私信检查未完成。",
+  "jobs.result.slackReactionFailed": "Slack 👀 发送失败，下轮重试",
   "jobs.result.slackCodexScanned": "Codex 已检查 Slack",
   "connections.slackCodex.connected": "已通过 Codex 连接",
   "connections.slackCodex.awaiting": "请在周期性任务查看 Slack 收录（Codex）",

@@ -11,7 +11,7 @@ import { get, list, put, log, settings, time, trackingPaused, prTrackingPaused }
 import { repositoryPolicy } from './repository-policy.mjs';
 import { localConfig, reviewDayPolicy, runtime } from './local-config.mjs';
 import { reviewDayReports, reviewDayWindow } from './review-day-window.mjs';
-import {withoutJobCancellation,checkJobCancellation} from './job-context.mjs';
+import {withoutJobCancellation,checkJobCancellation,jobSignal,requestSiblingJob} from './job-context.mjs';
 
 const {days,lineLimit}=reviewDayPolicy;
 const windowMs = days * 86400000;
@@ -539,6 +539,7 @@ export async function importReviewDaySlack({workspace,channel,links,through,comp
   put(boardBucket,'current',{...existing,rows:[...rows.values()]});
   const scope=cursorKey(config);
   if (complete && (!latest.since || latest.since<through)) put('reviewDaySlackCursor',scope,{at:through,coverage:'window'});
+  if (complete) await queueReviewDaySlack();
 }
 
 function slackOutcome(task) {
@@ -570,38 +571,62 @@ export function reviewDaySlackOutbox() {
     }).slice(0,40);
 }
 
+let slackQueueRun;
+export function queueReviewDaySlack() {
+  if (slackQueueRun) return slackQueueRun;
+  slackQueueRun=queueSlackRequests().finally(()=>{slackQueueRun=undefined;});
+  return slackQueueRun;
+}
+
+async function queueSlackRequests() {
+  const config=reviewDaySlackConfig();
+  if (trackingPaused() || !settings().scan || !config.enabled || !config.windowActive) return;
+  const rows=savedRows();
+  const tasks=list('reviewDaySlackWork').filter(task=>activeSlackTask(task,config) &&
+    !task.trigger && !task.outcome && !task.queueChecked && (task.queueRetryAt || 0)<=Date.now()).slice(0,24);
+  if (!tasks.length) return;
+  const account=await viewer();
+  let queued=false;
+  for (const task of tasks) {
+    checkJobCancellation();
+    const canQueue=()=>{
+      const current=reviewDaySlackConfig(),saved=get('reviewDaySlackWork',task.id);
+      return !trackingPaused() && settings().scan && current.windowActive && cursorKey(current)===cursorKey(config) &&
+        activeSlackTask(task,current) && saved && !saved.trigger && !saved.queueChecked;
+    };
+    if (!canQueue()) break;
+    const row=rows.get(task.pr);
+    try {
+      let trigger='',outcome='';
+      if (row && eligibleProject(row.repo) && !get('reviewDayRemoved',task.pr) &&
+          row.state==='OPEN' && !row.draft && row.changedLines!==0 && !prTrackingPaused(task.pr) &&
+          row.author?.toLowerCase()!==account.login?.toLowerCase() &&
+          !settings().ignore.some(login=>login.toLowerCase()===row.author?.toLowerCase())) {
+        const conflict=row.merge==='conflicting';
+        trigger=conflict?'':await enqueueManual(row.url,false,row.repo,{id:task.id,at:task.at},{canQueue});
+        if (trigger===false || !canQueue()) continue;
+        outcome=conflict?'conflict':trigger===null?'manual review needed':'';
+      }
+      put('reviewDaySlackWork',task.id,{...get('reviewDaySlackWork',task.id),queueChecked:true,
+        head:trigger?get('pr',task.pr)?.head:row?.head ?? task.head,trigger,outcome});
+      queued ||= Boolean(trigger);
+    } catch {
+      checkJobCancellation();
+      if (canQueue()) put('reviewDaySlackWork',task.id,{...get('reviewDaySlackWork',task.id),queueRetryAt:Date.now()+60000});
+    }
+  }
+  if (queued) {
+    if (jobSignal()) requestSiblingJob('nextReview');
+    else void nextReview();
+  }
+}
+
 export async function reviewDaySlackReceipt({id,step}) {
   const task=get('reviewDaySlackWork',id);
   const config=reviewDaySlackConfig();
   if (!task || !activeSlackTask(task,config)) return;
   if (step==='seen' && !task.seen) {
-    if (!config.windowActive) return;
-    const canQueue=()=>{
-      const current=reviewDaySlackConfig();
-      return current.windowActive && cursorKey(current)===cursorKey(config) &&
-        activeSlackTask(task,current) && !get('reviewDaySlackWork',id)?.seen;
-    };
-    const previous=savedRows().get(task.pr);
-    if (!previous || get('reviewDayRemoved',task.pr) || !eligibleProject(previous.repo)) {
-      put('reviewDaySlackWork',id,{...task,seen:true});
-      return;
-    }
-    if (!settings().scan) return;
-    const [[row],account]=await Promise.all([inspect(previous.repo,[previous.number],Date.now()),viewer()]);
-    if (!canQueue()) return;
-    const pr=get('pr',task.pr);
-    if (!row || row.state!=='OPEN' || row.draft || row.changedLines===0 || pr?.paused || row.author?.toLowerCase()===account.login?.toLowerCase() ||
-        settings().ignore.some(login=>login.toLowerCase()===row.author?.toLowerCase())) {
-      put('reviewDaySlackWork',id,{...task,seen:true});
-      return;
-    }
-    const conflict=row.merge==='conflicting';
-    const trigger=conflict?'':await enqueueManual(row.url,false,row.repo,{id,at:task.at},{canQueue});
-    const outcome=conflict?'conflict':trigger===null?'manual review needed':'';
-    if (!trigger && !canQueue()) return;
-    const head=trigger?get('pr',task.pr)?.head:row.head;
-    put('reviewDaySlackWork',id,{...task,seen:true,head,trigger,outcome});
-    if (trigger) void nextReview();
+    if (config.windowActive) put('reviewDaySlackWork',id,{...task,seen:true});
   } else if (step==='reply' && task.seen && !task.replied && slackOutcome(task)) {
     put('reviewDaySlackWork',id,{...task,replied:true,outcome:slackOutcome(task)});
   } else if (step==='react' && task.replied && !task.reacted) {

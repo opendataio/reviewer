@@ -25,7 +25,7 @@ import { saveConnection } from './connection-config.mjs';
 import { nextApproval, refreshApprovalStatuses } from './approval.mjs';
 import { approvalReviewNotes, nextApprovalReviews, refreshApprovalReviews } from './approval-reviews.mjs';
 import { analyzeReviewDayCI, askReviewDayRebase, assignedPRSnapshot, importReviewDaySlack, removeReviewDayRows, reviewDaySnapshot,
-  reviewDaySlackConfig, reviewDaySlackOutbox, reviewDaySlackReceipt, saveReviewDaySlack, syncAssignedPRs, syncReviewDay } from './review-day.mjs';
+  reviewDaySlackConfig, reviewDaySlackOutbox, reviewDaySlackReceipt, queueReviewDaySlack, saveReviewDaySlack, syncAssignedPRs, syncReviewDay } from './review-day.mjs';
 import { pendingReviewDayReport, queueReviewDayReport, reviewDayReportActive, reviewDayWindow, saveReviewDayWindow, updateReviewDayReport } from './review-day-window.mjs';
 import { runBackground } from './background.mjs';
 import { actOnCIIncident, actOnOwnCIIncident, ciIncidentSnapshot, jiraConfigFor, nextRequiredCIScan, pendingCIJira, saveCIJira, scanRequiredCI, updateCIJira } from './ci-incidents.mjs';
@@ -141,7 +141,8 @@ const slackAccount=!adminMode && localConfig.slackAccounts?.find(validSlackChann
 const receiveSlackMentions=(workspace,messages)=>importSlackMentions(workspace,messages,
   (payload,message,source)=>onSlack(payload,message,{...source,backfill:true}),{backfill:true});
 const slackServices={account:slackAccount,reviewDay:reviewDaySlackConfig,
-  receiveMentions:receiveSlackMentions,receiveReviewDay:importReviewDaySlack};
+  receiveMentions:receiveSlackMentions,receiveReviewDay:importReviewDaySlack,
+  readOutbox:reviewDaySlackOutbox,receiveReceipt:reviewDaySlackReceipt};
 const slackCodex=validSlackCodexSettings(runtime.slackCodex,slackAccount) &&
   slackCodexIntake({...slackServices,config:runtime.slackCodex,
     readCheckpoint:()=>get('config','slackCodexCheckpoint')?.[slackAccount.reviewChannel.id],
@@ -934,7 +935,10 @@ createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', (
     if (draining() || storageFailure()) return {status:'skipped',summary:'unavailable'};
     if (trackingPaused()) return {status:'skipped',summary:'paused'};
     backgroundBusy++;
-    try {return await (slackCodex?slackCodex.sync():slackChannel.run());}
+    try {
+      await queueReviewDaySlack();
+      return await (slackCodex?slackCodex.sync():slackChannel.run());
+    }
     finally {backgroundBusy--;}
   });
   background(checkRate);
