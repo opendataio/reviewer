@@ -98,8 +98,17 @@ export function drawReviewDayCharts(root,bins,{language,timeZone,dark,throughLab
       }
       ctx.textAlign='center';
       const stride=Math.max(1,Math.ceil(bins.length/6));
-      for(let index=0;index<bins.length;index+=stride) ctx.fillText(time.format(bins[index].at),x(bins[index].at),bottom+19);
-      ctx.fillText(time.format(end),right,bottom+19);
+      const endLabel=time.format(end);
+      const endLabelLeft=right-ctx.measureText(endLabel).width/2;
+      for (let index=0;index<bins.length;index+=stride) {
+        const at=bins[index].at;
+        const label=time.format(at);
+        const labelX=x(at);
+        if (labelX+ctx.measureText(label).width/2+4<=endLabelLeft) {
+          ctx.fillText(label,labelX,bottom+19);
+        }
+      }
+      ctx.fillText(endLabel,right,bottom+19);
       if (cursor) {
         const cursorX=pointX(bins[point]);
         ctx.beginPath();ctx.moveTo(cursorX,top);ctx.lineTo(cursorX,bottom);ctx.stroke();
