@@ -19,15 +19,22 @@ export function preCommitFailure(error) {
       break;
     }
   }
-  const excerpt=diagnostic?.trim().slice(0,120) || '';
   const summary=failures.length ? failures.filter(line=>line!==diagnostic)
     .map(line=>line.replace(/\.{3,}\s*(Failed|Error)\s*$/, ' $1')).join(' · ') :
-    lines.filter(line=>/error:|fatal:|Traceback|Error|ENOENT|not found/i.test(line)).slice(-4).join(' · ') ||
-    (output.trim()?output.trim().slice(-250):error.message);
+    lines.filter(line=>line!==diagnostic && /error:|fatal:|Traceback|Error|ENOENT|not found/i.test(line)).slice(-4).join(' · ') ||
+    (diagnostic?'':output.trim()?output.trim().slice(-250):error.message);
   const separator=' · ';
-  const body=excerpt && summary
-    ? summary.slice(0,300-separator.length-excerpt.length).trimEnd()+separator+excerpt
-    : excerpt || summary.slice(0,300);
+  const bodyLimit=300;
+  let excerpt=diagnostic?.trim() || '';
+  let context=excerpt?summary:'';
+  if (excerpt.length + (context?context.length+separator.length:0)>bodyLimit) {
+    excerpt=excerpt.replace(/^.+?:\d+(?::\d+)?:\s+(?=(?:error(?:\[[\w-]+\])?|fatal(?: error)?):)/i,'');
+    if (context && context.length+separator.length+excerpt.length>bodyLimit) {
+      const hook=failures.find(line=>line.startsWith('- hook id:'));
+      context=failures.filter(line=>/^执行超时|^校验输出超过上限/.test(line)).concat(hook || []).join(separator);
+    }
+  }
+  const body=(excerpt?[context,excerpt].filter(Boolean).join(separator):summary).slice(0,bodyLimit);
   return {summary:'本地候选 pre-commit 校验受阻 · '+body,
     details:output.slice(-24000),exitCode:error.code ?? null,timedOut:Boolean(error.killed)};
 }
