@@ -77,3 +77,14 @@ test('Slack distinguishes thread replies from the duty member’s reactions',asy
   },channels,job);
   assert.deepEqual(rows,[{workspace:'Workspace',name:'reviews',actionable:3,handled:2,replied:1,excluded:[]}]);
 });
+
+test('a historical final report with a different end time counts as already published',async()=>{
+  const historical='<h1>2026-12-07 <a href="https://github.com/dutyperson">@Old alias</a></h1>'+
+    '<p>Time window: 2026-12-07 08:00–2026-12-08 10:02:55 (Asia/Shanghai)</p>';
+  const call=async method=>{
+    assert.equal(method,'atlassian.getConfluenceContent');
+    return {data:{id:'2',snapshotToken:'v:58',body:{value:historical},metadata:{version:{number:58}}}};
+  };
+  assert.deepEqual(await publishReviewDayReport(call,job,{active:()=>true,collectGitHub:assert.fail}),
+    {url:job.destination,version:58});
+});

@@ -233,7 +233,7 @@ assert.throws(()=>localWindowInstant('2026-03-08 02:30','America/Los_Angeles'));
 assert.throws(()=>localWindowInstant('2026-02-30 08:00','Asia/Shanghai'));
 const setupWindow=saveReviewDayWindow({timezone:'Asia/Shanghai',startLocal:'2026-11-27 08:00',endLocal:'2026-11-27 10:00',
   wiki:'https://example.atlassian.net/wiki/spaces/EX/pages/123',destination:'https://example.atlassian.net/wiki/spaces/EX/pages/456',
-  repo,displayName:'Fixture',autoReport:true});
+  repo,displayName:'Fixture',autoReport:true},Date.parse('2026-11-27T00:00:00Z'));
 const start=Date.parse(setupWindow.windowStart),end=Date.parse(setupWindow.windowEnd);
 assert.equal(reviewDayWindow(start-1).state,'scheduled');
 assert.equal(reviewDayWindow(start).windowActive,true);
@@ -258,6 +258,13 @@ assert.equal(store.list('reviewDayReport').filter(report=>!report.partial).lengt
 saveReviewDayWindow({...setupWindow,autoReport:false});
 assert.equal(reviewDayWindow(recoveredAt).autoReportDue,false);
 assert.equal(queueReviewDayReport(false,'viewer',recoveredAt),undefined);
+saveReviewDayWindow({...setupWindow,displayName:'Incoming owner',autoReport:true},recoveredAt);
+assert.equal(reviewDayWindow(recoveredAt).autoReportDue,false);
+assert.equal(queueReviewDayReport(false,'incoming',recoveredAt),undefined);
+const manualLate=queueReviewDayReport(true,'incoming',recoveredAt);
+assert.equal(manualLate.manual,true);
+assert.equal(manualLate.end,setupWindow.windowEnd);
+assert.equal(pendingReviewDayReport().id,manualLate.id);
 store.del('reviewDayBoard','window');
 checks.push('Review Day catch-up after 13 hours, original report window, and durable publication receipts');
 const {authorAttention,authorEdits,authorFeedbackText,authorFetchFailure,authorFetchRetry,authorPatchStatus,authorPublishRetry,authorPushFailure,authorValidationStatus,changedFileContext,samePytestFailure,rebaseConflictEntries,recoveredValidationImport}=await import('./author.mjs');

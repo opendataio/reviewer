@@ -110,6 +110,11 @@ export const get = (bucket, id) => {
   checkStorage();
   return JSON.parse(getRow.get(bucket, id)?.value ?? 'null');
 };
+const storedTime=db.prepare('SELECT storedAt FROM record_retention WHERE bucket=? AND id=?');
+export const storedAt=(bucket,id)=>{
+  checkStorage();
+  return storedTime.get(bucket,id)?.storedAt;
+};
 export const list = bucket => {
   checkStorage();
   return rows.all(bucket).map(row => JSON.parse(row.value));

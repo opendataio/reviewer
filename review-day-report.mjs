@@ -45,11 +45,31 @@ function pageOptions(url) {
   return {cloudId:new URL(url).hostname,contentUrl:url};
 }
 
-function existingReport(page,job) {
+const reportSections=/<h1(?:\s[^>]*)?>([\s\S]*?)<\/h1>([\s\S]*?)(?=<h1(?:\s|>)|$)/gi;
+const headingText=html=>html.replace(/<[^>]+>/g,'').replace(/&(?:nbsp|#160);/gi,' ').trim();
+function existingReport(page,job,{exact=false}={}) {
   const start=new Intl.DateTimeFormat('sv-SE',{timeZone:job.timezone,dateStyle:'short'}).format(new Date(job.start));
-  return [...page.body.value.matchAll(/<h1(?:\s[^>]*)?>([\s\S]*?)<\/h1>([\s\S]*?)(?=<h1(?:\s|>)|$)/g)].some(match=>
-    match[1].replace(/<[^>]+>/g,'').trim()===`${start} @${escapeHTML(job.displayName)}${job.partial?' (in progress)':''}` &&
-    match[2].includes(windowLine(job)));
+  const owner=escapeHTML(job.displayName).toLowerCase();
+  const githubLogin=job.login.toLowerCase();
+  return [...page.body.value.matchAll(reportSections)].some(([,heading,section])=>{
+    const title=headingText(heading);
+    if (!title.startsWith(start+' ')) return false;
+    const partial=title.endsWith(' (in progress)');
+    if (partial!==Boolean(job.partial)) return false;
+    const name=title.slice(start.length+1).replace(/ \(in progress\)$/,'').replace(/^@/,'').trim().toLowerCase();
+    const linked=[...heading.matchAll(/href=["']https:\/\/github\.com\/([\w-]+)\/?["']/gi)]
+      .some(([,login])=>login.toLowerCase()===githubLogin);
+    if (!linked && name!==owner && name!==githubLogin) return false;
+    return !(partial || exact) || section.includes(windowLine(job));
+  });
+}
+
+function insertionPoint(html,job) {
+  const date=new Intl.DateTimeFormat('sv-SE',{timeZone:job.timezone,dateStyle:'short'}).format(new Date(job.start));
+  return [...html.matchAll(reportSections)].find(([,heading])=>{
+    const day=headingText(heading).match(/^\d{4}-\d{2}-\d{2}\b/)?.[0];
+    return day && day<=date;
+  })?.index ?? html.length;
 }
 
 export async function publishReviewDayReport(call,job,{active,collectGitHub,channels}) {
@@ -79,8 +99,8 @@ export async function publishReviewDayReport(call,job,{active,collectGitHub,chan
   if (existingReport(current,job)) return receipt(current);
   const draft=await read(true);
   const html=draft.body.value;
-  const point=html.search(/<h1(?:\s[^>]*)?>\s*\d{4}-\d\d-\d\d\b/);
-  const value=point===-1?html+report:html.slice(0,point)+report+html.slice(point);
+  const point=insertionPoint(html,job);
+  const value=html.slice(0,point)+report+html.slice(point);
   const args={...dest,snapshotToken:draft.snapshotToken,body:{format:'html',value},versionMessage:'Reviewer duty report '+job.id};
   if (!active()) throw Error('reportSettingsChanged');
   checkJobCancellation();
@@ -94,7 +114,7 @@ export async function publishReviewDayReport(call,job,{active,collectGitHub,chan
   checkJobCancellation();
   await call(updatePage,args);
   const verified=await read();
-  if (!existingReport(verified,job) || receipt(verified).version<=receipt(latest).version)
+  if (!existingReport(verified,job,{exact:true}) || receipt(verified).version<=receipt(latest).version)
     throw Error('reportConfluencePublishFailed');
   return receipt(verified);
 }

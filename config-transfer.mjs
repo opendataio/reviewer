@@ -143,6 +143,8 @@ function checkedConfiguration(file) {
     if(section.bucket==='reviewDayBoard' && section.id==='window') {
       try {new Intl.DateTimeFormat('en',{timeZone:value.timezone});}catch {invalid();}
       if(!string(value.id,80) || !Number.isFinite(Date.parse(value.windowStart)) || !(Date.parse(value.windowEnd)>Date.parse(value.windowStart)) || typeof value.autoReport!=='boolean') invalid();
+      if(value.reportArmedAt!==undefined && value.reportArmedAt!==null &&
+        (!Number.isSafeInteger(value.reportArmedAt) || value.reportArmedAt<1 || value.reportArmedAt>=Date.parse(value.windowEnd))) invalid();
       for(const key of ['wiki','destination']) if(value[key] && !/^https:\/\/[\w-]+\.atlassian\.net\/wiki\//.test(value[key])) invalid();
     }
     if(section.bucket==='config' && section.id==='trackingPaused' && typeof section.value.paused!=='boolean') invalid();

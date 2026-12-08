@@ -1808,6 +1808,8 @@ function reviewDayWindowMarkup(board) {
       <div class="actions"><button class="button primary">${uiCopy("ui.save-window")}</button>
       ${reportReady?action(uiCopy("ui.generate-and-publish-report"),'review-day-report'):`<button type="button" class="button" disabled>${uiCopy("ui.generate-and-publish-report")}</button>`}</div>
       <small>${uiCopy("ui.reports-publish-through-codex-during-the-window-a-manual")}</small>
+      ${window.state==='ended' && window.autoReport && !window.autoReportArmed?
+        `<small>${uiCopy("ui.report-ended-before-arming")}</small>`:''}
       ${jobRows?`<ul class="details-list">${jobRows}</ul>`:''}
     </form></details>`;
 }

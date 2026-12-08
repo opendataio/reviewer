@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { get, list, put, settings, time } from './store.mjs';
+import { get, list, put, storedAt, time } from './store.mjs';
 import { localConfig, runtime } from './local-config.mjs';
 import { validRepo, projectAllowed } from './projects.mjs';
 
@@ -7,6 +7,13 @@ const board='reviewDayBoard';
 const jobs='reviewDayReport';
 const selected=(job,window)=>job.windowId===window.id && job.destination===window.destination &&
   job.wiki===window.wiki && job.repo===window.repo && job.displayName===window.displayName;
+const reportArmedAt=window=>window?.autoReport && (Object.hasOwn(window,'reportArmedAt')?
+  window.reportArmedAt:storedAt(board,'window'));
+const reportArmed=window=>{
+  const at=reportArmedAt(window);
+  return Number.isFinite(at) && at<Date.parse(window.windowEnd);
+};
+const eligible=(job,window)=>selected(job,window) && (job.manual===true || job.partial || reportArmed(window));
 const queued=job=>['pending','running'].includes(job.status);
 const minute=60000;
 const day=86400000;
@@ -35,10 +42,11 @@ export function reviewDayWindow(now=Date.now()) {
   if (!saved) return {timezone:runtime.quotaTimeZone,startLocal:'',endLocal:'',windowActive:false,state:'unset',
     autoReport:false,wiki:defaults.wiki || '',destination:defaults.destination || '',displayName:defaults.displayName || '',repo:defaults.repo || ''};
   const state=now<Date.parse(saved.windowStart)?'scheduled':now<Date.parse(saved.windowEnd)?'active':'ended';
-  return {...saved,state,windowActive:state==='active',autoReportDue:saved.autoReport && state==='ended'};
+  const autoReportArmed=reportArmed(saved);
+  return {...saved,state,windowActive:state==='active',autoReportArmed,autoReportDue:state==='ended' && autoReportArmed};
 }
 
-export function saveReviewDayWindow(input) {
+export function saveReviewDayWindow(input,now=Date.now()) {
   const timezone=String(input.timezone || '').trim();
   if (!timezone || timezone.length>80) throw Error('请输入有效时区');
   try { new Intl.DateTimeFormat('en',{timeZone:timezone}); } catch { throw Error('请输入有效时区'); }
@@ -55,10 +63,15 @@ export function saveReviewDayWindow(input) {
   const autoReport=input.autoReport===true;
   if (autoReport && !(wiki && destination && repo && displayName)) throw Error('请先填写报告 Wiki、目标页面、仓库和显示名称');
   const id=digest([windowStart,windowEnd,timezone]);
-  const saved={id,timezone,startLocal,endLocal,windowStart,windowEnd,wiki,destination,displayName,repo,autoReport};
+  const previous=get(board,'window');
+  const sameReport=previous && previous.id===id && previous.wiki===wiki && previous.destination===destination &&
+    previous.repo===repo && previous.displayName===displayName;
+  const armedAt=autoReport?(now<Date.parse(windowEnd)?now:
+    sameReport && reportArmed(previous)?reportArmedAt(previous):null):null;
+  const saved={id,timezone,startLocal,endLocal,windowStart,windowEnd,wiki,destination,displayName,repo,autoReport,reportArmedAt:armedAt};
   put(board,'window',saved);
   for (const job of list(jobs)) {
-    if (job.status==='pending' && !selected(job,saved)) put(jobs,job.id,{...job,status:'blocked',error:'reportSettingsChanged'});
+    if (job.status==='pending' && !eligible(job,saved)) put(jobs,job.id,{...job,status:'blocked',error:'reportSettingsChanged'});
   }
   return saved;
 }
@@ -84,22 +97,22 @@ export function queueReviewDayReport(manual=false,login='',now=Date.now()) {
   const id=digest([window.id,window.state==='ended'?through:through.slice(0,16),window.wiki,window.destination,window.repo,login]);
   const existing=get(jobs,id);
   if (existing?.status==='published') return existing;
-  if (existing && existing.displayName===window.displayName && !(manual && existing.status==='blocked')) return existing;
+  if (existing && existing.displayName===window.displayName && !(manual && (existing.status==='blocked' || !eligible(existing,window)))) return existing;
   return put(jobs,id,{id,windowId:window.id,start:window.windowStart,end:through,timezone:window.timezone,repo:window.repo,
     wiki:window.wiki,destination:window.destination,login,displayName:window.displayName,partial:through!==window.windowEnd,
-    status:'pending',requestedAt:time()});
+    manual,status:'pending',requestedAt:time()});
 }
 
 export function pendingReviewDayReport(now=Date.now()) {
   const window=reviewDayWindow(now);
-  return list(jobs).find(job=>selected(job,window) && projectAllowed(job.repo,'review') &&
+  return list(jobs).find(job=>eligible(job,window) && projectAllowed(job.repo,'review') &&
     (job.status==='pending' || (job.status==='running' && now-Date.parse(job.startedAt)>=25*minute))) || null;
 }
 
 export function reviewDayReportActive(id) {
   const window=reviewDayWindow();
   const job=get(jobs,id);
-  return Boolean(job?.status==='running' && selected(job,window) && projectAllowed(job.repo,'review'));
+  return Boolean(job?.status==='running' && eligible(job,window) && projectAllowed(job.repo,'review'));
 }
 
 export function updateReviewDayReport({id,status,url,version,error}) {

@@ -1096,6 +1096,7 @@ export const messages = {
   "ui.waiting-for-the-window": "等待窗口开始",
   "ui.pr-sync-active": "正在同步 PR",
   "ui.window-ended-pr-sync-stopped": "窗口已结束，PR 同步已停止",
+  "ui.report-ended-before-arming": "窗口结束前须开启自动报告。需要发布已结束的窗口时，请手动点击「生成并发布报告」。",
   "ui.report-queued": "报告已排队",
   "ui.generating-report": "正在生成报告",
   "ui.report-blocked": "报告生成受阻",

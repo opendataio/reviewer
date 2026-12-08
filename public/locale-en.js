@@ -1096,6 +1096,7 @@ export const messages = {
   "ui.waiting-for-the-window": "Waiting for the window",
   "ui.pr-sync-active": "PR sync active",
   "ui.window-ended-pr-sync-stopped": "Window ended. PR sync stopped.",
+  "ui.report-ended-before-arming": "Automatic reporting must be enabled before the window ends. Use Generate and publish report to publish an earlier window explicitly.",
   "ui.report-queued": "Report queued",
   "ui.generating-report": "Generating report",
   "ui.report-blocked": "Report blocked",
