@@ -6,18 +6,14 @@ if (process.argv[2]==='--accounts') {
 }
 
 const base=endpoint+'/api/';
-if (['--review-day-report','--ci-jira'].includes(process.argv[2])) {
-  const response=await fetch(base+(process.argv[2]==='--ci-jira'?'ci-jira-outbox':'review-day-report-outbox'),{signal:AbortSignal.timeout(10000)});
-  if (!response.ok) throw Error('Review Day report outbox unavailable');
+if (process.argv[2]==='--ci-jira') {
+  const response=await fetch(base+'ci-jira-outbox',{signal:AbortSignal.timeout(10000)});
+  if (!response.ok) throw Error('CI Jira outbox unavailable');
   console.log(JSON.stringify(await response.json()));
   process.exit(0);
 }
-if (process.argv[2]==='--review-day-report-check') {
-  const response=await fetch(base+'review-day-report-check?id='+encodeURIComponent(process.argv[3] || ''),{signal:AbortSignal.timeout(10000)});
-  if (!response.ok) throw Error('Review Day report check unavailable');
-  console.log(JSON.stringify(await response.json()));
-  process.exit(0);
-}
+if (['--review-day-report','--review-day-report-check','--review-day-report-receipt'].includes(process.argv[2]))
+  throw Error('The Reviewer worker now publishes Review Day reports directly.');
 if (['--review-day-outbox','--review-day-receipt'].includes(process.argv[2]))
   throw Error('The Reviewer worker now sends Review Day reactions directly.');
 const state=await fetch(base+'slack-bridge',{signal:AbortSignal.timeout(10000)});
@@ -43,13 +39,12 @@ for await (const chunk of process.stdin) {
 }
 const profiles=process.argv[2]==='--profiles';
 const board=process.argv[2]==='--review-day';
-const report=process.argv[2]==='--review-day-report-receipt';
 const jira=process.argv[2]==='--ci-jira-receipt';
 const replay=process.argv[2]==='--replay';
-const result=await fetch(base+(jira?'ci-jira-receipt':report?'review-day-report-receipt':profiles?'slack-profiles':board?'review-day-slack':replay?'slack-replay':'slack-mentions'),{
+const result=await fetch(base+(jira?'ci-jira-receipt':profiles?'slack-profiles':board?'review-day-slack':replay?'slack-replay':'slack-mentions'),{
   method:'POST', headers:{'content-type':'application/json','x-reviewer-token':nonce},
   body, signal:AbortSignal.timeout(30000),
 });
 if (!result.ok) throw Error((await result.json()).error || 'Slack 同步失败');
-console.log(jira?'Jira receipt accepted':report?'Review Day report receipt accepted':
+console.log(jira?'Jira receipt accepted':
   profiles?'Slack profile sync accepted':board?'Review Day Slack sync accepted':'Slack mention sync accepted');

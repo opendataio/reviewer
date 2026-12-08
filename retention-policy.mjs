@@ -11,6 +11,7 @@ export function policyFor(bucket,overrides={}) {
   const base=bucket==='activity'?{maxEntries:150,ttlDays:14}:
     bucket==='prActivity'?{maxEntries:3000,ttlDays:30,perPR:100}:
     bucket==='codexChat'?{maxEntries:20,ttlDays:30}:
+    bucket==='reviewDayReport'?{maxEntries:20,ttlDays:30}:
     ['evolution','troubleshooting','evolutionFeedback'].includes(bucket)?{maxEntries:60,ttlDays:90}:
     bucket==='evolutionPlan'?{maxEntries:90,ttlDays:90}:
     durable.has(bucket)?{maxEntries:bucket==='config'?64:bucket==='trackingHold'?1000:200,ttlDays:0}:

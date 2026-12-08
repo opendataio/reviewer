@@ -5,6 +5,9 @@ import { validRepo, projectAllowed } from './projects.mjs';
 
 const board='reviewDayBoard';
 const jobs='reviewDayReport';
+const selected=(job,window)=>job.windowId===window.id && job.destination===window.destination &&
+  job.wiki===window.wiki && job.repo===window.repo && job.displayName===window.displayName;
+const queued=job=>['pending','running'].includes(job.status);
 const minute=60000;
 const day=86400000;
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0,24);
@@ -56,6 +59,9 @@ export function saveReviewDayWindow(input) {
   const id=digest([windowStart,windowEnd,timezone]);
   const saved={id,timezone,startLocal,endLocal,windowStart,windowEnd,wiki,destination,displayName,repo,autoReport};
   put(board,'window',saved);
+  for (const job of list(jobs)) {
+    if (job.status==='pending' && !selected(job,saved)) put(jobs,job.id,{...job,status:'blocked',error:'reportSettingsChanged'});
+  }
   return saved;
 }
 
@@ -73,9 +79,14 @@ export function queueReviewDayReport(manual=false,login='',now=Date.now()) {
   }
   const through=window.state==='ended'?window.windowEnd:new Date(now).toISOString();
   if (through<=window.windowStart) return;
+  if (window.state==='active') {
+    const pending=list(jobs).find(job=>job.partial && queued(job) && selected(job,window) && job.login===login);
+    if (pending) return pending;
+  }
   const id=digest([window.id,window.state==='ended'?through:through.slice(0,16),window.wiki,window.destination,window.repo,login]);
   const existing=get(jobs,id);
-  if (existing && !(manual && existing.status==='blocked')) return existing;
+  if (existing?.status==='published') return existing;
+  if (existing && existing.displayName===window.displayName && !(manual && existing.status==='blocked')) return existing;
   return put(jobs,id,{id,windowId:window.id,start:window.windowStart,end:through,timezone:window.timezone,repo:window.repo,
     wiki:window.wiki,destination:window.destination,login,displayName:window.displayName,partial:through!==window.windowEnd,
     status:'pending',requestedAt:time()});
@@ -83,16 +94,14 @@ export function queueReviewDayReport(manual=false,login='',now=Date.now()) {
 
 export function pendingReviewDayReport(now=Date.now()) {
   const window=reviewDayWindow(now);
-  return list(jobs).find(job=>job.windowId===window.id && job.destination===window.destination && job.wiki===window.wiki &&
-    job.repo===window.repo && projectAllowed(job.repo,'review') && (job.status==='pending' ||
-    (job.status==='running' && now-Date.parse(job.startedAt)>=25*minute))) || null;
+  return list(jobs).find(job=>selected(job,window) && projectAllowed(job.repo,'review') &&
+    (job.status==='pending' || (job.status==='running' && now-Date.parse(job.startedAt)>=25*minute))) || null;
 }
 
 export function reviewDayReportActive(id) {
   const window=reviewDayWindow();
   const job=get(jobs,id);
-  return Boolean(job?.status==='running' && job.windowId===window.id && job.destination===window.destination &&
-    job.wiki===window.wiki && job.repo===window.repo && projectAllowed(job.repo,'review'));
+  return Boolean(job?.status==='running' && selected(job,window) && projectAllowed(job.repo,'review'));
 }
 
 export function updateReviewDayReport({id,status,url,version,error}) {
@@ -102,6 +111,7 @@ export function updateReviewDayReport({id,status,url,version,error}) {
     return put(jobs,id,{...job,status,startedAt:time()});
   }
   if (job.status!=='running') throw Error('报告任务未在处理中');
+  if (status==='pending') return put(jobs,id,{...job,status,startedAt:undefined});
   if (status==='blocked') return put(jobs,id,{...job,status,error:String(error || '').slice(0,350)});
   const target=job.destination.match(/\/pages\/(\d+)/)?.[1];
   const actual=typeof url==='string'?url.match(/\/pages\/(\d+)/)?.[1]:null;

@@ -1788,7 +1788,7 @@ function reviewDayWindowMarkup(board) {
   const reportStatuses={pending:uiCopy("ui.report-queued"),running:uiCopy("ui.generating-report"),blocked:uiCopy("ui.report-blocked"),published:uiCopy("ui.report-published")};
   const jobRows=(board.reports || []).map(job=>`<li>${reportStatuses[job.status]} · ${when(job.requestedAt)}
     ${job.partial?uiCopy("ui.interim-report"):''} ${job.url?`<a href="${escape(job.url)}" target="_blank" rel="noreferrer">${uiCopy("ui.open-report")}</a>`:''}
-    ${job.error?`<div class="description">${escape(job.error)}</div>`:''}</li>`).join('');
+    ${job.error?`<div class="description">${escape(uiCopy(job.error) || job.error)}</div>`:''}</li>`).join('');
   const reportReady=window.id && window.state!=='scheduled' && window.wiki && window.destination && window.repo && window.displayName;
   return `<details class="panel review-day-source" ${!window.id?'open':''}>
     <summary>${uiCopy("ui.window-and-reports")} <span class="description">· ${statuses[window.state]}
@@ -2761,9 +2761,9 @@ document.addEventListener('click', async event => {
       return;
     }
     if (name==='review-day-report') {
-      await request(name,{});
+      const result=await request(name,{});
       await refresh(true);
-      toast(uiCopy("ui.report-queued"));
+      toast(uiCopy(result.status==='published'?"ui.report-published":"ui.report-queued"));
       return;
     }
     if (['ci-incident-issue','ci-incident-fix','ci-incident-jira','ci-incident-good-second'].includes(name)) {

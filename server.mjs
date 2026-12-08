@@ -26,6 +26,7 @@ import { nextApproval, refreshApprovalStatuses } from './approval.mjs';
 import { approvalReviewNotes, nextApprovalReviews, refreshApprovalReviews } from './approval-reviews.mjs';
 import { analyzeReviewDayCI, askReviewDayRebase, assignedPRSnapshot, importReviewDaySlack, removeReviewDayRows, reviewDaySnapshot,
   reviewDaySlackConfig, reviewDaySlackOutbox, reviewDaySlackReceipt, verifyReviewDaySlackApproval, queueReviewDaySlack, saveReviewDaySlack, syncAssignedPRs, syncReviewDay } from './review-day.mjs';
+import { runReviewDayReport, runQueuedReviewDayReport } from './review-day-report.mjs';
 import { pendingReviewDayReport, queueReviewDayReport, reviewDayReportActive, reviewDayWindow, saveReviewDayWindow, updateReviewDayReport } from './review-day-window.mjs';
 import { runBackground } from './background.mjs';
 import { actOnCIIncident, actOnOwnCIIncident, ciIncidentSnapshot, jiraConfigFor, nextRequiredCIScan, pendingCIJira, saveCIJira, scanRequiredCI, updateCIJira } from './ci-incidents.mjs';
@@ -281,12 +282,21 @@ function snapshot(deployments,releaseUpdate,allowProfileSwitch) {
     activity: list('activity').slice(0,35), feedback: list('feedback').slice(0,30),
     connections: {...(adminMode?(worker?.connections ?? {slackStatus:{connected:false},installable:[]}):connectionState()),slackBridgeRuns:list('slackBridgeRun')} };
 }
-async function requestReviewDayReport(manual=false) {
+async function queueReport(manual=false) {
   const window=reviewDayWindow();
   const due=manual?['active','ended'].includes(window.state):window.autoReportDue;
   if (due && !status.login) status.login=(await viewer()).login;
   const task=queueReviewDayReport(manual,status.login);
   if (manual && !task) throw Error(shellCopy['api.error.reportWindowNotStarted']);
+  return task;
+}
+async function requestReviewDayReport() {
+  if (!pendingReviewDayReport()) await queueReport();
+  return runQueuedReviewDayReport({
+    next:pendingReviewDayReport,save:updateReviewDayReport,signal:jobSignal(),
+    active:id=>!trackingPaused() && reviewDayReportActive(id),
+    publish:(job,active)=>runReviewDayReport(job,runtime.reviewDayReport || {},active),
+  });
 }
 function controlPeriodicJob(action,input) {
   if (input.role!==serviceMode || typeof input.id!=='string') throw Error('jobs.invalidInterval');
@@ -363,8 +373,11 @@ async function route(action, input, fromAdmin=false) {
   if (action==='ci-jira-settings') { saveCIJira(input); return; }
   if (action==='ci-jira-receipt') { updateCIJira(input); return; }
   if (action==='review-day-window') { saveReviewDayWindow(input); background(syncReviewDay); return; }
-  if (action==='review-day-report') { await requestReviewDayReport(true); return; }
-  if (action==='review-day-report-receipt') { updateReviewDayReport(input); return; }
+  if (action==='review-day-report') {
+    const task=await queueReport(true);
+    if (!trackingPaused() && !draining() && task.status!=='published') scheduler.run('requestReviewDayReport');
+    return {status:task.status};
+  }
   if (action==='pr-ci-refresh') {
     const snapshot=await refreshPRChecks(input.id);
     const own=get('own',snapshot.id),previous=get('ciScan',snapshot.id);
@@ -784,9 +797,6 @@ async function handleRequest(req, res, remote) {
     if (adminMode && url.pathname.startsWith('/api/')) return send(res,403,{error:'管理员模式不支持此操作'});
     if (url.pathname === '/api/slack-bridge' && !remote)
       return send(res,200,{nonce,slackSeen:recentSlackProfiles(),reviewDay:{slack:reviewDaySlackConfig()}});
-    if (url.pathname === '/api/review-day-report-outbox' && !remote) return send(res,200,trackingPaused()?null:pendingReviewDayReport());
-    if (url.pathname === '/api/review-day-report-check' && !remote)
-      return send(res,200,{active:!trackingPaused() && reviewDayReportActive(url.searchParams.get('id'))});
     if (url.pathname === '/api/ci-jira-outbox' && !remote) return send(res,200,trackingPaused()?null:pendingCIJira());
     const asset = assets[url.pathname];
     if (!asset) return send(res, 404, { error: '页面不存在' });
@@ -801,7 +811,7 @@ async function handleRequest(req, res, remote) {
       req.headers['x-reviewer-token'] !== nonce ||
       ((remote || req.headers.origin) && req.headers.origin!==origin)) return send(res, 403, { error: '请求无权操作' });
   try {
-    if (remote && ['/api/review-day-report-receipt','/api/ci-jira-receipt','/api/slack-replay'].includes(url.pathname)) return send(res,403,{error:'仅允许本机入口'});
+    if (remote && ['/api/ci-jira-receipt','/api/slack-replay'].includes(url.pathname)) return send(res,403,{error:'仅允许本机入口'});
     const requestedAction=url.pathname.slice(5);
     if (requestedAction==='deployment-profile-select' && (remote || internalToken || req.headers.origin!==origin))
       return send(res,403,{error:'deploymentSwitch.unsupported'});
