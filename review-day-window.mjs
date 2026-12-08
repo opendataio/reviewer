@@ -35,9 +35,7 @@ export function reviewDayWindow(now=Date.now()) {
   if (!saved) return {timezone:runtime.quotaTimeZone,startLocal:'',endLocal:'',windowActive:false,state:'unset',
     autoReport:false,wiki:defaults.wiki || '',destination:defaults.destination || '',displayName:defaults.displayName || '',repo:defaults.repo || ''};
   const state=now<Date.parse(saved.windowStart)?'scheduled':now<Date.parse(saved.windowEnd)?'active':'ended';
-  const reportUntil=Date.parse(saved.windowEnd)+30*minute;
-  return {...saved,state,windowActive:state==='active',reportUntil,
-    autoReportDue:saved.autoReport && state==='ended' && now<=reportUntil};
+  return {...saved,state,windowActive:state==='active',autoReportDue:saved.autoReport && state==='ended'};
 }
 
 export function saveReviewDayWindow(input) {

@@ -288,7 +288,7 @@ export const messages = {
   "jobs.detail.poll": "Finds pull requests that need your review and synchronizes queue status.",
   "jobs.detail.pollAuthor": "Finds your open pull requests and refreshes My PRs.",
   "jobs.detail.syncReviewDay": "Synchronizes PR activity for the active Review Day window.",
-  "jobs.detail.requestReviewDayReport": "Queues the final report within 30 minutes after the window ends and publishes queued reports to Confluence.",
+  "jobs.detail.requestReviewDayReport": "Publishes the final report to Confluence after the saved window ends, including missed reports after the Worker recovers.",
   "jobs.detail.syncAssignedPRs": "Synchronizes pull requests assigned to you in the configured repositories.",
   "jobs.detail.nextAuthor": "Follows up on your own pull requests by checking review feedback, conflicts and CI failures.",
   "jobs.detail.nextReview": "Picks the next eligible pull request in the review queue and reviews it.",

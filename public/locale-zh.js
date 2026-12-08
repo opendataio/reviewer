@@ -288,7 +288,7 @@ export const messages = {
   "jobs.detail.poll": "查找需要你审查的 PR，并同步审查队列状态。",
   "jobs.detail.pollAuthor": "发现你提交的开放 PR 并刷新「我的 PR」。",
   "jobs.detail.syncReviewDay": "同步当前 Review Day 窗口内的 PR 活动。",
-  "jobs.detail.requestReviewDayReport": "在窗口结束后 30 分钟内安排最终报告，并将已排队的报告发布到 Confluence。",
+  "jobs.detail.requestReviewDayReport": "在已保存的窗口结束后将最终报告发布到 Confluence，执行器恢复后会自动补发漏掉的报告。",
   "jobs.detail.syncAssignedPRs": "同步所配置仓库中分配给你的 PR。",
   "jobs.detail.nextAuthor": "跟进你自己提交的 PR，处理审查意见、合并冲突和 CI 失败。",
   "jobs.detail.nextReview": "从审查队列选取下一项可处理的 PR 并进行审查。",
