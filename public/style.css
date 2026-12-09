@@ -17,6 +17,7 @@ nav { display:grid; gap:6px; margin-top:43px; min-height:0; overflow:auto; }
 nav button { display:flex; align-items:center; gap:11px; width:100%; border:0; padding:12px 12px; border-radius:8px; background:none; text-align:left; font-size:13px; font-weight:620; color:#c4d4cf; }
 nav button:hover { background:#213a36; }
 nav button.active { background:#2b4941; color:#f4fbf7; }
+nav button:focus-visible { outline-offset:-2px; }
 nav button span { width:19px; font-size:16px; line-height:1; text-align:center; color:#9fcdbb; }
 nav b { margin-left:auto; font-weight:650; font-size:11px; color:#afdfca; }
 .sidebar-footer { margin-top:auto; border-top:1px solid #33504a; padding:17px 8px 0; display:flex; gap:9px; font-weight:630; font-size:12px; }
