@@ -122,8 +122,14 @@ export function drawReviewDayCharts(root,bins,{language,timeZone,dark,throughLab
         ctx.setLineDash(['myMerges','myApprovals','slackMerged'].includes(key)?[6,4]:[]);
         ctx.beginPath();
         ctx.moveTo(left,y(0));
+        let previousCount=0;
         for(let i=0;i<=latest;i++) {
-          ctx.lineTo(pointX(bins[i]),y(bins[i].counts[key]));
+          const bin=bins[i];
+          const count=bin.counts[key];
+          const xAt=pointX(bin);
+          ctx.lineTo(xAt,y(previousCount));
+          ctx.lineTo(xAt,y(count));
+          previousCount=count;
         }
         ctx.stroke();
         const dot=cursor?point:latest;
