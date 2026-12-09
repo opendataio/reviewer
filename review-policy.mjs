@@ -12,7 +12,8 @@ export const vipRequest = event => verified(event) && isVipActor(event);
 export const mentionTrigger = pr => verified(pr?.intake) ? pr.intake : pr?.triggers?.find(verified) || null;
 export const trackingTrigger = pr => mentionTrigger(pr) || (['manual','reviewDaySlack'].includes(pr?.intake?.kind) ? pr.intake : null);
 const initiatingRequest = pr => pr?.triggers?.findLast(event=>!['followup','rerequest'].includes(event.kind)) || trackingTrigger(pr);
-const directGitHubMention = event => event?.kind==='mention' && event.verified===true && event.solo===true;
+export const directGitHubMention = event => event?.kind==='mention' && event.verified===true &&
+  (event.solo===true || event.firstMention===true);
 export function autoReviewRequested(pr) {
   const request=initiatingRequest(pr);
   return ['manual','reviewDaySlack'].includes(request?.kind) || directGitHubMention(request) || vipRequest(request);
@@ -110,6 +111,13 @@ export function githubMentions(text) {
   return new Set([...source.matchAll(/(?:^|[^\w.@/\\-])@([A-Za-z0-9-]+)(?![\w-])/g)].map(match=>match[1].toLowerCase()));
 }
 export const mentionsMe=(text,login)=>Boolean(login && githubMentions(text).has(login.toLowerCase()));
+
+export function githubMentionScope(text, login) {
+  const recipient=login.toLowerCase();
+  const mentions=githubMentions(text);
+  if (!mentions.has(recipient)) return null;
+  return {solo:mentions.size===1,firstMention:mentions.values().next().value===recipient};
+}
 
 const dateFormat=new Intl.DateTimeFormat('en-CA',{timeZone:runtime.quotaTimeZone,year:'numeric',month:'2-digit',day:'2-digit'});
 export function quota(date=new Date()) {

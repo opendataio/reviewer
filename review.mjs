@@ -12,7 +12,7 @@ import { ciPlan, fullLabelFor } from './author-policy.mjs';
 import { approvalAfterRequest, automatedReviewIds, dismissedApprovalIds, publicReviewText, reviewMarkers, reviewOrigin } from './review-origin.mjs';
 import { approveWaitingWorkflows } from './review-workflows.mjs';
 import { model, reviewModelInfo } from './model.mjs';
-import { autoReviewRequested, newestTrigger, reviewRequest, trackingTrigger, manualPriority, manualQuotaRequired, holdOverQuotaMention, githubMentions,
+import { autoReviewRequested, newestTrigger, reviewRequest, trackingTrigger, manualPriority, manualQuotaRequired, holdOverQuotaMention, directGitHubMention, githubMentionScope,
   compareReviewPriority, reviewPriority, claim, quota, quotaExempt, quotaPartition, changedLines, outsideReviewScope, bypassReviewSize, reviewSizeAdmitted, reviewScopeLines, vipRequest, focusedChange, reviewScopedDiff,
   handledAuthorReply, otherReviewHold } from './review-policy.mjs';
 import { repositoryPolicy } from './repository-policy.mjs';
@@ -197,7 +197,7 @@ export function trigger(target, event) {
   const previousEvent=get('event',event.id);
   const wait=get('groupMentionWait',key);
   const vip=vipRequest(event);
-  const grouped=!vip && event.solo===false && ['mention','slack'].includes(event.kind);
+  const grouped=!vip && event.solo===false && ['mention','slack'].includes(event.kind) && !directGitHubMention(event);
   // A group ping can start tracking without replacing an existing review trigger.
   if (grouped && (trackingTrigger(pr) || !(Date.parse(event.at)>=Date.now()-groupedMentionWindow))) return;
   const replayHeld=grouped && previousEvent?.held;
@@ -450,19 +450,19 @@ async function refresh(target, notices = [], discover = false, metadata) {
   const replyIds=new Set(followups.map(item=>item.id));
   const candidates=allItems(parts).flatMap(item=>{
     const at=item.updated_at || item.submitted_at || item.created_at;
-    const mentions=githubMentions(item.body);
+    const scope=githubMentionScope(item.body,status.login);
     if (!at || at<floor || !item.user?.login || same(item.user.login,status.login) ||
         (trackingTrigger(source) && same(item.user.login,author) && at<=respondedAt) ||
-        replyIds.has(item.id) || get('event',key+':followup:'+item.id) || !mentions.has(status.login.toLowerCase())) return [];
+        replyIds.has(item.id) || get('event',key+':followup:'+item.id) || !scope) return [];
     return [{ id:key+':mention:'+item.id+':'+at, label:'GitHub @你', kind:'mention',verified:true,
-      actor:item.user.login, text:item.body.slice(0,1500), at,solo:mentions.size===1,
+      actor:item.user.login, text:item.body.slice(0,1500), at,...scope,
       sourceId:'comment:'+item.id,
       replyTo:item.path ? (item.in_reply_to_id || item.id) : null }];
   });
-  const bodyMentions=githubMentions(data.body);
-  if (data.updated_at>=floor && bodyMentions.has(status.login.toLowerCase())) {
+  const bodyScope=githubMentionScope(data.body,status.login);
+  if (data.updated_at>=floor && bodyScope) {
     candidates.push({id:key+':body-mention',label:'GitHub PR 描述 @你',kind:'mention',verified:true,actor:author,
-      at:data.created_at || data.updated_at,sourceId:'description',solo:bodyMentions.size===1});
+      at:data.created_at || data.updated_at,sourceId:'description',...bodyScope});
   }
   for (const item of followups) {
     candidates.push({id:key+':followup:'+item.id,label:'作者回复',kind:'followup',actor:author,
