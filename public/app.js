@@ -519,6 +519,7 @@ function queue() {
   const running=new Map(state.activeReviews.map(job=>[job.id,job]));
   const deferred=new Set(state.deferredQueue);
   const retrying=new Map(state.retryingQueue.map(job=>[job.id,job.after]));
+  const retryReasons=new Map(state.retryingQueue.filter(job=>job.reason).map(job=>[job.id,job.reason]));
   const quotaFree=new Set(state.quotaExempt);
   const terminal=new Set(['closed','merged','ignored','own','filtered','old']);
   const quotaPosition=id=>running.has(id)?0:positions.has(id)?positions.get(id)+1:Infinity;
@@ -574,7 +575,7 @@ function queue() {
       ...(pr.phase==='draftPR'?{draft:true}:{})})}><td><button class="link-button pr-title" data-action="detail" data-id="${escape(pr.id)}">${escape(pr.title || label(pr))}</button>
       <div class="pr-meta">${escape(label(pr))}${pr.author ? ' · @'+escape(pr.author):''} · ${changedLinesMarkup(pr.changedLines)}</div></td>
       <td>${retryAt || deferred.has(pr.id) || positions.has(pr.id)?`<span class="chip queued">${retryAt?filters.retrying:deferred.has(pr.id)?filters.deferred:uiCopy("ui.queued-for-automatic-review")}</span>`:chip(job?job.stage==='publish'?'publishing':'reviewing':queuePhase(pr))}${queuePhase(pr)==='manualReview'?manualReviewExplanation(pr):''}${prStatusMarkup(pr)}
-      ${job?`<div class="pr-meta">${uiCopy("ui.started-at")} ${when(job.startedAt)}</div>`:retryAt?`<div class="description">${uiCopy("ui.earliest-retry")} ${when(retryAt)}</div>`:pr.phase==='oversize'?`<div class="pr-meta">${pr.reviewScope?.lines ?? pr.changedLines} / ${state.config.autoReviewMaxLines} ${uiCopy("ui.label")}</div>`:''}</td>
+      ${job?`<div class="pr-meta">${uiCopy("ui.started-at")} ${when(job.startedAt)}</div>`:retryAt?`<div class="description">${retryReasons.has(pr.id)?escape(uiCopy(retryReasons.get(pr.id)))+' · ':''}${uiCopy("ui.earliest-retry")} ${when(retryAt)}</div>`:pr.phase==='oversize'?`<div class="pr-meta">${pr.reviewScope?.lines ?? pr.changedLines} / ${state.config.autoReviewMaxLines} ${uiCopy("ui.label")}</div>`:''}</td>
       <td>${waitingOnAuthor(pr) && !pr.paused && !hasCurrentConflict(pr)
         ?external(pr.pendingAuthorReply.url,queueFocus(pr)):escape(queueFocus(pr))}${pr.otherReview?`<div class="pr-meta">${external(pr.otherReview.url,'@'+pr.otherReview.reviewer)}</div>`:''}
       ${activeRequest && signal?.label?`<div class="description">${escape(signal.label)}</div>`:''}${activeRequest && slackSignal && slackSignal!==signal?`<div class="description">${escape(slackSignal.label)}</div>`:''}${activeRequest?slackRequestSource(slackSignal):''}${activeRequest && quotaFree.has(pr.id)?`<div class="description">${priority}</div>`:''}</td><td>${when(pr.checked)}</td>
@@ -591,7 +592,7 @@ function queue() {
   ${action(config.reviewMode==='paused'?uiCopy("ui.resume-review"):uiCopy("ui.pause-review"),config.reviewMode==='paused'?'review-resume':'review-pause')}</div></div>`;
   return hero(uiCopy("ui.review-queue"),uiCopy("ui.automatically-accept-explicit-mentions-or-add-a-pr-yourself"),action(uiCopy("ui.add-a-pr"),'track-open','','primary')) + trackForm() +
     `<div class="metrics">${metrics}</div><section class="panel control-panel">${controls}</section>` +
-    (status.githubError || status.modelError ? `<div class="notice">${escape([status.githubError,status.modelError].filter(Boolean).join(' · '))}</div>`:'') +
+    (status.githubError || status.modelError ? `<div class="notice">${escape([status.githubError,status.modelError].filter(Boolean).map(message=>uiCopy(message) || message).join(' · '))}</div>`:'') +
     `<section class="panel"><div class="panel-heading"><h2>${filter==='all'?uiCopy("ui.tracked-pull-requests"):filters[filter]}</h2><div class="queue-tools">${tableSorts.queue?.key?action(uiCopy("ui.restore-queue-order"),'table-sort-reset','queue'):''}${toolsMarkup()}<select id="filter" aria-label="${uiCopy("ui.filter-by-status")}">
     ${Object.entries(filters).map(([key,name])=>`<option value="${key}" ${key===filter?'selected':''}>${name}</option>`).join('')}</select></div></div>
     ${rows ? `<div class="table-wrap"><table class="queue-table"><thead><tr>${tableHeader('queue','pr',uiCopy('ui.pull-request'))}${tableHeader('queue','status',uiCopy("ui.status"))}${tableHeader('queue','trigger',uiCopy('queue.currentFocus'))}${tableHeader('queue','updated',uiCopy("ui.last-synced"))}<th scope="col">${uiCopy("ui.actions")}</th></tr></thead><tbody>${rows}</tbody></table></div>` :

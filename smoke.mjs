@@ -625,7 +625,15 @@ await assert.rejects(importSlackMentions('T1234',[{...dm,group:true}],()=>assert
 for (const invalid of [{...dm,channel:'C1234'},{...dm,recipient:'U8888'},{...dm,sender:'U9999'}])
   await assert.rejects(importSlackMentions('T1234',[invalid],()=>assert.fail('invalid Slack message admitted')));
 checks.push('mapped Slack requests from a non-author bypass quota and a DM must match the connected recipient');
-const {trigger,inRange}=await import('./review.mjs');
+const {trigger,inRange,patchContext}=await import('./review.mjs');
+const longReviewPatch='@@ -1 +1 @@\n-before\n+'+'a'.repeat(16500);
+const fullReviewFile={filename:'large.py',additions:1,deletions:1,changes:2,patch:longReviewPatch};
+const completeDiff=patchContext([fullReviewFile],1);
+assert.equal(completeDiff.limited,false);
+assert.equal(completeDiff.patches[0].patch,longReviewPatch);
+assert.equal(patchContext([fullReviewFile],1,16000).reason,'reviewDiffOverBudget');
+assert.equal(patchContext([{...fullReviewFile,additions:2}],1).reason,'reviewDiffIncomplete');
+assert.equal(patchContext([fullReviewFile],2).reason,'reviewDiffIncomplete');
 const vipTarget={repo,number:995};
 const vipId=repo+'#995';
 const currentSettings=store.settings();

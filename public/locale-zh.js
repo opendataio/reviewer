@@ -591,6 +591,8 @@ export const messages = {
   "ui.reviewed-prs": "已自动审查",
   "ui.in-progress-2": "进行中",
   "ui.waiting-for-daily-quota": "等待额度",
+  "reviewDiffIncomplete": "GitHub 未返回完整的差异，Reviewer 会自动重试。",
+  "reviewDiffOverBudget": "完整差异超过已配置的审查输入上限。",
   "ui.waiting-to-retry": "等待重试",
   "ui.other": "其他",
   "ui.required-ci-failed": "必需 CI 失败",

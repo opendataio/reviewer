@@ -16,7 +16,7 @@ import { autoReviewRequested, newestTrigger, reviewRequest, trackingTrigger, man
   compareReviewPriority, reviewPriority, claim, quota, quotaExempt, quotaPartition, changedLines, outsideReviewScope, bypassReviewSize, reviewSizeAdmitted, reviewScopeLines, vipRequest, focusedChange, reviewScopedDiff,
   handledAuthorReply, otherReviewHold } from './review-policy.mjs';
 import { repositoryPolicy } from './repository-policy.mjs';
-import { localConfig, runtime } from './local-config.mjs';
+import { localConfig, runtime, reviewDiffMaxBytes } from './local-config.mjs';
 export { newestTrigger, trackingTrigger, quota };
 import { actorIgnored, identifySlack } from './identity.mjs';
 import { projectAllowed, projectRepos, projectDays, discoveryDays } from './projects.mjs';
@@ -407,7 +407,11 @@ async function refresh(target, notices = [], discover = false, metadata) {
       ciStatusHead:info.ciStatusHead,autoMergeEnabled:info.autoMergeEnabled,
       mergeConflict:info.mergeConflict,mergeStatusHead:info.mergeStatusHead});
   }
-  if (await resumeCIReview(source,info)) {advanceReviewQueue();return;}
+  const priorDraft=get('draft',key);
+  const recoverIncomplete=priorDraft?.state==='quiet' && priorDraft.limited===true && !priorDraft.sentAt &&
+    priorDraft.head===info.head && priorDraft.trigger===newestTrigger(source)?.id && ['quiet','queued'].includes(source?.phase) &&
+    !source.approved && autoReviewRequested(source);
+  if (!recoverIncomplete && await resumeCIReview(source,info)) {advanceReviewQueue();return;}
   const externalMention = discover || notices.length > 0 || get('groupMentionWait',key);
   if (!trackingTrigger(source) && !externalMention) return;
   const seen=get('mentionScan',key);
@@ -421,7 +425,7 @@ async function refresh(target, notices = [], discover = false, metadata) {
     Date.parse(data.updated_at)>=Date.now()-groupedMentionWindow;
   const recheckPendingReply=source?.pendingAuthorReply &&
     Date.now()-Date.parse(source.checked)>=runtime.intervals.reviewSync;
-  if (!source?.approved && !freshRequest && !notices.length && !needsGroupedBackfill && seen?.conversationVersion===conversationVersion &&
+  if (!recoverIncomplete && !source?.approved && !freshRequest && !notices.length && !needsGroupedBackfill && seen?.conversationVersion===conversationVersion &&
       !recheckPendingReply && seen.remoteUpdated===data.updated_at && seen.head===data.head.sha && seen.decision===data.decision &&
       (!trackingTrigger(source) || (source.checked && source.lastSignal===newestTrigger(source)?.id))) return;
   const parts = await recentConversation(target.repo, target.number);
@@ -494,7 +498,8 @@ async function refresh(target, notices = [], discover = false, metadata) {
   const authorWaiting = versionReviews.length || (ownDraft?.state === 'sent' && ownDraft.head === info.head);
   const next = old();
   const signal = newestTrigger(next);
-  const handledFollowup=signal?.kind==='followup' && signal.at<=respondedAt ? signal.id : null;
+  const reopen=Boolean(recoverIncomplete && signal?.id===priorDraft.trigger && !onHold);
+  const handledFollowup=!reopen && signal?.kind==='followup' && signal.at<=respondedAt ? signal.id : null;
   const handled=handledAuthorReply({...next,handledFollowup},ownDraft);
   const pendingAuthorReply=unansweredReviewerThread(parts,status.login);
   const otherReview=(priorReview && latestOtherReviewerThread(parts,status.login,author,
@@ -503,7 +508,7 @@ async function refresh(target, notices = [], discover = false, metadata) {
   const renewedByAuthor=otherReview && !onHold && signal?.kind==='mention' && same(signal.actor,author);
   const newSignal = signal !== anchor || (['manual', 'mention', 'slack', 'followup','rerequest','reviewDaySlack'].includes(signal?.kind) && signal.at > lastAt);
   const liveDraft = ownDraft?.head === info.head && ownDraft.trigger === signal?.id;
-  const followupPending=(['manual','rerequest','reviewDaySlack'].includes(signal?.kind) || (signal?.kind==='followup' && !handled) || renewedByAuthor ||
+  const followupPending=reopen || (['manual','rerequest','reviewDaySlack'].includes(signal?.kind) || (signal?.kind==='followup' && !handled) || renewedByAuthor ||
     signal?.releasedGroupedMention || manualPriority(next) || vipRequest(signal)) &&
     (!liveDraft || ['draft','sending','uncertain'].includes(ownDraft.state));
   const approved=versionReviews.findLast(item=>['APPROVED','CHANGES_REQUESTED'].includes(item.state))?.state==='APPROVED' || (data.decision==='APPROVED' &&
@@ -513,7 +518,7 @@ async function refresh(target, notices = [], discover = false, metadata) {
   else if (authorWaiting && !newSignal && !followupPending) phase='author';
   else if (liveDraft && (ownDraft.state === 'sent' || ownDraft.state === 'approved')) phase = 'author';
   else if (liveDraft && ['draft','sending','uncertain'].includes(ownDraft.state)) phase = 'ready';
-  else if (liveDraft && ['quiet','resolved'].includes(ownDraft.state)) phase = 'quiet';
+  else if (liveDraft && ['quiet','resolved'].includes(ownDraft.state)) phase = reopen?'queued':'quiet';
   else if (liveDraft && ownDraft.state === 'discarded') phase = 'reviewer';
   else phase = 'queued';
   if (!scoped && phase==='queued' && autoReviewRequested(next)) {
@@ -668,17 +673,20 @@ function proposedResolutions(assessment, candidates) {
   return [...resolutions.values()];
 }
 
-function patchContext(files, changedFiles) {
-  let remaining=80000;
+export function patchContext(files, changedFiles, maxBytes=reviewDiffMaxBytes) {
   const patches=[];
-  for (const file of files) {
-    if (!file.patch || remaining<=0) continue;
-    const patch=file.patch.slice(0,Math.min(14000,remaining));
-    remaining-=patch.length;
-    patches.push({filename:file.filename,patch});
+  let bytes=0;
+  if (files.length!==changedFiles) return {patches,limited:true,reason:'reviewDiffIncomplete'};
+  for (const {filename,patch,additions,deletions,changes} of files) {
+    if (!patch && changes===0) continue;
+    if (!patch || (Number.isInteger(additions) && (patch.match(/^\+/gm)?.length ?? 0)!==additions) ||
+        (Number.isInteger(deletions) && (patch.match(/^-/gm)?.length ?? 0)!==deletions))
+      return {patches,limited:true,reason:'reviewDiffIncomplete'};
+    bytes+=Buffer.byteLength(patch);
+    if (bytes>maxBytes) return {patches,limited:true,reason:'reviewDiffOverBudget'};
+    patches.push({filename,patch});
   }
-  return {patches,limited:files.length!==changedFiles || patches.length!==files.length ||
-    patches.some((patch,index)=>patch.patch!==files[index].patch)};
+  return patches.length?{patches,limited:false}:{patches,limited:true,reason:'reviewDiffIncomplete'};
 }
 
 function notify(text) {
@@ -770,7 +778,8 @@ async function generate(pr,epoch,manualWhilePaused=false) {
   const failures=requiredState?.checks.filter(check=>['fail','cancel'].includes(check.bucket))
     .map(({name,state,workflow,link})=>({name,state,workflow,url:link})) ?? null;
   if (head.head.sha !== pr.head || head.state !== 'open' || head.draft || !processable(statusFor(pr))) return;
-  const {patches,limited}=patchContext(files,head.changed_files);
+  const {patches,limited,reason:diffReason}=patchContext(files,head.changed_files);
+  if (limited) throw Error(diffReason);
   const candidateThreads=new Map();
   const reviewIds=automatedReviewIds(parts[2],status.login);
   const publishedUrls=systemCommentUrls();
@@ -869,8 +878,8 @@ export function reviewQueue(budget=quota(), now=Date.now(), adminOnly=false) {
   const eligible=eligibleReviews().filter(pr=>!adminOnly || newestTrigger(pr)?.adminReview===true).sort(compareReviewPriority);
   const ready=[], retrying=[];
   for (const item of eligible) {
-    const after=get('retry',item.id)?.after;
-    if (after>now) retrying.push({id:item.id,after});
+    const retry=get('retry',item.id);
+    if (retry?.after>now) retrying.push({id:item.id,after:retry.after,reason:retry.reason});
     else ready.push(item);
   }
   retrying.sort((a,b)=>a.after-b.after);
@@ -940,7 +949,8 @@ async function runReviewJob(task,config) {
     if (jobSignal()?.aborted) return;
     status.modelError=error.message;
     const count=(get('retry',task.id)?.count || 0)+1;
-    put('retry',task.id,{count,after:Date.now()+Math.min(3600000,30000*2**count)});
+    const reason=['reviewDiffIncomplete','reviewDiffOverBudget'].includes(error.message)?error.message:undefined;
+    put('retry',task.id,{count,after:Date.now()+Math.min(3600000,30000*2**count),reason});
     log('草稿暂未完成 · '+error.message,task.id);
   } finally {
     pendingQuotaClaims.delete(task.id);

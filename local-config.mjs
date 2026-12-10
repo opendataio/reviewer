@@ -24,6 +24,9 @@ for (const key of ['authorSync','author','reviewSync','review','learning','appro
 if (runtime.intervals?.releaseHistory!==undefined && (!Number.isInteger(runtime.intervals.releaseHistory) ||
     runtime.intervals.releaseHistory<60000 || runtime.intervals.releaseHistory>2147483647))
   throw Error('Invalid Reviewer interval releaseHistory');
+export const reviewDiffMaxBytes=runtime.reviewDiffMaxBytes ?? 160000;
+if (!Number.isSafeInteger(reviewDiffMaxBytes) || reviewDiffMaxBytes<16000 || reviewDiffMaxBytes>512000)
+  throw Error('Invalid Reviewer review diff byte limit');
 export const endpoint='http://127.0.0.1:'+port;
 export const reviewDayPolicy={days:14,lineLimit:100,refreshMs:120000,...runtime.reviewDay};
 for (const [key,min,max] of [['days',1,365],['lineLimit',1,100000],['refreshMs',1000,2147483647]]) {

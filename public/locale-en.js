@@ -591,6 +591,8 @@ export const messages = {
   "ui.reviewed-prs": "Reviewed PRs",
   "ui.in-progress-2": "In progress",
   "ui.waiting-for-daily-quota": "Waiting for daily quota",
+  "reviewDiffIncomplete": "GitHub did not return a complete diff. Reviewer will retry.",
+  "reviewDiffOverBudget": "The complete diff exceeds the configured review budget.",
   "ui.waiting-to-retry": "Waiting to retry",
   "ui.other": "Other",
   "ui.required-ci-failed": "Required CI failed",

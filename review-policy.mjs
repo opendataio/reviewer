@@ -100,7 +100,8 @@ export function otherReviewHold(pr) {
 export function handledAuthorReply(pr,draft=get('draft',pr.id)) {
   const signal=newestTrigger(pr);
   return signal?.kind==='followup' && Boolean(signal.id) && (pr.handledFollowup===signal.id ||
-    (draft?.trigger===signal.id && ['sent','approved','quiet','resolved','discarded'].includes(draft.state)));
+    (draft?.trigger===signal.id && !(draft.state==='quiet' && draft.limited===true) &&
+      ['sent','approved','quiet','resolved','discarded'].includes(draft.state)));
 }
 
 export function githubMentions(text) {
