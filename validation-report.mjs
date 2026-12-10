@@ -12,7 +12,7 @@ export function preCommitFailure(error) {
       continue;
     }
     if (!failedHook) continue;
-    const message=line.trim().replace(/^E\s{2,}(?=[\w.]+(?:Error|Exception):)/, '');
+    const message=line.trim().replace(/^E\s{2,}(?=[\w.]*(?:Error|Exception):)/, '');
     if (message !== line.trim()) {
       diagnostic=line;
       break;
