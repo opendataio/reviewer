@@ -12,7 +12,11 @@ export function preCommitFailure(error) {
       continue;
     }
     if (!failedHook) continue;
-    const message=line.trim();
+    const message=line.trim().replace(/^E\s{2,}(?=[\w.]+(?:Error|Exception):)/, '');
+    if (message !== line.trim()) {
+      diagnostic=line;
+      break;
+    }
     if (/^error:\s+(?:could not compile|aborting due to)\b/i.test(message)) continue;
     const ruffDiagnostic = /^(?:.+:\d+:\d+:\s+)?[A-Z]{1,5}\d{3,4}\s+(?:\[\*\]\s+)?\S/.test(message);
     if (ruffDiagnostic || /^(?:.+:\d+(?::\d+)?:\s+)?(?:error(?:\[[\w-]+\])?|fatal(?: error)?):\s+\S|\bENOENT\b|command not found|No such file or directory/i.test(message)) {
