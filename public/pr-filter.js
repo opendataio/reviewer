@@ -7,7 +7,9 @@ const commonlyUsed={is:['open','closed','merged','draft','approved','conflict','
 const normalize=value=>String(value ?? '').toLowerCase();
 const logins=new Set(['author','reviewer','assignee']);
 const tokens=query=>query.matchAll(/(?:[^\s"]|"(?:[^"\\]|\\.)*"|".*$)+/g);
-const unquote=value=>value.replace(/^"|"$/g,'').replace(/\\(["\\])/g,'$1');
+const unquote=value=>value.replace(/^"/,'')
+  .replace(/(^|[^\\])((?:\\\\)*)"$/,'$1$2')
+  .replace(/\\(["\\])/g,'$1');
 
 export function compilePRFilter(query,viewer) {
   const terms=[...tokens(query)].map(([token])=>{
