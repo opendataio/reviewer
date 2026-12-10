@@ -32,6 +32,22 @@ test('keeps a fatal diagnostic from a non-Rust failed hook',()=>{
     stderr:'fatal: missing project configuration',code:1});
   assert.match(report.summary,/type-checks.*fatal: missing project configuration/);
 });
+test('keeps Ruff and pytest diagnostics instead of only the failed hook ID',()=>{
+  for (const [hook,line,expected] of [
+    ['ruff','src/main.py:4:3: F401 [*] unused import',/F401 \[\*\] unused import/],
+    ['pytest','E    RuntimeError: invalid cache state',/RuntimeError: invalid cache state/],
+  ]) {
+    const report=preCommitFailure({stdout:`Check........Failed\n- hook id: ${hook}\n${line}`,code:1});
+    assert.match(report.summary,expected);
+  }
+});
+test('keeps the full actionable attribute name after a long source path',()=>{
+  const attribute='required_cache_registration_identifier_with_public_api_metadata';
+  const diagnostic=`${'src/'.repeat(55)}fixture.py:14:8: error: object has no attribute "${attribute}"`;
+  const report=preCommitFailure({stdout:`Check........Failed\n- hook id: mypy\n- exit code: 1\n${diagnostic}`,code:1});
+  assert.ok(report.summary.includes(attribute));
+  assert.ok(report.details.includes(diagnostic));
+});
 test('a partial passing output is not described as a completed code failure',()=>{
  const report=preCommitFailure({stdout:'First hook........Passed',killed:true,code:null});
  assert.match(report.summary,/校验未完成/);assert.equal(report.timedOut,true);
