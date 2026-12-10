@@ -14,7 +14,8 @@ export function preCommitFailure(error) {
     if (!failedHook) continue;
     const message=line.trim();
     if (/^error:\s+(?:could not compile|aborting due to)\b/i.test(message)) continue;
-    if (/^(?:.+:\d+(?::\d+)?:\s+)?(?:error(?:\[[\w-]+\])?|fatal(?: error)?):\s+\S|\bENOENT\b|command not found|No such file or directory/i.test(message)) {
+    const ruffDiagnostic = /^(?:.+:\d+:\d+:\s+)?[A-Z]{1,5}\d{3,4}\s+(?:\[\*\]\s+)?\S/.test(message);
+    if (ruffDiagnostic || /^(?:.+:\d+(?::\d+)?:\s+)?(?:error(?:\[[\w-]+\])?|fatal(?: error)?):\s+\S|\bENOENT\b|command not found|No such file or directory/i.test(message)) {
       diagnostic=line;
       break;
     }
