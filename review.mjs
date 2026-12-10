@@ -498,13 +498,13 @@ async function refresh(target, notices = [], discover = false, metadata) {
   const authorWaiting = versionReviews.length || (ownDraft?.state === 'sent' && ownDraft.head === info.head);
   const next = old();
   const signal = newestTrigger(next);
-  const reopen=Boolean(recoverIncomplete && signal?.id===priorDraft.trigger && !onHold);
-  const handledFollowup=!reopen && signal?.kind==='followup' && signal.at<=respondedAt ? signal.id : null;
-  const handled=handledAuthorReply({...next,handledFollowup},ownDraft);
   const pendingAuthorReply=unansweredReviewerThread(parts,status.login);
   const otherReview=(priorReview && latestOtherReviewerThread(parts,status.login,author,
     [priorReview.submitted_at,signal?.at || ''].sort().at(-1))) || next.otherReview || null;
   const onHold=otherReviewHold({...next,otherReview});
+  const reopen=Boolean(recoverIncomplete && signal?.id===priorDraft.trigger && !onHold);
+  const handledFollowup=!reopen && signal?.kind==='followup' && signal.at<=respondedAt ? signal.id : null;
+  const handled=handledAuthorReply({...next,handledFollowup},ownDraft);
   const renewedByAuthor=otherReview && !onHold && signal?.kind==='mention' && same(signal.actor,author);
   const newSignal = signal !== anchor || (['manual', 'mention', 'slack', 'followup','rerequest','reviewDaySlack'].includes(signal?.kind) && signal.at > lastAt);
   const liveDraft = ownDraft?.head === info.head && ownDraft.trigger === signal?.id;
