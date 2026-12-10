@@ -32,12 +32,12 @@ export function preCommitFailure(error) {
   const bodyLimit=300;
   let excerpt=diagnostic?.trim() || '';
   let context=excerpt?summary:'';
+  if (context && context.length+separator.length+excerpt.length>bodyLimit) {
+    const hook=failures.find(line=>line.startsWith('- hook id:'))?.slice(0,70);
+    context=failures.filter(line=>/^执行超时|^校验输出超过上限/.test(line)).concat(hook || []).join(separator);
+  }
   if (excerpt.length + (context?context.length+separator.length:0)>bodyLimit) {
     excerpt=excerpt.replace(/^.+?:\d+(?::\d+)?:\s+(?=(?:error(?:\[[\w-]+\])?|fatal(?: error)?):|[A-Z]+\d{3,}\s)/i,'');
-    if (context && context.length+separator.length+excerpt.length>bodyLimit) {
-      const hook=failures.find(line=>line.startsWith('- hook id:'))?.slice(0,70);
-      context=failures.filter(line=>/^执行超时|^校验输出超过上限/.test(line)).concat(hook || []).join(separator);
-    }
   }
   const body=(excerpt?[context,excerpt].filter(Boolean).join(separator):summary).slice(0,bodyLimit);
   return {summary:'本地候选 pre-commit 校验受阻 · '+body,
