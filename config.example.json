@@ -7,7 +7,6 @@
       "zh": "审查工作台"
     },
     "groupMentionReviewDays": 7,
-    "reviewDiffMaxBytes": 160000,
     "authorLinuxHosts": [],
     "reviewDay": {
       "days": 14,
@@ -35,6 +34,7 @@
     "days": 30,
     "dailyLimit": 10,
     "autoReviewMaxLines": 500,
+    "reviewDiffMaxKiB": 320,
     "reviewConcurrency": 5,
     "reviewMode": "running",
     "reviewEpoch": "",

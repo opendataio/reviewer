@@ -4,7 +4,7 @@ import { existsSync,mkdirSync } from 'node:fs';
 import {checkLocalRecords,initializeRecordTables,seedLocalRecords} from './sqlite-records.mjs';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { localConfig } from './local-config.mjs';
+import { localConfig, reviewDiffBudget } from './local-config.mjs';
 
 export const stateDir = process.env.REVIEWER_STATE;
 export const adminMode = process.env.REVIEWER_MODE === 'admin';
@@ -287,7 +287,7 @@ export function deleteStorageRecords(input,{busy=[]}={}) {
 
 export const settings=()=>{
   const defaults=adminMode?(adminRuntime?.defaults ?? localConfig.defaults):localConfig.defaults;
-  const config={autoReviewMaxLines:500,authorAutoPushLimit:10,evolutionMode:'publish',evolutionHours:24,selfTroubleshooting:true,...defaults,...get('config','settings')};
+  const config={autoReviewMaxLines:500,reviewDiffMaxKiB:reviewDiffBudget.default,authorAutoPushLimit:10,evolutionMode:'publish',evolutionHours:24,selfTroubleshooting:true,...defaults,...get('config','settings')};
   delete config.reviewTrial;
   delete config.pilot;
   if (config.reviewMode==='trial') config.reviewMode='running';

@@ -35,7 +35,7 @@ import { slack, slackStatus, slackConfigured, slackBridgeConfigured, importSlack
 import {slackChannelSync,validSlackChannel} from './slack-channel-sync.mjs';
 import {slackCodexIntake,slackCodexInterval,validSlackCodexSettings} from './slack-codex-intake.mjs';
 import { codexModels } from './model-options.mjs';
-import { endpoint,launchTarget,localConfig, mobileServe, port, reviewDayPolicy, runtime, trafficPolicy } from './local-config.mjs';
+import { endpoint,launchTarget,localConfig, mobileServe, port, reviewDayPolicy, runtime, trafficPolicy, validReviewDiffBudget } from './local-config.mjs';
 import { seriesNames } from './public/review-day-charts.js';
 import { configTransferLimit, exportConfiguration, importConfiguration } from './config-transfer.mjs';
 import { backupSettings, saveBackupSettings, saveGitHubBackup, previewGitHubBackup } from './config-backup.mjs';
@@ -511,6 +511,8 @@ async function route(action, input, fromAdmin=false) {
     change.autoReviewMaxLines=Number(input.autoReviewMaxLines);
     if (!Number.isSafeInteger(change.autoReviewMaxLines) || change.autoReviewMaxLines<1 || change.autoReviewMaxLines>100000)
       throw Error(shellCopy['api.error.reviewLineLimitRange']);
+    change.reviewDiffMaxKiB=Number(input.reviewDiffMaxKiB);
+    if (!validReviewDiffBudget(change.reviewDiffMaxKiB)) throw Error('reviewDiffBudgetRange');
     change.days = Number(input.days ?? config.days);
     if (!Number.isInteger(change.days) || change.days < 1 || change.days > 365) throw Error(shellCopy['api.error.trackingDaysRange']);
     change.restrictActors = input.restrictActors ?? config.restrictActors;

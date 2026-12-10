@@ -1217,6 +1217,11 @@ try {
   const post=(action,data)=>fetch(base+'/api/'+action,{method:'POST',
     headers:{'content-type':'application/json','x-reviewer-token':result.nonce},body:JSON.stringify(data)});
   assert.equal(result.config.authorAutoPushLimit,10);
+  assert.equal(result.config.reviewDiffMaxKiB,320);
+  assert.equal((await post('settings',{reviewDiffMaxKiB:15})).status,400);
+  assert.equal((await post('settings',{reviewDiffMaxKiB:1025})).status,400);
+  assert.equal((await post('settings',{reviewDiffMaxKiB:384})).status,200);
+  assert.equal((await fetch(base+'/api/state').then(response=>response.json())).config.reviewDiffMaxKiB,384);
   assert.equal((await post('settings',{authorAutoPushLimit:0})).status,400);
   assert.equal((await post('settings',{authorAutoPushLimit:2.5})).status,400);
   assert.equal((await post('settings',{authorAutoPushLimit:14})).status,200);

@@ -16,7 +16,7 @@ import { autoReviewRequested, newestTrigger, reviewRequest, trackingTrigger, man
   compareReviewPriority, reviewPriority, claim, quota, quotaExempt, quotaPartition, changedLines, outsideReviewScope, bypassReviewSize, reviewSizeAdmitted, reviewScopeLines, vipRequest, focusedChange, reviewScopedDiff,
   handledAuthorReply, otherReviewHold } from './review-policy.mjs';
 import { repositoryPolicy } from './repository-policy.mjs';
-import { localConfig, runtime, reviewDiffMaxBytes } from './local-config.mjs';
+import { localConfig, runtime } from './local-config.mjs';
 export { newestTrigger, trackingTrigger, quota };
 import { actorIgnored, identifySlack } from './identity.mjs';
 import { projectAllowed, projectRepos, projectDays, discoveryDays } from './projects.mjs';
@@ -673,7 +673,7 @@ function proposedResolutions(assessment, candidates) {
   return [...resolutions.values()];
 }
 
-export function patchContext(files, changedFiles, maxBytes=reviewDiffMaxBytes) {
+export function patchContext(files, changedFiles, maxBytes=settings().reviewDiffMaxKiB*1024) {
   const patches=[];
   let bytes=0;
   if (files.length!==changedFiles) return {patches,limited:true,reason:'reviewDiffIncomplete'};
@@ -778,7 +778,7 @@ async function generate(pr,epoch,manualWhilePaused=false) {
   const failures=requiredState?.checks.filter(check=>['fail','cancel'].includes(check.bucket))
     .map(({name,state,workflow,link})=>({name,state,workflow,url:link})) ?? null;
   if (head.head.sha !== pr.head || head.state !== 'open' || head.draft || !processable(statusFor(pr))) return;
-  const {patches,limited,reason:diffReason}=patchContext(files,head.changed_files);
+  const {patches,limited,reason:diffReason}=patchContext(files,head.changed_files,opts.reviewDiffMaxKiB*1024);
   if (limited) throw Error(diffReason);
   const candidateThreads=new Map();
   const reviewIds=automatedReviewIds(parts[2],status.login);
@@ -877,9 +877,11 @@ const eligibleReviews = () => list('pr').filter(item=>item.phase==='queued' && !
 export function reviewQueue(budget=quota(), now=Date.now(), adminOnly=false) {
   const eligible=eligibleReviews().filter(pr=>!adminOnly || newestTrigger(pr)?.adminReview===true).sort(compareReviewPriority);
   const ready=[], retrying=[];
+  const budgetKiB=settings().reviewDiffMaxKiB;
   for (const item of eligible) {
     const retry=get('retry',item.id);
-    if (retry?.after>now) retrying.push({id:item.id,after:retry.after,reason:retry.reason});
+    const raisedBudget=retry?.reason==='reviewDiffOverBudget' && retry.budgetKiB<budgetKiB;
+    if (retry?.after>now && !raisedBudget) retrying.push({id:item.id,after:retry.after,reason:retry.reason});
     else ready.push(item);
   }
   retrying.sort((a,b)=>a.after-b.after);
@@ -950,7 +952,8 @@ async function runReviewJob(task,config) {
     status.modelError=error.message;
     const count=(get('retry',task.id)?.count || 0)+1;
     const reason=['reviewDiffIncomplete','reviewDiffOverBudget'].includes(error.message)?error.message:undefined;
-    put('retry',task.id,{count,after:Date.now()+Math.min(3600000,30000*2**count),reason});
+    put('retry',task.id,{count,after:Date.now()+Math.min(3600000,30000*2**count),reason,
+      budgetKiB:reason==='reviewDiffOverBudget'?config.reviewDiffMaxKiB:undefined});
     log('草稿暂未完成 · '+error.message,task.id);
   } finally {
     pendingQuotaClaims.delete(task.id);

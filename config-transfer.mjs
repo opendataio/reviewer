@@ -8,11 +8,12 @@ import { codexModels } from './model-options.mjs';
 import { checkedProject, validRepo } from './projects.mjs';
 import { checkedPeriodicIntervals } from './periodic-job-policy.mjs';
 import { rawRepositoryPolicy, checkedAuthorFollowup } from './repository-policy.mjs';
+import {reviewDiffBudget,validReviewDiffBudget} from './local-config.mjs';
 import { get, list, put, record, settings, transaction,storageRecords } from './store.mjs';
 
 const format='reviewer-settings';
 export const configTransferLimit=256000;
-const limits={days:365,dailyLimit:100,autoReviewMaxLines:100000,reviewConcurrency:20,authorAutoPushLimit:Number.MAX_SAFE_INTEGER,evolutionHours:168};
+const limits={days:365,dailyLimit:100,autoReviewMaxLines:100000,reviewDiffMaxKiB:reviewDiffBudget.max,reviewConcurrency:20,authorAutoPushLimit:Number.MAX_SAFE_INTEGER,evolutionHours:168};
 const booleanSettings=['scan','learn','notify','private','authorEnabled','selfTroubleshooting'];
 const enumSettings={mode:['draft','auto'],provider:reviewProviderIds,authorMode:['observe','labels','auto'],maintenance:['off','recover','repair'],evolutionMode:['off','report','publish'],reviewMode:['running','paused']};
 const settingKeys=['repos',...Object.keys(limits),'ignore','allowedActors','restrictActors','codexModel','reasoningEffort','reviewModelPreferences',...booleanSettings,...Object.keys(enumSettings),'preferences'];
@@ -103,6 +104,7 @@ function checkedConfiguration(file) {
     if (!Object.hasOwn(changes,key)) continue;
     if (!Number.isSafeInteger(changes[key]) || changes[key]<1 || changes[key]>max) invalid();
   }
+  if (Object.hasOwn(changes,'reviewDiffMaxKiB') && !validReviewDiffBudget(changes.reviewDiffMaxKiB)) invalid();
   if (Object.hasOwn(input,'ignore')) {
     if (!Array.isArray(input.ignore) || input.ignore.length>40 ||
         input.ignore.some(login=>typeof login!=='string' || !githubId.test(login))) invalid();

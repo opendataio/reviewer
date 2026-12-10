@@ -16,6 +16,10 @@ The review, author and approval pollers keep their configured discovery interval
 
 The worker shares completed CI log excerpts across incident analysis and author maintenance. The cache key includes the provider and exact job execution ID. GitHub Actions and Buildkite give rerun jobs new IDs. Concurrent requests for one execution share one download. Only successful excerpts are cached. The default bounds are 256 entries, 2 MiB, and six hours. Configure `runtime.ciLogs.maxEntries`, `maxBytes`, or `ttlMs` on the worker. The cache is in memory and is discarded on restart.
 
+## Review diff budget
+
+**Connections & settings → Tracking rules → Review diff budget** sets a total of 16–1024 KiB for the UTF-8 file patches sent to the review model. The default is 320 KiB. Saved workspace settings take precedence over `defaults.reviewDiffMaxKiB` and are portable through configuration import/export. Existing `runtime.reviewDiffMaxBytes` overrides are used as the default in whole KiB unless a new default is provided. A model can still enforce its own context limit. Raising the budget makes changes waiting solely on the earlier budget eligible to retry immediately.
+
 ## Codex executable selection
 
 The worker uses `REVIEWER_CODEX_BIN` when set. On macOS, if the only discovered default is the OpenAI standalone installation under `~/.codex/packages/standalone`, or Codex is absent from the service PATH, prefer the executable bundled with ChatGPT.app when available. This lets the worker use the desktop CLI generation with the matching model catalog. A different executable on PATH remains the default for that installation. Linux workers use their service PATH. Executable selection leaves the saved model and reasoning effort intact.
