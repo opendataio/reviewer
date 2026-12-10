@@ -170,6 +170,7 @@ export function drawReviewDayCharts(root,bins,{language,timeZone,dark,throughLab
     };
     canvas.onpointerleave=canvas.onblur=()=>{point=Math.max(0,latest);render(false);};
     canvas.onkeydown=event=>{
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       if (!['ArrowLeft','ArrowRight'].includes(event.key)) return;
       event.preventDefault();
       point=Math.max(0,Math.min(bins.length-1,point+(event.key==='ArrowLeft'?-1:1)));
