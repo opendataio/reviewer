@@ -80,7 +80,7 @@ export function indexPR(pr,options={}) {
     fields.conflict?'conflict':'',fields.ready?'mergeable':'',fields.quotaFree?'quota-free':'',
     fields.autoMerge==='suggested'?'auto-merge-suggested':'',fields.autoMerge==='enabled'?'auto-merge-enabled':'',
     fields.running?'running':'',phase==='queued'?'queued':''].filter(Boolean);
-  const record={repo,author,base:baseRef,label:labels,reviewer:reviewers?.map(item=>item.login),assignee:assignees,is,status:phase,
+  const record={repo,author,base:baseRef,label:labels,reviewer:reviewers?.map(item=>item?.login),assignee:assignees,is,status:phase,
     ci:fields.ci,merge:fields.merge,source:fields.source,recommendation,result};
   return {number,text:normalize([repo+'#'+number,fields.title,fields.url,author,headRef,...(fields.extra || [])].filter(Boolean).join(' ')),
     ...Object.fromEntries(Object.entries(record).map(([key,value])=>[key,(Array.isArray(value)?value:[value]).filter(Boolean).map(normalize)]))};
