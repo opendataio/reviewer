@@ -61,6 +61,19 @@ else if(args.includes('repos/example/project/pulls/42/reviews')) {
 } else console.log('{}');
 `,{mode:0o700});
     await writeFile(join(state,'codex'),`#!${process.execPath}
+if (process.argv[2]==='app-server') {
+  const fs=require('node:fs');
+  const readline=require('node:readline').createInterface({input:process.stdin});
+  readline.on('line',line=>{
+    const request=JSON.parse(line);
+    if (!request.id) return;
+    const result=request.method==='threadSection/list'?{data:[{id:'reviewer-section',name:'reviewer'}]}:{};
+    if (request.method==='thread/name/set' || request.method==='thread/section/move')
+      fs.appendFileSync(__dirname+'/sidebar',JSON.stringify(request)+'\\n');
+    console.log(JSON.stringify({id:request.id,result}));
+  });
+  return;
+}
 process.stdin.resume();
 process.stdin.on('end',()=>{
   const output=result=>{
@@ -178,6 +191,12 @@ process.stdin.on('end',()=>{
       assert.equal(get('draft',id).state,'draft',status.modelError);
       assert.equal(get('draft',id).approve,true);
       assert.equal(get('draft',id).reviewSession.codexThreadId,'00000000-0000-4000-8000-000000000042');
+      const sidebar=readFileSync(process.env.REVIEWER_STATE+'/sidebar','utf8').trim().split('\\n').map(JSON.parse);
+      assert.deepEqual(sidebar.slice(-2).map(({method,params})=>({method,params})),[
+        {method:'thread/name/set',params:{threadId:'00000000-0000-4000-8000-000000000042',
+          name:'Reviewer · example/project#42 · aaaaaaaa'}},
+        {method:'thread/section/move',params:{threadId:'00000000-0000-4000-8000-000000000042',sectionId:'reviewer-section'}},
+      ]);
       assert.equal(get('draft',id).ciWait,false);
       assert.equal(readFileSync(process.env.REVIEWER_STATE+'/writes','utf8').trim(),'review');
       writeFileSync(process.env.REVIEWER_STATE+'/missing-source','');

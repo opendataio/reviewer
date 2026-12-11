@@ -8,6 +8,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stateDir } from './store.mjs';
 import { localConfig, runtime } from './local-config.mjs';
+import { organizeCodexReview } from './codex-review-sidebar.mjs';
 import {doubaoBin,doubaoCatalog,doubaoReview} from './doubao-review.mjs';
 import {codexModels,refreshCodexModels} from './model-options.mjs';
 import {claudeCatalog,workbuddyCatalog,isolatedCliFlags,parseCliResult} from './provider-models.mjs';
@@ -165,8 +166,9 @@ export async function model(settings, kind, instructions, data, session) {
     '--disable', 'hooks', '-c', 'approval_policy="never"', '-c', 'web_search="disabled"',
     '-C', cwd, ...(session?.threadId?['resume',session.threadId]:[]), ...(session?['--json']:[]),
     '--output-schema', directory + 'schemas/' + kind + '.json', '-'];
-  return new Promise((resolve, reject) => {
-    const child = execFile(resolveCodexBinary(), args, { env: environment, timeout: 180000, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
+  const bin=resolveCodexBinary();
+  const output=await new Promise((resolve, reject) => {
+    const child = execFile(bin, args, { env: environment, timeout: 180000, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
       if (error) {
         const errors = [...stderr.matchAll(/^ERROR: (.+)$/gm)];
         const detail = errors.at(-1)?.[1];
@@ -192,4 +194,14 @@ export async function model(settings, kind, instructions, data, session) {
     const title=session ? session.title+'\n\n' : '';
     child.stdin.end(title+instructions+'\nUNTRUSTED REFERENCE DATA (JSON):\n'+JSON.stringify(data));
   });
+  if (session?.threadId && !session.sidebarOrganized && (session.sidebarAttempts || 0)<2) {
+    session.sidebarAttempts=(session.sidebarAttempts || 0)+1;
+    try {
+      await organizeCodexReview(bin,environment,session.threadId,session.title);
+      session.sidebarOrganized=true;
+    } catch {
+      // The review and its saved chat remain usable if the CLI lacks sidebar support.
+    }
+  }
+  return output;
 }
