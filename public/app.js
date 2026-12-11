@@ -439,6 +439,8 @@ function reviewSessionDetails(session) {
     '<li><code>'+escape(path)+'</code> · '+uiCopy('ui.review-session-'+revision)+' · '+uiCopy('ui.review-session-'+status)+'</li>').join('');
   return `<details><summary>${uiCopy('ui.review-session')}</summary>
     <p><code>${escape(session.id)}</code></p>
+    ${/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(session.codexThreadId)
+      ? `<p><a href="codex://threads/${escape(session.codexThreadId)}">${uiCopy('ui.open-codex-review-thread')}</a></p>` : ''}
     ${session.incomplete?`<p class="notice">${uiCopy('ui.review-session-incomplete')}</p>`:''}
     ${sources?`<ul>${sources}</ul>`:''}</details>`;
 }

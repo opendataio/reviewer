@@ -63,13 +63,23 @@ else if(args.includes('repos/example/project/pulls/42/reviews')) {
     await writeFile(join(state,'codex'),`#!${process.execPath}
 process.stdin.resume();
 process.stdin.on('end',()=>{
+  const output=result=>{
+    if (!process.argv.includes('--json')) return console.log(JSON.stringify(result));
+    const thread='00000000-0000-4000-8000-000000000042';
+    const command=process.argv.indexOf('resume');
+    if (command>=0 && process.argv[command+1]!==thread) process.exit(1);
+    if (process.argv.some(arg=>arg.endsWith('/review.json')) && command<0) process.exit(1);
+    for (const event of [{type:'thread.started',thread_id:thread},
+      {type:'item.completed',item:{type:'agent_message',text:JSON.stringify(result)}},
+      {type:'turn.completed'}]) console.log(JSON.stringify(event));
+  };
   if (process.argv.some(arg=>arg.endsWith('/review-source.json'))) {
-    console.log(JSON.stringify({requests:[{path:'change.js',revision:'head'}]}));
+    output({requests:[{path:'change.js',revision:'head'}]});
     return;
   }
   const approve=require('node:fs').existsSync(__dirname+'/model-approval');
-  console.log(JSON.stringify(approve?{decision:'approve',reason:'The code is sound.',summary:'',comments:[]}:
-    {decision:'hold',reason:'Check this path.',summary:'Could you cover the empty input case?',comments:[]}));
+  output(approve?{decision:'approve',reason:'The code is sound.',summary:'',comments:[]}:
+    {decision:'hold',reason:'Check this path.',summary:'Could you cover the empty input case?',comments:[]});
 });
 `,{mode:0o700});
     await run(process.execPath,['--input-type=module','-e',`
@@ -167,6 +177,7 @@ process.stdin.on('end',()=>{
       for(let n=0;activeReviews().length && n<100;n++) await new Promise(resolve=>setTimeout(resolve,25));
       assert.equal(get('draft',id).state,'draft',status.modelError);
       assert.equal(get('draft',id).approve,true);
+      assert.equal(get('draft',id).reviewSession.codexThreadId,'00000000-0000-4000-8000-000000000042');
       assert.equal(get('draft',id).ciWait,false);
       assert.equal(readFileSync(process.env.REVIEWER_STATE+'/writes','utf8').trim(),'review');
       writeFileSync(process.env.REVIEWER_STATE+'/missing-source','');
@@ -180,6 +191,6 @@ process.stdin.on('end',()=>{
       assert.equal(readFileSync(process.env.REVIEWER_STATE+'/writes','utf8').trim(),'review');
       process.exit(0);
     `],{cwd:root,env:{...process.env,REVIEWER_STATE:state,REVIEWER_CONFIG:join(state,'config.json'),
-      REVIEWER_MODE:'reviewer',REVIEWER_STORAGE:'sqlite',PATH:state+':'+process.env.PATH},timeout:15000});
+      REVIEWER_MODE:'reviewer',REVIEWER_STORAGE:'sqlite',REVIEWER_CODEX_PROJECT_DIR:join(state,'reviewer'),PATH:state+':'+process.env.PATH},timeout:15000});
   } finally {await rm(state,{recursive:true,force:true});}
 });

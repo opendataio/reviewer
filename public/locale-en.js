@@ -1252,6 +1252,7 @@ export const messages = {
   "ui.some-files-or-diffs-were-truncated-comments-cover-the": "Some files or diffs were truncated. Comments cover the available changes.",
   "ui.this-draft-is-for-an-older-commit-or-request": "This draft is for an older commit or request.",
   "ui.the-last-publish-could-not-be-confirmed-continuing-checks": "The last publish could not be confirmed. Continuing checks GitHub first.",
+  "ui.open-codex-review-thread": "Open in Codex",
   "ui.review-session": "Review session",
   "ui.review-session-base": "Base",
   "ui.review-session-head": "PR head",

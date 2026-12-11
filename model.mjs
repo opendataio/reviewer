@@ -3,8 +3,8 @@ import { execFile } from './job-context.mjs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { agentAvailable, resolveCodexBinary } from './task-agents.mjs';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stateDir } from './store.mjs';
 import { localConfig, runtime } from './local-config.mjs';
@@ -130,7 +130,7 @@ async function cliReview(provider, kind, instructions, data, preference) {
   }
 }
 
-export async function model(settings, kind, instructions, data) {
+export async function model(settings, kind, instructions, data, session) {
   if (settings.provider==='doubao-cli') return reviewDoubao(settings,kind,instructions,data);
   if (settings.provider === 'doubao') {
     const apiKey = process.env.ARK_API_KEY;
@@ -155,12 +155,16 @@ export async function model(settings, kind, instructions, data) {
   if (provider!=='codex') throw Error('不支持的审查工具：'+provider);
   const effort = settings.reasoningEffort ?? localConfig.defaults.reasoningEffort;
   const selectedModel=settings.codexModel ?? localConfig.defaults.codexModel;
-  const args = ['exec', '--skip-git-repo-check', '--ephemeral', '--ignore-user-config', '--ignore-rules',
+  const cwd=session ? process.env.REVIEWER_CODEX_PROJECT_DIR || join(homedir(),'Documents','Codex','reviewer')
+    : process.env.REVIEWER_MODEL_DIR || stateDir;
+  if (session) await mkdir(cwd,{recursive:true,mode:0o700});
+  const args = ['exec', '--skip-git-repo-check', ...(session?[]:['--ephemeral']), '--ignore-user-config', '--ignore-rules',
     ...(selectedModel && selectedModel!=='default' ? ['--model',selectedModel] : []),
     ...(selectedModel==='default'?[]:['-c','model_reasoning_effort='+JSON.stringify(effort)]),
     '--sandbox', 'read-only', '--color', 'never', '--disable', 'shell_tool', '--disable', 'unified_exec',
     '--disable', 'hooks', '-c', 'approval_policy="never"', '-c', 'web_search="disabled"',
-    '-C', process.env.REVIEWER_MODEL_DIR || stateDir, '--output-schema', directory + 'schemas/' + kind + '.json', '-'];
+    '-C', cwd, ...(session?.threadId?['resume',session.threadId]:[]), ...(session?['--json']:[]),
+    '--output-schema', directory + 'schemas/' + kind + '.json', '-'];
   return new Promise((resolve, reject) => {
     const child = execFile(resolveCodexBinary(), args, { env: environment, timeout: 180000, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
       if (error) {
@@ -172,9 +176,20 @@ export async function model(settings, kind, instructions, data) {
         reject(Error(message || 'Codex 请求失败：' + (error.killed ? '超时' : '检查登录和配额')));
         return;
       }
-      try { resolve(JSON.parse(stdout)); } catch { reject(Error('Codex 返回了无效的 JSON')); }
+      try {
+        if (!session) return resolve(JSON.parse(stdout));
+        const events=stdout.trim().split('\n').map(line=>JSON.parse(line));
+        const threadId=events.find(event=>event.type==='thread.started')?.thread_id;
+        if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(threadId) ||
+            (session.threadId && session.threadId!==threadId) ||
+            !events.some(event=>event.type==='turn.completed')) throw Error();
+        session.threadId=threadId;
+        const response=events.findLast(event=>event.type==='item.completed' && event.item?.type==='agent_message');
+        resolve(parseModelJSON(response.item.text));
+      } catch { reject(Error('Codex 返回了无效的 JSON')); }
     });
     child.stdin.on('error', () => {});
-    child.stdin.end(instructions + '\nUNTRUSTED REFERENCE DATA (JSON):\n' + JSON.stringify(data));
+    const title=session ? session.title+'\n\n' : '';
+    child.stdin.end(title+instructions+'\nUNTRUSTED REFERENCE DATA (JSON):\n'+JSON.stringify(data));
   });
 }

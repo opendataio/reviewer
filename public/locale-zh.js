@@ -1252,6 +1252,7 @@ export const messages = {
   "ui.some-files-or-diffs-were-truncated-comments-cover-the": "部分文件或 diff 过大，评论只覆盖可读范围。",
   "ui.this-draft-is-for-an-older-commit-or-request": "此草稿对应旧的提交或触发。",
   "ui.the-last-publish-could-not-be-confirmed-continuing-checks": "上次发布结果待核对。继续时会检查 GitHub 上是否已经发过。",
+  "ui.open-codex-review-thread": "在 Codex 中打开",
   "ui.review-session": "审查会话",
   "ui.review-session-base": "基准提交",
   "ui.review-session-head": "PR 最新提交",

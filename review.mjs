@@ -829,8 +829,10 @@ async function generate(pr,epoch,manualWhilePaused=false) {
   context.requiredFailures=required;
   if (!currentJob()) return;
   const fallback={summary:'',comments:[],decision:'hold',reason:'CI or merge blockers are still open.'};
+  const providerSession=(opts.provider ?? 'codex')==='codex' ?
+    {title:`Reviewer · ${pr.repo}#${pr.number} · ${pr.head.slice(0,8)}`} : undefined;
   const review=await runReviewSession({
-    call:(kind,prompt,data)=>model(opts,kind,prompt,data),
+    call:(kind,prompt,data)=>model(opts,kind,prompt,data,providerSession),
     readSources:(files,budget)=>githubReviewSources(gh,pr.repo,{base:head.base.sha,head:pr.head},files,budget),
     context,instructions,sourceBudget:opts.reviewDiffMaxKiB*1024,
   });
@@ -863,7 +865,7 @@ async function generate(pr,epoch,manualWhilePaused=false) {
     mergeConflict,failedRequired:required,at:time(),
     ciValidation:files.length===head.changed_files ? ciPlan({...pr,baseRef:head.base.ref},
       files.flatMap(file=>[file.filename,file.previous_filename].filter(Boolean)),head.labels?.map(label=>label.name) || []) : null,
-    reviewModel: reviewModelInfo(opts), reviewSession:review.session };
+    reviewModel: reviewModelInfo(opts), reviewSession:{...review.session,...(providerSession?.threadId?{codexThreadId:providerSession.threadId}:{})} };
   put('draft', pr.id, draft);
   noteReview(ready,draft);
   put('pr', pr.id, { ...ready, phase: draft.state === 'draft' ? 'ready' : 'quiet',
