@@ -74,8 +74,18 @@ if (process.argv[2]==='app-server') {
   });
   return;
 }
-process.stdin.resume();
+let prompt='';
+process.stdin.on('data',chunk=>prompt+=chunk);
 process.stdin.on('end',()=>{
+  const argsEntry=process.argv.find(arg=>arg.startsWith('mcp_servers.reviewer_evidence.args='));
+  if (argsEntry) {
+    if (!prompt.includes('https://github.com/example/project/pull/42') ||
+        !prompt.includes('review-profile.json') || prompt.includes('newCode();')) process.exit(1);
+    const target=JSON.parse(argsEntry.slice(argsEntry.indexOf('=')+1));
+    const request={jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'read_review_evidence',arguments:{section:'patches',offset:0}}};
+    const child=require('node:child_process').spawnSync(process.execPath,target,{input:JSON.stringify(request)+'\\n',encoding:'utf8'});
+    if (child.status!==0 || !JSON.parse(child.stdout).result?.content[0]?.text.includes('change.js')) process.exit(1);
+  }
   const output=result=>{
     if (!process.argv.includes('--json')) return console.log(JSON.stringify(result));
     const thread='00000000-0000-4000-8000-000000000042';
