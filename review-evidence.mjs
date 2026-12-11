@@ -2,12 +2,12 @@ import { access, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { reviewPrompts } from './review-prompts.mjs';
 
-export async function cacheReviewProfile(stateDir,profile) {
-  const content=JSON.stringify(profile);
+async function cacheReviewFile(stateDir,filename,content) {
   const directory=join(stateDir,'reviewer-cache');
   await mkdir(directory,{recursive:true,mode:0o700});
-  const path=join(directory,'review-profile.json');
+  const path=join(directory,filename);
   if (await readFile(path,'utf8').catch(()=>null)===content) return path;
   const staging=join(directory,randomUUID()+'.tmp');
   try {
@@ -19,17 +19,27 @@ export async function cacheReviewProfile(stateDir,profile) {
 
 export async function withReviewEvidence(stateDir,data,language,call) {
   const {profile,patches,sources,...overview}=data;
-  const profilePath=await cacheReviewProfile(stateDir,profile);
+  const prompts=reviewPrompts[language];
+  const [profilePath,rulesPath]=await Promise.all([
+    cacheReviewFile(stateDir,'review-profile.json',JSON.stringify(profile)),
+    cacheReviewFile(stateDir,`review-rules.${language}.md`,
+      `# Reviewer\n\n${prompts.review}\n\n## Evidence\n\n${prompts.evidence}\n\n## Source\n\n${prompts.source}\n\n## Assessment\n\n${prompts.assessment}\n\n## Correction\n\n${prompts.correct}\n`),
+  ]);
   const directory=await mkdtemp(join(tmpdir(),'reviewer-evidence-'));
   try {
     const snapshot=join(directory,'review.json');
     await writeFile(snapshot,JSON.stringify({overview,patches,sources}),{mode:0o600});
-    const pull={url:overview.pull.url,head:overview.pull.head};
-    const evidencePrompt=language==='zh'
-      ? '使用 reviewer_evidence 的 read_review_evidence 查询该 PR 的锁定证据。首次先读取 profile 和 overview，再按需读取 patches 和 sources。同一会话中已读过的画像和补丁可以直接复用。offset 从 0 开始，按 nextOffset 继续直到为 null。只使用这个工具。'
-      : 'Use read_review_evidence on reviewer_evidence to inspect this pinned PR. On the first turn read profile and overview, then read patches and sources as needed. Reuse the profile and patch pages already read in this thread. Start at offset 0 and follow nextOffset until null. Use only this tool.';
-    const output=await call({snapshot,profilePath},pull,evidencePrompt);
-    const patchesRead=await access(snapshot+'.patches-read').then(()=>true,()=>false);
-    return {output,patchesRead};
+    const output=await call({snapshot,profilePath,rulesPath});
+    const didRead=section=>access(snapshot+'.'+section+'-read').then(()=>true,()=>false);
+    const [patchesRead,rulesRead]=await Promise.all([didRead('patches'),didRead('rules')]);
+    return {output,patchesRead,rulesRead};
   } finally { await rm(directory,{recursive:true,force:true}); }
+}
+
+export function codexReviewPrompt({pull,evidence,language,stage,firstTurn,rulesRead}) {
+  const copy=reviewPrompts[language];
+  const lines=firstTurn ? [`<${pull.url}>`, '', copy.head+' '+pull.head, copy.profile+' '+evidence.profilePath] : [];
+  if (!rulesRead) lines.push(copy.loadRules+' '+evidence.rulesPath);
+  lines.push(copy.stage[stage]);
+  return lines.join('\n');
 }

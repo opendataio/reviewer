@@ -79,12 +79,19 @@ process.stdin.on('data',chunk=>prompt+=chunk);
 process.stdin.on('end',()=>{
   const argsEntry=process.argv.find(arg=>arg.startsWith('mcp_servers.reviewer_evidence.args='));
   if (argsEntry) {
-    if (!prompt.includes('https://github.com/example/project/pull/42') ||
-        !prompt.includes('review-profile.json') || prompt.includes('newCode();')) process.exit(1);
+    const resuming=process.argv.includes('resume');
+    const link='https://github.com/example/project/pull/42';
+    if (prompt.includes('newCode();') || prompt.includes('You are drafting a pull request review') ||
+        (!resuming && (!prompt.split('\\n').includes('<'+link+'>') || !prompt.includes('review-profile.json') ||
+          !prompt.includes('review-rules.en.md'))) ||
+        (resuming && (prompt.includes(link) || prompt.includes('review-rules.en.md')))) process.exit(1);
     const target=JSON.parse(argsEntry.slice(argsEntry.indexOf('=')+1));
-    const request={jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'read_review_evidence',arguments:{section:'patches',offset:0}}};
-    const child=require('node:child_process').spawnSync(process.execPath,target,{input:JSON.stringify(request)+'\\n',encoding:'utf8'});
-    if (child.status!==0 || !JSON.parse(child.stdout).result?.content[0]?.text.includes('change.js')) process.exit(1);
+    const sections=resuming?['patches']:['rules','patches'];
+    const input=sections.map((section,id)=>JSON.stringify({jsonrpc:'2.0',id,method:'tools/call',
+      params:{name:'read_review_evidence',arguments:{section,offset:0}}})).join('\\n')+'\\n';
+    const child=require('node:child_process').spawnSync(process.execPath,target,{input,encoding:'utf8'});
+    if (child.status!==0 || !child.stdout.includes('change.js') ||
+        (!resuming && !child.stdout.includes('You are drafting a pull request review'))) process.exit(1);
   }
   const output=result=>{
     if (!process.argv.includes('--json')) return console.log(JSON.stringify(result));

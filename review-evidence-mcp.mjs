@@ -1,18 +1,18 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 
-const [snapshot, profile] = process.argv.slice(2);
+const [snapshot, profile, rules] = process.argv.slice(2);
 const pageSize = 12000;
-let patchOffset = 0;
+const readOffsets = new Map([['patches',0],['rules',0]]);
 let reads = 0;
 const tool = {
   name:'read_review_evidence',
   annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false},
-  description:'Read the fixed evidence for this PR, or the cached review profile. Page until nextOffset is null.',
+  description:'Read the fixed evidence for this PR, or the cached review rules and profile. Page until nextOffset is null.',
   inputSchema:{
     type:'object',
     properties:{
-      section:{enum:['profile','overview','patches','sources']},
+      section:{enum:['rules','profile','overview','patches','sources']},
       offset:{type:'integer',minimum:0},
     },
     required:['section','offset'],additionalProperties:false,
@@ -29,12 +29,13 @@ async function handle(method,params) {
   const {section,offset}=params.arguments || {};
   if (!tool.inputSchema.properties.section.enum.includes(section) || !Number.isSafeInteger(offset) || offset<0)
     throw Error('Invalid evidence section or offset');
-  const value=section==='profile'?await readFile(profile,'utf8'):
-    JSON.stringify(JSON.parse(await readFile(snapshot,'utf8'))[section] ?? null);
+  const path=section==='profile'?profile:section==='rules'?rules:null;
+  const value=path ? await readFile(path,'utf8')
+    : JSON.stringify(JSON.parse(await readFile(snapshot,'utf8'))[section] ?? null);
   const nextOffset=offset+pageSize<value.length?offset+pageSize:null;
-  if (section==='patches' && offset===patchOffset) {
-    patchOffset=nextOffset;
-    if (nextOffset===null) await writeFile(snapshot+'.patches-read','',{mode:0o600});
+  if (offset===readOffsets.get(section)) {
+    readOffsets.set(section,nextOffset);
+    if (nextOffset===null) await writeFile(snapshot+'.'+section+'-read','',{mode:0o600});
   }
   return {content:[{type:'text',text:JSON.stringify({data:value.slice(offset,offset+pageSize),nextOffset})}]};
 }

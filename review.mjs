@@ -12,7 +12,7 @@ import { ciPlan, fullLabelFor } from './author-policy.mjs';
 import { hasStandingApproval, automatedReviewIds, dismissedApprovalIds, publicReviewText, reviewMarkers, reviewOrigin } from './review-origin.mjs';
 import { approveWaitingWorkflows } from './review-workflows.mjs';
 import { model, reviewModelInfo } from './model.mjs';
-import { withReviewEvidence } from './review-evidence.mjs';
+import { codexReviewPrompt, withReviewEvidence } from './review-evidence.mjs';
 import { reviewPrompts } from './review-prompts.mjs';
 import { githubReviewSources, runReviewSession } from './review-session.mjs';
 import { autoReviewRequested, newestTrigger, reviewRequest, trackingTrigger, manualPriority, manualQuotaRequired, holdOverQuotaMention, directGitHubMention, githubMentionScope,
@@ -826,11 +826,15 @@ async function generate(pr,epoch,manualWhilePaused=false) {
     {title:`Reviewer · ${pr.repo}#${pr.number} · ${pr.head.slice(0,8)}`,language} : undefined;
   const review=await runReviewSession({
     call:(kind,prompt,data)=>providerSession
-      ? withReviewEvidence(stateDir,data,language,(evidence,pull,evidencePrompt)=>{
+      ? withReviewEvidence(stateDir,data,language,evidence=>{
         providerSession.evidence=evidence;
-        return model(opts,kind,prompt+'\n'+evidencePrompt,{pull,profilePath:evidence.profilePath},providerSession);
-      }).then(({output,patchesRead})=>{
+        const stage=kind==='review-source'?'source':data.validationError?'correction':'assessment';
+        const instruction=codexReviewPrompt({pull:data.pull,evidence,language,stage,
+          firstTurn:!providerSession.threadId,rulesRead:providerSession.rulesRead});
+        return model(opts,kind,instruction,null,providerSession);
+      }).then(({output,patchesRead,rulesRead})=>{
         providerSession.patchesRead ||= patchesRead;
+        providerSession.rulesRead ||= rulesRead;
         return output;
       })
       : model(opts,kind,prompt,data),
@@ -855,7 +859,7 @@ async function generate(pr,epoch,manualWhilePaused=false) {
   if (!ready) return;
   const hasFeedback=Boolean(clean.comments.length || clean.summary);
   const reason=typeof assessment.reason==='string' && assessment.reason.length<=440 ? assessment.reason.trim() : '';
-  if (providerSession && !providerSession.patchesRead) review.session.incomplete=true;
+  if (providerSession && (!providerSession.patchesRead || !providerSession.rulesRead)) review.session.incomplete=true;
   const approvable=!review.session.incomplete && assessment.decision==='approve' && Boolean(reason) && !limited && patches.length>0 && !hasFeedback &&
     !assessment.summary.trim() && assessment.comments.length===0;
   const approve=approvable && !mergeConflict && approvalCIState(requiredState)!=='blocked';

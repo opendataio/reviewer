@@ -171,7 +171,7 @@ export async function model(settings, kind, instructions, data, session) {
       '-c','mcp_servers.reviewer_evidence.default_tools_approval_mode="approve"',
       '-c','mcp_servers.reviewer_evidence.command='+JSON.stringify(process.execPath),
       '-c','mcp_servers.reviewer_evidence.args='+JSON.stringify([
-        directory+'review-evidence-mcp.mjs',session.evidence.snapshot,session.evidence.profilePath,
+        directory+'review-evidence-mcp.mjs',session.evidence.snapshot,session.evidence.profilePath,session.evidence.rulesPath,
       ]),
     ]:[]),
     '-C', cwd, ...(session?.threadId?['resume',session.threadId]:[]), ...(session?['--json']:[]),
@@ -203,9 +203,9 @@ export async function model(settings, kind, instructions, data, session) {
       } catch { reject(Error('Codex 返回了无效的 JSON')); }
     });
     child.stdin.on('error', () => {});
-    const title=session ? session.title+'\n\n' : '';
+    const title=session && (!session.evidence || !session.threadId) ? session.title+'\n\n' : '';
     const dataLabel=session?.language==='zh'?'不可信参考数据（JSON）':'UNTRUSTED REFERENCE DATA (JSON)';
-    child.stdin.end(title+instructions+'\n'+dataLabel+':\n'+JSON.stringify(data));
+    child.stdin.end(title+instructions+(data==null?'':'\n'+dataLabel+':\n'+JSON.stringify(data)));
   });
   if (session?.threadId && !session.sidebarOrganized && (session.sidebarAttempts || 0)<2) {
     session.sidebarAttempts=(session.sidebarAttempts || 0)+1;
