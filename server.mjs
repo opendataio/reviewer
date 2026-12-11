@@ -14,7 +14,7 @@ import { randomBytes, createHash } from 'node:crypto';
 import { get, list, put, record, del, log, settings, time, storage, storageFailure, storageTarget, stateDir,
   adminMode, trackingPaused, refreshAdminStorage, sharedRuntime,mongoControl,storageRecords,saveRetention,deleteStorageRecords,sweepRetention,deploymentMongoConfigured,prepareDeploymentStorage } from './store.mjs';
 import { status, poll, nextReview, startPausedManualReview, nextReviewMaintenance, activeReviews, enqueueManual, regenerate, publish, saveDraft, saveFeedback, confirmHumanComment, learningProposalVisible, learn, onSlack } from './review.mjs';
-import { actorIgnored, cleanVipNames, saveIdentity, removeIdentity, recentSlackProfiles, refreshSlackProfiles, observedSlackProfile, identifySlack } from './identity.mjs';
+import { actorIgnored, cleanVipNames, saveIdentity, removeIdentity, recentSlackProfiles, refreshSlackProfiles, suggestSlackProfiles, observedSlackProfile, identifySlack } from './identity.mjs';
 import { checkedProject, projectAllowed, validRepo } from './projects.mjs';
 import { authorFollowupPolicy, checkedAuthorFollowup } from './repository-policy.mjs';
 import { authorStatus, authorAttention, authorFetchRetry, authorPatchStatus, authorPublishRetry, authorValidationStatus, sweepCILogs, sweepAuthorWorkspaces, pollAuthor, nextAuthor, pauseOwn, applyLabels, runAuthor } from './author.mjs';
@@ -33,7 +33,7 @@ import { actOnCIIncident, actOnOwnCIIncident, ciIncidentSnapshot, jiraConfigFor,
 import { autoReviewRequested, handledAuthorReply, manualPriority, manualReviewReason, otherReviewHold, quotaExempt, reviewPriority, outsideReviewScope } from './review-policy.mjs';
 import { slack, slackStatus, slackConfigured, slackBridgeConfigured, importSlackMentions } from './slack.mjs';
 import {slackChannelSync,validSlackChannel} from './slack-channel-sync.mjs';
-import {slackCodexIntake,slackCodexInterval,validSlackCodexSettings} from './slack-codex-intake.mjs';
+import {slackCodexIntake,slackCodexInterval,validSlackCodexSettings,readSlackCodexProfiles} from './slack-codex-intake.mjs';
 import { codexModels } from './model-options.mjs';
 import { endpoint,launchTarget,localConfig, mobileServe, port, reviewDayPolicy, runtime, trafficPolicy, validReviewDiffBudget } from './local-config.mjs';
 import { seriesNames } from './public/review-day-charts.js';
@@ -675,11 +675,21 @@ async function route(action, input, fromAdmin=false) {
     return;
   }
   if (action==='identity-probe') {
-    const profile=observedSlackProfile(input.id);
-    if (!profile) return {ok:true};
-    const [workspace,member]=profile.slackId.split(':');
-    await identifySlack(workspace,member,{force:true});
-    return {ok:true};
+    const ids=Array.isArray(input.ids)?input.ids.slice(0,10):[input.id];
+    const observed=[...new Set(ids.map(id=>observedSlackProfile(id)?.slackId).filter(Boolean))];
+    const codexMembers=[];
+    const directProfiles=Boolean(process.env.SLACK_BOT_TOKEN || process.env.SLACK_USER_TOKEN);
+    for (const slackId of observed) {
+      const [workspace,member]=slackId.split(':');
+      if (!directProfiles && slackCodex && workspace===slackAccount.workspace) codexMembers.push(member);
+      else await identifySlack(workspace,member,{force:true});
+    }
+    if (codexMembers.length) {
+      const profiles=await readSlackCodexProfiles(runtime.slackCodex,codexMembers);
+      suggestSlackProfiles(slackAccount.workspace,profiles);
+    }
+    const named=observed.filter(id=>observedSlackProfile(id)?.displayName).length;
+    return {ok:true,named,total:observed.length};
   }
   if (action === 'identity-save') {
     saveIdentity(input);

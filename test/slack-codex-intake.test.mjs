@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {sendReviewDayReactions} from '../slack-channel-sync.mjs';
-import {readSlackCodexSnapshot,slackCodexIntake} from '../slack-codex-intake.mjs';
+import {parseSlackCodexProfile,readSlackCodexSnapshot,slackCodexIntake} from '../slack-codex-intake.mjs';
 
 const query={channel:'C12345',linkId:'link_12345',oldest:1796600000,latest:1796612400,dmAfter:1796611500};
 const url='https://github.com/LMCache/LMCache/pull/301';
@@ -76,4 +76,10 @@ test('a verified approval sends one check to the original message regardless of 
   await sendReviewDayReactions(account,()=>[task],()=>assert.fail('stale approval cannot be acknowledged'),
     async(...args)=>sent.push(args),async()=>false);
   assert.deepEqual(sent,[]);
+});
+
+test('profile lookup retains the Slack handle and display name only',()=>{
+  assert.deepEqual(parseSlackCodexProfile(reply({result:'devname (Example Person)\nWorkspace\nuser@example.com'})),
+    {handle:'devname',displayName:'Example Person'});
+  assert.equal(parseSlackCodexProfile(reply({result:'Error: missing user'})),null);
 });

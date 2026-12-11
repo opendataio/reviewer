@@ -169,7 +169,7 @@ To have Reviewer call the locally installed Codex Slack plugin, set `runtime.sla
 
 A local Codex task with an existing Slack connection can also read `slackAccounts` with `node slack-connected-import.mjs --accounts` and forward matching mentions to the local app. For Review Day, use `--review-day-config` to read the channel and last checkpoint, then pass results through stdin to `--review-day`. Deduplicate by PR URL and Slack message timestamp. The Worker sends 👀 for imported shares and ✅ for an approval it verified on the current PR commit. Each reaction is recorded against the original Slack message. Set `REVIEWER_STATE` or `REVIEWER_CONFIG` when running the optional import script.
 
-Use **People & identities** to associate multiple GitHub or Slack IDs with one person. Slack IDs can be qualified as `workspace:member`. A `SLACK_BOT_TOKEN` with `users:read` lets Reviewer read profile links. With `users:read.email`, an unambiguous public GitHub email match can be applied automatically. One-sided profile links are shown for confirmation. Manual mappings take precedence.
+Use **People & identities** to associate multiple GitHub or Slack IDs with one person. Slack IDs can be qualified as `workspace:member`. A `SLACK_BOT_TOKEN` with `users:read` lets Reviewer read profile links. With `users:read.email`, an unambiguous public GitHub email match can be applied automatically. When Slack is connected through Codex, **Refresh Slack profiles** on People & identities reads names for up to ten observed contacts per request and suggests exact matches to known GitHub handles for confirmation. One-sided profile links are shown for confirmation. Manual mappings take precedence.
 
 ## Other connections
 

@@ -109,6 +109,21 @@ export function refreshSlackProfiles(workspace, profiles) {
     if (previous) put('slackSeen',slackId,{...previous,displayName:profileLabel(displayName),workspaceName:account.name,profileAt:time()});
   }
 }
+export function suggestSlackProfiles(workspace,profiles) {
+  refreshSlackProfiles(workspace,profiles);
+  const known=new Set([
+    ...(settings().allowedActors || []).map(vipKey),
+    ...list('pr').slice(0,80).flatMap(row=>[row.author,...(row.triggers || []).map(event=>event.actor)]),
+    ...list('identity').flatMap(row=>row.github),
+  ].filter(value=>typeof value==='string' && githubId.test(value)).map(lower));
+  for (const {member,handle} of profiles) {
+    const slackId=normalizeSlack(workspace+':'+member);
+    const login=vipKey(profileLabel(handle));
+    if (!slackId || !get('slackSeen',slackId) || get('identityDenied',slackId) || get('identityDenied',member) ||
+        !known.has(login) || list('identity').some(row=>connected(row,slackId))) continue;
+    record('identity',{github:[login],slack:[slackId],source:'profile',at:time()});
+  }
+}
 export function recentSlackProfiles() {
   return list('slackSeen').sort((a,b)=>String(b.at).localeCompare(String(a.at))).slice(0,30).map(row=>({
     ...row,workspaceName:row.workspaceName || knownWorkspace(row.slackId.split(':')[0])?.name || '',

@@ -1038,6 +1038,8 @@ export const messages = {
   "ui.waiting-for-workspace-name": "工作区名称待同步",
   "ui.link-identity": "建立映射",
   "ui.link-multiple-github-ids-slack-ids-and-slack-names": "同一个人可以关联多个 GitHub ID、Slack ID 和 Slack 名称。",
+  "ui.refresh-slack-identities": "刷新 Slack 资料",
+  "ui.slack-identities-refreshed": "已刷新 Slack 资料",
   "ui.add-mapping": "＋ 添加映射",
   "ui.incoming-slack-events-are-matched-automatically-when-possible-you": "收到 Slack 事件后会尝试匹配，也可以手动添加。",
   "ui.github-slack-mapping": "GitHub / Slack 映射",

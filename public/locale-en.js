@@ -1038,6 +1038,8 @@ export const messages = {
   "ui.waiting-for-workspace-name": "Waiting for workspace name",
   "ui.link-identity": "Link identity",
   "ui.link-multiple-github-ids-slack-ids-and-slack-names": "Link multiple GitHub IDs, Slack IDs, and Slack names for one person.",
+  "ui.refresh-slack-identities": "Refresh Slack profiles",
+  "ui.slack-identities-refreshed": "Slack profiles refreshed",
   "ui.add-mapping": "+ Add mapping",
   "ui.incoming-slack-events-are-matched-automatically-when-possible-you": "Incoming Slack events are matched automatically when possible. You can also link people manually.",
   "ui.github-slack-mapping": "GitHub / Slack mapping",

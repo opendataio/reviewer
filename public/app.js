@@ -147,7 +147,7 @@ async function request(path, data) {
   }
   if (!response.ok) throw Error(result.error);
   if (response.status===202 && result.commandId) {
-    for (let attempt=0;attempt<(['own-review','pr-ci-repair','pr-ci-disposition','connection-install','connection-check'].includes(path)?720:24);attempt++) {
+    for (let attempt=0;attempt<(['own-review','pr-ci-repair','pr-ci-disposition','connection-install','connection-check','identity-probe'].includes(path)?720:24);attempt++) {
       const command=await request('admin-command-status',{id:result.commandId});
       if (command.status==='done') return command.result ?? {ok:true};
       if (command.status==='failed') throw Error(command.error);
@@ -1626,7 +1626,9 @@ function identityPage() {
   const pending=unlinked.map(item=>`<div class="rule"><div><p><strong>${item.displayName?`<span data-no-translate>${escape(item.displayName)}</span>`:uiCopy("ui.waiting-for-slack-name")}</strong></p>
     <small>${item.workspaceName?`<span data-no-translate>${escape(item.workspaceName)}</span>`:uiCopy("ui.waiting-for-workspace-name")} · <code>${escape(item.slackId)}</code></small></div>
     <div class="actions">${action(uiCopy("ui.link-identity"),'identity-new',item.slackId)}</div></div>`).join('');
-  return hero(uiCopy("ui.people-identities"),uiCopy("ui.link-multiple-github-ids-slack-ids-and-slack-names"),action(uiCopy("ui.add-mapping"),'identity-edit','','primary')) +
+  const controls=`<div class="actions">${unlinked.length?action(uiCopy("ui.refresh-slack-identities"),'identity-refresh'):''}
+    ${action(uiCopy("ui.add-mapping"),'identity-edit','','primary')}</div>`;
+  return hero(uiCopy("ui.people-identities"),uiCopy("ui.link-multiple-github-ids-slack-ids-and-slack-names"),controls) +
     `<section class="panel"><div class="panel-heading"><h2>${uiCopy("ui.github-slack-mapping")}</h2></div>${entries || `<p class="empty">${uiCopy("ui.incoming-slack-events-are-matched-automatically-when-possible-you")}</p>`}</section>` + (pending?`<section class="panel"><div class="panel-heading"><h2>${uiCopy("ui.slack-contacts-without-a-github-link")}</h2></div>${pending}</section>`:'');
 }
 function slackIdentityProfile(id,known=[]) {
@@ -2684,8 +2686,21 @@ document.addEventListener('click', async event => {
   }
   if (name==='own-detail') { authorDetail(id); return; }
   if (name==='identity-edit') { editIdentity(id); return; }
+  if (name==='identity-refresh') {
+    button.disabled=true;
+    try {
+      const linked=new Set(state.identities.flatMap(row=>row.slack));
+      const ids=state.slackSeen.filter(row=>!linked.has(row.slackId) && !linked.has(row.slackId.split(':').at(-1)))
+        .sort((left,right)=>Number(Boolean(left.displayName))-Number(Boolean(right.displayName))).slice(0,10).map(row=>row.slackId);
+      const result=await request('identity-probe',{ids});
+      await refresh(true);
+      toast(uiCopy("ui.slack-identities-refreshed")+' · '+result.named+'/'+result.total);
+    } catch(error) {toast(error.message);}
+    finally {button.disabled=false;}
+    return;
+  }
   if (name==='identity-new') {
-    try {await request('identity-probe',{id});await refresh(true);} catch {}
+    try {await request('identity-probe',{id});await refresh(true);} catch(error) {toast(error.message);}
     const suggestion=state.identities.find(row=>row.slack.includes(id));
     editIdentity(suggestion?.id || '',id);
     return;

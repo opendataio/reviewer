@@ -66,7 +66,7 @@ export async function readSlackCodexSnapshot(call,{channel,linkId,oldest,latest,
   throw Error('slackCodexChannelIncomplete');
 }
 
-async function runCodex({model,linkId,binary=resolveCodexBinary()},query,processSnapshot) {
+async function withSlackCodex({model,binary=resolveCodexBinary()},work) {
   const directory=await mkdtemp(join(tmpdir(),'reviewer-slack-codex-'));
   const deadline=AbortSignal.timeout(45000);
   const signal=jobSignal()?AbortSignal.any([jobSignal(),deadline]):deadline;
@@ -110,13 +110,7 @@ async function runCodex({model,linkId,binary=resolveCodexBinary()},query,process
     const threadId=session?.thread?.id;
     if (!threadId) throw Error('slackCodexFailed');
     const call=(tool,args)=>rpc('mcpServer/tool/call',{threadId,server:'codex_apps',tool,arguments:args});
-    const snapshot=await readSlackCodexSnapshot(call,{...query,linkId});
-    return await processSnapshot(snapshot,async(channel_id,message_ts,emoji)=>{
-      const result=await call(addReaction,{link_id:linkId,channel_id,message_ts,emoji});
-      const data=toolResult(result);
-      if (!result || result.isError || data?.ok===false || data?.success===false || data?.error)
-        throw Error('slackReactionFailed');
-    });
+    return await work(call);
   } catch(error) {
     if (deadline.aborted) throw Error('slackCodexTimedOut');
     if (error?.message==='slackCodexChannelIncomplete') throw error;
@@ -127,6 +121,39 @@ async function runCodex({model,linkId,binary=resolveCodexBinary()},query,process
     child?.kill();
     await rm(directory,{recursive:true,force:true});
   }
+}
+
+async function runCodex(config,query,processSnapshot) {
+  const {linkId}=config;
+  return withSlackCodex(config,async call=>{
+    const snapshot=await readSlackCodexSnapshot(call,{...query,linkId});
+    return await processSnapshot(snapshot,async(channel_id,message_ts,emoji)=>{
+      const result=await call(addReaction,{link_id:linkId,channel_id,message_ts,emoji});
+      const data=toolResult(result);
+      if (!result || result.isError || data?.ok===false || data?.success===false || data?.error)
+        throw Error('slackReactionFailed');
+    });
+  });
+}
+
+export function parseSlackCodexProfile(result) {
+  const first=toolResult(result)?.result?.split?.('\n')[0]?.trim();
+  const match=first?.match(/^([^@<>:\n]{1,120}?)(?: \(([^<>\n]{1,120})\))?$/);
+  return match?{handle:match[1],displayName:match[2] || match[1]}:null;
+}
+
+export function readSlackCodexProfiles(config,members) {
+  return withSlackCodex(config,async call=>{
+    const profiles=[];
+    for (const member of members) {
+      if (!/^[UW][A-Z0-9]{3,}$/.test(member)) continue;
+      const profile=parseSlackCodexProfile(await call('slack.slack_read_user_profile',{
+        link_id:config.linkId,user_id:member,response_format:'concise',
+      }));
+      if (profile) profiles.push({member,...profile});
+    }
+    return profiles;
+  });
 }
 
 export function slackCodexIntake({account,config,reviewDay,receiveMentions,receiveReviewDay,readOutbox=()=>[],receiveReceipt=()=>{},verifyApproval,readCheckpoint=()=>null,writeCheckpoint=()=>{},run=runCodex,clock=Date.now}) {
