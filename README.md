@@ -41,7 +41,7 @@ The UI calls the execution role **Worker**; its environment value is `REVIEWER_M
 
 **The administrator does not execute GitHub or model work.** Supported execution requests are written to MongoDB; the worker claims them and writes back results. No direct administrator-to-worker HTTP connection, SSH access, or shared filesystem is needed. Each host only needs access to the same database, plus the worker's external service access.
 
-“Only reads and writes the database” describes its **execution boundary**, not a diskless deployment. The hosted administrator also serves static assets, authenticates browsers, and stores its own secret/configuration files. Instance cleanup writes directly to MongoDB without waiting for the worker and accepts up to 200 offline instances per request. Configuration export/preview is handled in the administrator; browser preferences and login/connection actions are not worker commands. Unsupported execution actions are rejected rather than run locally.
+“Only reads and writes the database” describes its **execution boundary**, not a diskless deployment. The hosted administrator also serves static assets, authenticates browsers, and stores its own secret/configuration files. Instance cleanup works while the worker is offline and accepts up to 200 offline instance records per request. Before deleting each record, the administrator rechecks its heartbeat in MongoDB. Cleanup only removes records and leaves services running. Configuration export/preview is handled in the administrator; browser preferences and login/connection actions are not worker commands. Unsupported execution actions are rejected rather than run locally.
 
 ### How commands travel
 
