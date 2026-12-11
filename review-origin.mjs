@@ -10,10 +10,10 @@ export function automatedReviewIds(reviews,login) {
   return new Set(reviews.filter(review=>sameAccount(review,login) && marked(review.body)).map(review=>String(review.id)));
 }
 
-export function approvalAfterRequest(reviews,login,requestAt) {
+export function hasStandingApproval(reviews,login) {
   const decisive=reviews.findLast(review=>sameAccount(review,login) &&
     ['APPROVED','CHANGES_REQUESTED','DISMISSED'].includes(review.state));
-  return decisive?.state==='APPROVED' && Date.parse(decisive.submitted_at)>=Date.parse(requestAt);
+  return decisive?.state==='APPROVED';
 }
 
 export function dismissedApprovalIds(reviews,login,knownApprovalUrls = new Set()) {

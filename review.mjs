@@ -9,7 +9,7 @@ import { noteReview } from './review-history.mjs';
 import { checksFor, requiredFailures, requiredCheckState, nextApproval } from './approval.mjs';
 import { reviewRequiredFailures } from './author.mjs';
 import { ciPlan, fullLabelFor } from './author-policy.mjs';
-import { approvalAfterRequest, automatedReviewIds, dismissedApprovalIds, publicReviewText, reviewMarkers, reviewOrigin } from './review-origin.mjs';
+import { hasStandingApproval, automatedReviewIds, dismissedApprovalIds, publicReviewText, reviewMarkers, reviewOrigin } from './review-origin.mjs';
 import { approveWaitingWorkflows } from './review-workflows.mjs';
 import { model, reviewModelInfo } from './model.mjs';
 import { autoReviewRequested, newestTrigger, reviewRequest, trackingTrigger, manualPriority, manualQuotaRequired, holdOverQuotaMention, directGitHubMention, githubMentionScope,
@@ -1181,9 +1181,9 @@ async function publishTurn(key, version, edited, autoSince) {
       if (hasMergeConflict(latest)) throw Error('PR 存在合并冲突，暂不批准');
       reviewReceipt=approvalOnHead(latestReviews);
       for (const id of automatedReviewIds(latestReviews,user.login)) reviewIds.add(id);
-      if (!reviewReceipt && autoSince && approvalAfterRequest(latestReviews,user.login,newestTrigger(pr)?.at)) {
-        put('draft',key,{...draft,state:'draft',autoBlocked:true});
-        log('该审查请求已批准过，新提交的批准建议保留为草稿',key);
+      if (!reviewReceipt && autoSince && hasStandingApproval(latestReviews,user.login)) {
+        put('draft',key,{...draft,state:'draft',autoBlocked:true,autoError:null});
+        log('已有有效批准，新提交的批准建议保留为草稿',key);
         return;
       }
     }
