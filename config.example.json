@@ -8,6 +8,7 @@
     },
     "groupMentionReviewDays": 7,
     "authorLinuxHosts": [],
+    "authorWorkspaceRetention": {"maxAgeHours": 48, "maxEntries": 24, "maxMiB": 8192},
     "reviewDay": {
       "days": 14,
       "lineLimit": 100,

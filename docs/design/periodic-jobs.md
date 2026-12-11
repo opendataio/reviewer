@@ -13,7 +13,7 @@ In **Activity → Periodic jobs**, each registered job shows its effective check
 | 10 seconds | Local SQLite AI task queue |
 | 1 minute | Author maintenance, CI failure scan |
 | 2 minutes | Version check, connection verification, GitHub identity verification, self-improvement scheduler, review queue sync |
-| 15 minutes | Review Day report scheduler |
+| 15 minutes | Review Day report scheduler, author workspace cleanup |
 
 Opening or reloading Connections & settings also requests a connection and GitHub identity check. Author maintenance follows feedback, conflicts and CI on your own PRs. Slack and GitHub identity mapping is maintained separately. Pending mappings prefill the available candidate login and known Slack profile names for confirmation. The version handoff checks for an idle service independently of the GitHub version check. After release validation, the handoff cancels the current Review Day refresh and preserves the saved board. The replacement worker starts a fresh sync when tracking and the Review Day window are active. Reviews, publication and other protected work drain before restart. The Review Day report scheduler checks the saved window on Worker startup and at the configured interval. A window saved with automatic reporting enabled before its end remains eligible for catch-up after a prolonged outage. Saving a past window does not authorize automatic publication. A manual request can publish it. The report uses the original window as its data cutoff. Its persisted job and destination-page receipt prevent repeated publication. Final reports are unique per duty date and reviewer on the destination page, including historical reports whose recorded end times differ. A backfill is inserted by duty date.
 

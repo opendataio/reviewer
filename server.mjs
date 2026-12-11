@@ -17,7 +17,7 @@ import { status, poll, nextReview, startPausedManualReview, nextReviewMaintenanc
 import { actorIgnored, cleanVipNames, saveIdentity, removeIdentity, recentSlackProfiles, refreshSlackProfiles, observedSlackProfile, identifySlack } from './identity.mjs';
 import { checkedProject, projectAllowed, validRepo } from './projects.mjs';
 import { authorFollowupPolicy, checkedAuthorFollowup } from './repository-policy.mjs';
-import { authorStatus, authorAttention, authorFetchRetry, authorPatchStatus, authorPublishRetry, authorValidationStatus, sweepCILogs, pollAuthor, nextAuthor, pauseOwn, applyLabels, runAuthor } from './author.mjs';
+import { authorStatus, authorAttention, authorFetchRetry, authorPatchStatus, authorPublishRetry, authorValidationStatus, sweepCILogs, sweepAuthorWorkspaces, pollAuthor, nextAuthor, pauseOwn, applyLabels, runAuthor } from './author.mjs';
 import { activityFloor, newestTrigger, trackingTrigger, quota, inRange, maintainable, reviewQueue, setReviewMode } from './review.mjs';
 import { backfillReviewHistory, reviewedRows, changeReviewHistory } from './review-history.mjs';
 import { checkRate, viewer } from './github.mjs';
@@ -68,7 +68,7 @@ let adminBusy=()=>false,backgroundBusy=0,routeBusy=0,reviewDaySync;
 const historyInterval=runtime.intervals.releaseHistory ?? 300000;
 const busy=()=>storageFailure() || activeReviews().length || authorStatus.running ||
   activeCodexChat() || adminBusy() || backgroundBusy || routeBusy || evolutionBusy() ||
-  troubleshootingBusy() || scheduler.snapshot().some(job=>['traffic','retentionSweep'].includes(job.id) && job.status==='running');
+  troubleshootingBusy() || scheduler.snapshot().some(job=>['traffic','retentionSweep','authorWorkspaceSweep'].includes(job.id) && job.status==='running');
 const updater=releaseUpdater({historyInterval,directory:stateDir,version:version?.commit,launch:launchTarget(),
   endpoint,readOnly:Boolean(internalToken),busy:()=>switcher.draining() || busy(),
   cancelRefresh:()=>{
@@ -931,6 +931,10 @@ createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', (
     if(storage==='mongodb') databaseUsage=await mongoControl('storage-sweep',{});
   };
   scheduler.start('retentionSweep',60000,maintainStorage);
+  scheduler.start('authorWorkspaceSweep',15*60000,()=>{
+    if (draining() || storageFailure()) return {status:'skipped',summary:'unavailable'};
+    return sweepAuthorWorkspaces();
+  },{immediate:!process.env.REVIEWER_NO_BACKGROUND});
   if (storage==='sqlite') scheduler.start('localTasks',10000,()=>{
     if (draining()) return {status:'skipped',summary:'unavailable'};
     return nextLocalChat();

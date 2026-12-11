@@ -1,7 +1,7 @@
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import { strict as assert } from 'node:assert';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createServer } from 'node:net';
@@ -1216,6 +1216,21 @@ try {
   assert.ok(Array.isArray(result.own));
   const post=(action,data)=>fetch(base+'/api/'+action,{method:'POST',
     headers:{'content-type':'application/json','x-reviewer-token':result.nonce},body:JSON.stringify(data)});
+  const expiredAuthorJob=join(temporary,'author-jobs','pr-123-dead01');
+  await mkdir(expiredAuthorJob,{recursive:true});
+  const expiredAt=new Date(Date.now()-72*3600000);
+  await utimes(expiredAuthorJob,expiredAt,expiredAt);
+  assert.deepEqual(await post('periodic-job-run',{id:'authorWorkspaceSweep',role:'reviewer'}).then(r=>r.json()),{status:'started'});
+  let authorSweep;
+  for (let attempt=0;attempt<25;attempt++) {
+    const snapshot=await fetch(base+'/api/state').then(response=>response.json());
+    authorSweep=snapshot.periodicJobs.local.find(job=>job.id==='authorWorkspaceSweep');
+    if (authorSweep?.status==='done') break;
+    await sleep(100);
+  }
+  assert.equal(authorSweep?.count,1);
+  await assert.rejects(stat(expiredAuthorJob),{code:'ENOENT'});
+  checks.push('worker cleanup reclaims expired author checkouts through the periodic job API');
   assert.equal(result.config.authorAutoPushLimit,10);
   assert.equal(result.config.reviewDiffMaxKiB,320);
   assert.equal((await post('settings',{reviewDiffMaxKiB:15})).status,400);

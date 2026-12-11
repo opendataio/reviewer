@@ -1,5 +1,6 @@
 import {ciLogCache} from './ci-log-cache.mjs';
 import {seedAuthorGitObjects} from './author-git-cache.mjs';
+import {authorWorkspaceRetention,checkedAuthorWorkspaceRetention,retainedAuthorWorkspaces} from './author-workspace-retention.mjs';
 import {currentCheckRuns,selectedFailures} from './pr-ci-policy.mjs';
 import {captureTrouble} from './evolution.mjs';
 import {prepareLMCacheTests,missingNativeTestEnvironment} from './lmcache-test-environment.mjs';
@@ -58,6 +59,19 @@ const owned = (current,snapshot) => current.state === 'open' && same(current.use
 let scanning = null;
 const jobs = new Set();
 export const authorStatus = { lastPoll:get('config','authorPoll')?.at || '', error:'', running:'' };
+const authorJobsRoot=join(stateDir,'author-jobs');
+let sharedWorkspaceUsers=0;
+const authorWorkspaces=authorWorkspaceRetention(authorJobsRoot,checkedAuthorWorkspaceRetention(runtime.authorWorkspaceRetention),{
+  busy:()=>Boolean(authorStatus.running || sharedWorkspaceUsers),
+  protectedPaths:()=>retainedAuthorWorkspaces(list('own')),
+});
+export const sweepAuthorWorkspaces=authorWorkspaces.sweep;
+
+async function newAuthorWorkspace(prefix) {
+  authorWorkspaces.assertCapacity();
+  await mkdir(authorJobsRoot,{recursive:true,mode:0o700});
+  return mkdtemp(join(authorJobsRoot,prefix));
+}
 
 const queryThreads = `query($owner:String!,$name:String!,$number:Int!,$cursor:String){
   repository(owner:$owner,name:$name){pullRequest(number:$number){
@@ -1052,14 +1066,13 @@ async function openSharedCIFix(pr, logs, {authorized=()=>automaticAuthor(pr),ver
     put('ownCIFix',key,{base:pr.baseSha,state:value,at:time(),...details});
     finding.fixState=value;
   };
+  sharedWorkspaceUsers++;
   try {
     const current=await pull(pr.repo,pr.number);
     if (!authorized() || !verify(current)) return;
-    const roots=join(stateDir,'author-jobs');
-    await mkdir(roots,{recursive:true,mode:0o700});
-    const directory=await mkdtemp(join(roots,'shared-ci-'+suffix+'-'));
+    const directory=await newAuthorWorkspace('shared-ci-'+suffix+'-');
     await git(directory,['init','--quiet']);
-    await seedAuthorCheckout(pr,directory,roots);
+    await seedAuthorCheckout(pr,directory,authorJobsRoot);
     await fetchAuthorBranch(directory,pr.repo,pr.baseRef);
     if (await git(directory,['rev-parse','FETCH_HEAD'])!==pr.baseSha) throw updatedBase();
     await git(directory,['checkout','--quiet','--detach',pr.baseSha]);
@@ -1109,6 +1122,8 @@ async function openSharedCIFix(pr, logs, {authorized=()=>automaticAuthor(pr),ver
   } catch(error) {
     if (!error.retryable && finding.fixState!=='publishUnconfirmed') state('noSafeFix');
     log('公共 CI 修复暂未发布 · '+readableNote(error.message),pr.id);
+  } finally {
+    sharedWorkspaceUsers--;
   }
 }
 
@@ -1156,12 +1171,10 @@ async function prepare(pr, options) {
       ![pr.repo,pr.headRepo].every(safeRepo) || ![pr.baseRef,pr.headRef].every(safeRef)) {
     throw Error('仅能在属于当前 GitHub 账号的可写 fork 分支上操作');
   }
-  const roots=join(stateDir,'author-jobs');
-  await mkdir(roots,{recursive:true,mode:0o700});
-  const directory=await mkdtemp(join(roots,'pr-'+pr.number+'-'));
+  const directory=await newAuthorWorkspace('pr-'+pr.number+'-');
   set(pr.id,{workspace:directory});
   await git(directory,['init','--quiet']);
-  await seedAuthorCheckout(pr,directory,roots);
+  await seedAuthorCheckout(pr,directory,authorJobsRoot);
   await fetchAuthorBranch(directory,pr.repo,pr.baseRef);
   const base=await git(directory,['rev-parse','FETCH_HEAD']);
   if (base!==pr.baseSha) throw updatedBase();
