@@ -433,6 +433,15 @@ function reviewRunDetails({head,reviewModel}) {
   const name=state.codexModels.find(item=>item.id===reviewModel?.id)?.name || reviewModel?.id;
   return `<div class="pr-meta">${[head?.slice(0,8),name,reviewModel?.effort].filter(Boolean).map(escape).join(' · ')}</div>`;
 }
+function reviewSessionDetails(session) {
+  if (!session?.id) return '';
+  const sources=session.sources.map(({path,revision,status})=>
+    '<li><code>'+escape(path)+'</code> · '+uiCopy('ui.review-session-'+revision)+' · '+uiCopy('ui.review-session-'+status)+'</li>').join('');
+  return `<details><summary>${uiCopy('ui.review-session')}</summary>
+    <p><code>${escape(session.id)}</code></p>
+    ${session.incomplete?`<p class="notice">${uiCopy('ui.review-session-incomplete')}</p>`:''}
+    ${sources?`<ul>${sources}</ul>`:''}</details>`;
+}
 function requestSources(id) {
   const pr=trackedPRs.get(id);
   const events=[...(pr?.triggers || [])].reverse();
@@ -493,7 +502,7 @@ function reviewHistory() {
         ${item.sentAt?action(uiCopy("ui.view-reviewer-comments"),'reviewer-comments',item.id,'ghost'):''}
         ${item.sentAt && link?`<a href="${link}" target="_blank" rel="noreferrer">${uiCopy("ui.open-github")}</a>`:''}
         ${item.resolvedThreads?.length && item.result!=='resolved'?`<span class="chip quiet">${uiCopy("ui.review-threads-resolved")}</span>`:''}</div></td>
-      <td>${when(item.reviewedAt || item.sentAt)}${reviewRunDetails(item)}</td>
+      <td>${when(item.reviewedAt || item.sentAt)}${reviewRunDetails(item)}${reviewSessionDetails(item.reviewSession)}</td>
       <td><div class="row-actions history-actions">${item.removed?action(uiCopy("ui.restore"),'history-restore',item.id):
         (['author','quiet','reviewer','queued','approved','ready','approvalDismissed'].includes(item.phase)?action(uiCopy("ui.review-again-now"),'generate-urgent',item.id,'ghost'):'')+
         (sorted?'':action(uiCopy("ui.move-up"),'history-up',item.id,'ghost')+action(uiCopy("ui.move-down"),'history-down',item.id,'ghost'))+action(uiCopy("ui.remove"),'history-remove',item.id,'ghost danger')}</div></td>
@@ -2335,6 +2344,7 @@ function detail(key) {
   const threadRows=items=>items.map(item=>`<li>${github(item.url)?`<a href="${github(item.url)}" target="_blank" rel="noreferrer">${escape(item.path)} ↗</a>`:escape(item.path)} <span data-no-translate>${escape(item.reason)}</span></li>`).join('');
   const form = draft ? `<form class="form" data-form="draft" data-id="${escape(key)}" data-version="${escape(draft.version)}">
     <div><span class="description">${uiCopy("ui.last-reviewed")}</span> · ${when(draft.at)}${reviewRunDetails(draft)}</div>
+    ${reviewSessionDetails(draft.reviewSession)}
     ${draft.limited?`<p class="notice">${uiCopy("ui.some-files-or-diffs-were-truncated-comments-cover-the")}</p>`:''}
     ${stale?`<p class="notice">${uiCopy("ui.this-draft-is-for-an-older-commit-or-request")}</p>`:''}
     ${uncertain?`<p class="notice">${uiCopy("ui.the-last-publish-could-not-be-confirmed-continuing-checks")}</p>`:''}
@@ -2343,7 +2353,7 @@ function detail(key) {
     ${draft.resolvedThreads?.length?`<div><span class="description">${uiCopy("ui.review-threads-resolved")}</span><ul>${threadRows(draft.resolvedThreads)}</ul></div>`:''}
     ${(writable || uncertain) && draft.resolutions?.length?`<div><span class="description">${uiCopy("ui.suggested-thread-resolutions")}</span><ul>${threadRows(draft.resolutions.filter(item=>!draft.resolvedThreads?.some(done=>done.id===item.id)))}</ul></div>`:''}
     ${draft.approve?`<p class="description">${draft.state==='approved'?(draft.approvalOrigin==='account-unmarked'?uiCopy("ui.verified-existing-account-approval"):uiCopy("ui.approved-on-github")):uiCopy("ui.approval-recommended")}</p>`:
-      draft.state==='quiet'?`<p class="description">${uiCopy("ui.reviewed-no-feedback-to-post")}</p>`:resolveOnly?'':`<label>${draft.replyTo ? uiCopy("ui.inline-reply") : uiCopy("ui.summary")}<textarea name="summary" ${writable?'':'readonly'}>${escape(draftText.summary)}</textarea></label>`}
+      draft.state==='quiet'?(draft.reviewSession?.incomplete?'':`<p class="description">${uiCopy("ui.reviewed-no-feedback-to-post")}</p>`):resolveOnly?'':`<label>${draft.replyTo ? uiCopy("ui.inline-reply") : uiCopy("ui.summary")}<textarea name="summary" ${writable?'':'readonly'}>${escape(draftText.summary)}</textarea></label>`}
     ${draft.comments.map((comment,i)=>`<label>${escape(comment.path)} · ${comment.line}<textarea name="comment${i}" ${writable?'':'readonly'}>${escape(draft.saved ? draft.saved.comments.find(x=>x.path===comment.path&&x.line===comment.line)?.body || '' : comment.body)}</textarea></label>`).join('')}
     <label>${uiCopy("ui.feedback-for-the-reviewer")} <small>${uiCopy("ui.for-example-ask-why-before-suggesting-a-change")}</small><textarea name="note" placeholder="${uiCopy("ui.what-sounds-like-you-what-would-you-change")}"></textarea></label>
     <div class="actions">${writable ? (draft.approve ? `<button name="submit" value="publish" class="button primary">${uiCopy("ui.approve-on-github")}</button>` :

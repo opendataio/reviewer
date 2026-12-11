@@ -9,7 +9,7 @@ export function noteReview(pr, draft) {
   const published=draft.state==='sent' && (!previous.sentAt || draft.sentAt>=previous.sentAt);
   put('reviewHistory',pr.id,{...previous,id:pr.id,repo:pr.repo,number:pr.number,
     title:pr.title,url:pr.url,
-    ...(newest?{reviewedAt:started,result:draft.state,head:draft.head,changedLines:pr.changedLines,reviewModel:draft.reviewModel,
+    ...(newest?{reviewedAt:started,result:draft.state,head:draft.head,changedLines:pr.changedLines,reviewModel:draft.reviewModel,reviewSession:draft.reviewSession,
       reason:draft.reason,approvalUrl:draft.approvalUrl,approvalOrigin:draft.approvalOrigin,resolvedThreads:draft.resolvedThreads}:{}),
     ...(published?{sentAt:draft.sentAt,commentUrl:draft.commentUrl || (previous.sentAt===draft.sentAt?previous.commentUrl:null)}:{}),
   });

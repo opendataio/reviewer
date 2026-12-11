@@ -8,8 +8,8 @@ import {promisify} from 'node:util';
 import {canResumeCI,waitingForCI} from '../ci-review.mjs';
 const run=promisify(execFile);
 const root=new URL('../',import.meta.url);
-const pr={head:'head',phase:'author'};
-const draft={head:'head',state:'sent',approve:false,comments:[],reason:'The k3 test is pending.'};
+const pr={head:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',phase:'author'};
+const draft={head:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',state:'sent',approve:false,comments:[],reason:'The k3 test is pending.'};
 test('legacy and new CI waits resume only for the same eligible head with passing required checks',()=>{
   assert.equal(waitingForCI(draft),true);
   assert.equal(canResumeCI(pr,draft,{state:'ready'}),true);
@@ -36,28 +36,37 @@ test('CI recovery bypasses unchanged conversation and exhausted quota, persists 
     await writeFile(join(state,'checks.json'),JSON.stringify([{name:'required',bucket:'pending',state:'PENDING'}]));
     await writeFile(join(state,'gh'),`#!${process.execPath}
 const fs=require('node:fs'),args=process.argv.slice(2);
-if(args[0]==='pr' && args[1]==='view') console.log(JSON.stringify({headRefOid:'head',statusCheckRollup:[]}));
+if(args[0]==='pr' && args[1]==='view') console.log(JSON.stringify({headRefOid:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',statusCheckRollup:[]}));
 else if(args[0]==='pr' && args[1]==='checks') console.log(fs.readFileSync(${JSON.stringify(join(state,'checks.json'))},'utf8'));
+else if(args.includes('graphql')) {
+ const {query}=JSON.parse(fs.readFileSync(0,'utf8'));
+ const blob=fs.existsSync(process.env.REVIEWER_STATE+'/missing-source')?null:query.includes('byteSize')?{byteSize:10,isBinary:false,isTruncated:false}:{text:'newCode();'};
+ console.log(JSON.stringify({data:{repository:{f0:blob}}}));
+}
 else if(args.includes('user')) console.log(JSON.stringify({login:'reviewer'}));
-else if(args.includes('repos/example/project/pulls/42')) console.log(JSON.stringify({state:'open',draft:false,head:{sha:'head'},
-  user:{login:'author'},base:{ref:'main'},changed_files:1,additions:750,deletions:0,labels:[]}));
+else if(args.includes('repos/example/project/pulls/42')) console.log(JSON.stringify({state:'open',draft:false,head:{sha:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'},
+  user:{login:'author'},base:{ref:'main',sha:'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'},changed_files:1,additions:750,deletions:0,labels:[]}));
 else if(args.includes('repos/example/project/pulls/42/files?per_page=100')) console.log(JSON.stringify([[{filename:'change.js',patch:'@@ -0,0 +1 @@\\n+newCode();'}]]));
 else if(args.includes('repos/example/project/pulls/42/reviews?per_page=100') && fs.existsSync(process.env.REVIEWER_STATE+'/late-approval')) {
  const count=fs.readFileSync(process.env.REVIEWER_STATE+'/late-approval','utf8');
  fs.writeFileSync(process.env.REVIEWER_STATE+'/late-approval','1');
- console.log(JSON.stringify([count?[{id:2,state:'APPROVED',commit_id:'head',user:{login:'reviewer'},html_url:'https://github.com/example/project/pull/42#pullrequestreview-2'}]:[]]));
+ console.log(JSON.stringify([count?[{id:2,state:'APPROVED',commit_id:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',user:{login:'reviewer'},html_url:'https://github.com/example/project/pull/42#pullrequestreview-2'}]:[]]));
 }
 else if(args.includes('--paginate')) console.log('[[]]');
 else if(args.includes('repos/example/project/pulls/42/reviews')) {
  const payload=JSON.parse(fs.readFileSync(0,'utf8'));
  fs.appendFileSync(${JSON.stringify(join(state,'writes'))},'review\\n');
  fs.writeFileSync(${JSON.stringify(join(state,'approval.json'))},JSON.stringify(payload));
- console.log(JSON.stringify({state:'APPROVED',commit_id:'head',html_url:'https://github.com/example/project/pull/42#pullrequestreview-1'}));
+ console.log(JSON.stringify({state:'APPROVED',commit_id:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',html_url:'https://github.com/example/project/pull/42#pullrequestreview-1'}));
 } else console.log('{}');
 `,{mode:0o700});
     await writeFile(join(state,'codex'),`#!${process.execPath}
 process.stdin.resume();
 process.stdin.on('end',()=>{
+  if (process.argv.some(arg=>arg.endsWith('/review-source.json'))) {
+    console.log(JSON.stringify({requests:[{path:'change.js',revision:'head'}]}));
+    return;
+  }
   const approve=require('node:fs').existsSync(__dirname+'/model-approval');
   console.log(JSON.stringify(approve?{decision:'approve',reason:'The code is sound.',summary:'',comments:[]}:
     {decision:'hold',reason:'Check this path.',summary:'Could you cover the empty input case?',comments:[]}));
@@ -71,9 +80,9 @@ process.stdin.on('end',()=>{
       import {quota,quotaExempt,outsideReviewScope} from './review-policy.mjs';
       status.login='reviewer';
       const id='example/project#42';
-      const pr={id,repo:'example/project',number:42,head:'head',phase:'author',githubState:'open',author:'author',
+      const pr={id,repo:'example/project',number:42,head:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',phase:'author',githubState:'open',author:'author',
         intake:{kind:'manual'},triggers:[{id:'request',kind:'manual'}]};
-      const draft={id,version:'wait',trigger:'request',head:'head',state:'sent',approve:false,comments:[],reason:'The k3 test is pending.'};
+      const draft={id,version:'wait',trigger:'request',head:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',state:'sent',approve:false,comments:[],reason:'The k3 test is pending.'};
       put('pr',id,pr);put('draft',id,draft);
       put('reviewDay',quota().day,{day:quota().day,prs:['other']});
       assert.equal(await resumeCIReview(pr,pr),false);
@@ -135,7 +144,7 @@ process.stdin.on('end',()=>{
       put('draft',id,{...draft,trigger:'manual-now'});
       assert.equal(outsideReviewScope(automatic),true);
       const selected={...automatic,urgentReview:true,
-        triggers:[{id:'manual-now',kind:'manual',urgent:true,head:'head'}]};
+        triggers:[{id:'manual-now',kind:'manual',urgent:true,head:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}]};
       const other='example/project#43';
       put('pr',id,selected);put('pr',other,{...selected,id:other,number:43});
       put('config','trackingPaused',{paused:true});
@@ -159,6 +168,15 @@ process.stdin.on('end',()=>{
       assert.equal(get('draft',id).state,'draft',status.modelError);
       assert.equal(get('draft',id).approve,true);
       assert.equal(get('draft',id).ciWait,false);
+      assert.equal(readFileSync(process.env.REVIEWER_STATE+'/writes','utf8').trim(),'review');
+      writeFileSync(process.env.REVIEWER_STATE+'/missing-source','');
+      put('pr',id,selected);
+      startPausedManualReview(id);
+      for(let n=0;activeReviews().length && n<100;n++) await new Promise(resolve=>setTimeout(resolve,25));
+      const held=get('draft',id);
+      assert.equal(held.reviewSession.incomplete,true);
+      assert.equal(held.state,'quiet');
+      assert.equal(held.approve,false);
       assert.equal(readFileSync(process.env.REVIEWER_STATE+'/writes','utf8').trim(),'review');
       process.exit(0);
     `],{cwd:root,env:{...process.env,REVIEWER_STATE:state,REVIEWER_CONFIG:join(state,'config.json'),

@@ -483,10 +483,14 @@ lines.on('line',line=>{
   await sortByTitle();
   assert.equal(await sortDirection(),'ascending');
   await until(()=>readQueue().then(state=>state.config.preferences.tableSorts?.approvals?.key==='pr'));
-  put('reviewHistory',readyId,{id:readyId,repo,number:21,title:'Ready review',reviewedAt:at,result:'sent',sentAt:at});
+  put('reviewHistory',readyId,{id:readyId,repo,number:21,title:'Ready review',reviewedAt:at,result:'sent',sentAt:at,
+    reviewSession:{id:'review-session-fixture',incomplete:true,sources:[{path:'src/worker.js',revision:'head',status:'read'}]}});
   await evaluate("fixtureRefresh()");
   await evaluate("document.querySelector('nav [data-action=show-reviewed]').click()");
   assert.ok((await queueSizes()).includes('Changed lines 0'));
+  const sessionDetails=await evaluate("Array.from(document.querySelectorAll('tbody details')).find(item=>item.querySelector('summary')?.textContent==='Review session')?.textContent");
+  assert.match(sessionDetails,/review-session-fixture/);
+  assert.match(sessionDetails,/src\/worker\.js/);
   await sortByTitle();
   assert.equal(await sortDirection(),'ascending');
   await evaluate("document.querySelector('[data-action=table-sort-reset][data-id=reviewed]').click()");

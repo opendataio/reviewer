@@ -12,6 +12,7 @@ import { ciPlan, fullLabelFor } from './author-policy.mjs';
 import { hasStandingApproval, automatedReviewIds, dismissedApprovalIds, publicReviewText, reviewMarkers, reviewOrigin } from './review-origin.mjs';
 import { approveWaitingWorkflows } from './review-workflows.mjs';
 import { model, reviewModelInfo } from './model.mjs';
+import { githubReviewSources, runReviewSession } from './review-session.mjs';
 import { autoReviewRequested, newestTrigger, reviewRequest, trackingTrigger, manualPriority, manualQuotaRequired, holdOverQuotaMention, directGitHubMention, githubMentionScope,
   compareReviewPriority, reviewPriority, claim, quota, quotaExempt, quotaPartition, changedLines, outsideReviewScope, bypassReviewSize, reviewSizeAdmitted, reviewScopeLines, vipRequest, focusedChange, reviewScopedDiff,
   handledAuthorReply, otherReviewHold } from './review-policy.mjs';
@@ -828,16 +829,22 @@ async function generate(pr,epoch,manualWhilePaused=false) {
   context.requiredFailures=required;
   if (!currentJob()) return;
   const fallback={summary:'',comments:[],decision:'hold',reason:'CI or merge blockers are still open.'};
-  const output=await model(opts,'review',instructions,context).catch(error=>{ if (blocker) return fallback; throw error; });
+  const review=await runReviewSession({
+    call:(kind,prompt,data)=>model(opts,kind,prompt,data),
+    readSources:(files,budget)=>githubReviewSources(gh,pr.repo,{base:head.base.sha,head:pr.head},files,budget),
+    context,instructions,sourceBudget:opts.reviewDiffMaxKiB*1024,
+  });
+  if (!currentJob()) return;
+  const output=await review.assess().catch(error=>{ if (blocker) return fallback; throw error; });
   if (!currentJob()) return;
   let clean;
   let assessment=output;
   try { clean=validate(output,allowedLines); }
   catch (error) {
-    const corrected=await model(opts,'review',instructions+
-      '\nFix the previous output to pass validation. Use only plain English. Start with the finding or question. Do not address the dashboard user. Use exact diff line numbers.',{
-      ...context,previousOutput:output,validationError:error.message,
-    }).catch(cause=>{ if (blocker) return fallback; throw cause; });
+    const corrected=await review.assess(
+      '\nFix the previous output to pass validation. Use only plain English. Start with the finding or question. Do not address the dashboard user. Use exact diff line numbers.',
+      {previousOutput:output,validationError:error.message},
+    ).catch(cause=>{ if (blocker) return fallback; throw cause; });
     try { clean=validate(corrected,allowedLines); assessment=corrected; }
     catch (cause) { if (!blocker) throw cause; clean=validate(fallback,allowedLines); assessment=fallback; }
   }
@@ -845,7 +852,7 @@ async function generate(pr,epoch,manualWhilePaused=false) {
   if (!ready) return;
   const hasFeedback=Boolean(clean.comments.length || clean.summary);
   const reason=acceptedText(assessment.reason) ? assessment.reason.trim() : '';
-  const approvable=assessment.decision==='approve' && Boolean(reason) && !limited && patches.length>0 && !hasFeedback &&
+  const approvable=!review.session.incomplete && assessment.decision==='approve' && Boolean(reason) && !limited && patches.length>0 && !hasFeedback &&
     !assessment.summary.trim() && assessment.comments.length===0;
   const approve=approvable && !mergeConflict && approvalCIState(requiredState)!=='blocked';
   // Keep CI-only holds internal. A valid approval can proceed while checks run.
@@ -856,7 +863,7 @@ async function generate(pr,epoch,manualWhilePaused=false) {
     mergeConflict,failedRequired:required,at:time(),
     ciValidation:files.length===head.changed_files ? ciPlan({...pr,baseRef:head.base.ref},
       files.flatMap(file=>[file.filename,file.previous_filename].filter(Boolean)),head.labels?.map(label=>label.name) || []) : null,
-    reviewModel: reviewModelInfo(opts) };
+    reviewModel: reviewModelInfo(opts), reviewSession:review.session };
   put('draft', pr.id, draft);
   noteReview(ready,draft);
   put('pr', pr.id, { ...ready, phase: draft.state === 'draft' ? 'ready' : 'quiet',

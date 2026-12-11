@@ -1,0 +1,19 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["requests"],
+  "properties": {
+    "requests": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["revision", "path"],
+        "properties": {
+          "revision": {"type": "string", "enum": ["base", "head"]},
+          "path": {"type": "string"}
+        }
+      }
+    }
+  }
+}

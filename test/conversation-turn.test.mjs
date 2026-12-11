@@ -72,3 +72,52 @@ test('review and CI publication share a per-PR turn lock and release it on failu
   await assert.rejects(first,/failure/);await second;
   assert.deepEqual(order,['review','other','ci']);
 });
+
+test('Reviewer sessions read a changed file and its caller before requesting a verdict',async()=>{
+  const {runReviewSession}=await import('../review-session.mjs');
+  const turns=[];
+  const evidence=new Map([
+    ['head:worker.py','def run(): bind_device()'],
+    ['base:caller.py','worker.run()'],
+  ]);
+  const {session,assess}=await runReviewSession({
+    context:{pull:{head:'fixed-head'},patches:[{filename:'worker.py'}]},instructions:'Review the PR.',
+    call:async(kind,_prompt,data)=>{
+      turns.push(kind);
+      if (turns.length===1) return {requests:[{path:'worker.py',revision:'head'}]};
+      assert.equal(data.sources[0].text,evidence.get('head:worker.py'));
+      if (turns.length===2) return {requests:[{path:'caller.py',revision:'base'}]};
+      assert.equal(data.sources[1].text,evidence.get('base:caller.py'));
+      return {decision:'hold'};
+    },
+    readSources:async files=>new Map(files.map(({key})=>[key,evidence.get(key)])),
+  });
+  assert.deepEqual(await assess(),{decision:'hold'});
+  assert.deepEqual(turns,['review-source','review-source','review']);
+  assert.equal(session.incomplete,false);
+  assert.deepEqual(session.sources,[
+    {path:'worker.py',revision:'head',status:'read'},
+    {path:'caller.py',revision:'base',status:'read'},
+  ]);
+});
+
+test('Reviewer sessions mark unavailable evidence and exclude paths outside the snapshot',async()=>{
+  const {runReviewSession}=await import('../review-session.mjs');
+  let reads=0;
+  const {session}=await runReviewSession({
+    context:{patches:[]},instructions:'',
+    call:async()=>({requests:[
+      {path:'../outside',revision:'head'},
+      {path:'host.py',revision:'main'},
+      {path:'caller.py',revision:'head'},
+    ]}),
+    readSources:async files=>{
+      reads++;
+      assert.deepEqual(files,[{key:'head:caller.py',path:'caller.py',revision:'head'}]);
+      return new Map();
+    },
+  });
+  assert.equal(reads,1);
+  assert.equal(session.incomplete,true);
+  assert.deepEqual(session.sources,[{path:'caller.py',revision:'head',status:'unavailable'}]);
+});
