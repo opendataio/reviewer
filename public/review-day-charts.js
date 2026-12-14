@@ -173,6 +173,8 @@ export function drawReviewDayCharts(root,bins,{language,timeZone,dark,throughLab
       point=bins.reduce((best,bin,index)=>{
         const candidateX=pointX(bin);
         const bestX=pointX(bins[best]);
+        if (candidateX===bestX) return bin.counts && !bins[best].counts ? index : best;
+        return Math.abs(candidateX-target)<Math.abs(bestX-target) ? index : best;
         return Math.abs(candidateX-target)<Math.abs(bestX-target) ? index : best;
       },0);
       render(true);
