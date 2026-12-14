@@ -9,7 +9,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 [hidden] { display:none!important; }
 a { color:#17634f; text-decoration:none; }
 a:hover { text-decoration:underline; }
-.sidebar { min-height:100vh; height:100dvh; position:sticky; top:0; background:#142725; color:#e0ebe8; display:flex; flex-direction:column; padding:31px 17px 22px; }
+.sidebar { height:100vh; height:100dvh; position:sticky; top:0; background:#142725; color:#e0ebe8; display:flex; flex-direction:column; padding:31px 17px 22px; }
 .brand { padding-left:9px; display:flex; align-items:center; gap:11px; color:#f7fcfa; font-size:19px; font-weight:730; letter-spacing:-.3px; }
 .brand-mark { display:grid; place-items:center; width:35px; height:35px; border-radius:9px; background:#a4dfc3; color:#163b2d; font-size:21px; }
 .brand small,.sidebar-footer small { display:block; margin-top:4px; color:#a8bfba; font-size:11px; font-weight:500; letter-spacing:.1px; }
