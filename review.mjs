@@ -1,3 +1,6 @@
+import { isAbsolute } from 'node:path';
+import { promisify } from 'node:util';
+import { hasBenchmarkResult, lmcachePolicy, usesLMCachePolicy, lmcacheWorkload, lmcachePresets } from './lmcache-review-policy.mjs';
 import {transientPublicationFailure} from './follow-through.mjs';
 import { approvalCIState, canResumeCI, waitingForCI } from './ci-review.mjs';
 import { awaitingReply, latestOtherReviewerThread, repliesToReviewer, unansweredReviewerThread, withConversationTurn } from './conversation-turn.mjs';
@@ -428,7 +431,12 @@ async function refresh(target, notices = [], discover = false, metadata) {
     Date.parse(data.updated_at)>=Date.now()-groupedMentionWindow;
   const recheckPendingReply=source?.pendingAuthorReply &&
     Date.now()-Date.parse(source.checked)>=runtime.intervals.reviewSync;
-  if (!recoverIncomplete && !source?.approved && !freshRequest && !notices.length && !needsGroupedBackfill && seen?.conversationVersion===conversationVersion &&
+  const previousPolicy=source?.lmcachePolicy;
+  const policyBase=data.baseSha || data.base?.sha;
+  const baseChanged=previousPolicy?.head===info.head && policyBase && previousPolicy.base!==policyBase &&
+    previousPolicy.performanceRelated===true && !source.approved;
+  const benchmarkReady=previousPolicy?.benchmark && hasBenchmarkResult(source.lmcacheBenchmark,info.head,policyBase);
+  if (!baseChanged && !benchmarkReady && !recoverIncomplete && !source?.approved && !freshRequest && !notices.length && !needsGroupedBackfill && seen?.conversationVersion===conversationVersion &&
       !recheckPendingReply && seen.remoteUpdated===data.updated_at && seen.head===data.head.sha && seen.decision===data.decision &&
       (!trackingTrigger(source) || (source.checked && source.lastSignal===newestTrigger(source)?.id))) return;
   const parts = await recentConversation(target.repo, target.number);
@@ -438,6 +446,19 @@ async function refresh(target, notices = [], discover = false, metadata) {
     put('mentionScan',key,{version:mentionScanVersion,conversationVersion,remoteUpdated:data.updated_at,head:data.head.sha,decision:data.decision});
     for (const notice of notices) put('notice',notice.id,{updated_at:notice.updated_at});
     return;
+  }
+  if (usesLMCachePolicy(target.repo) && previousPolicy?.head===info.head && priorDraft?.head===info.head &&
+      (baseChanged || previousPolicy.design || previousPolicy.benchmark) && policyBase) {
+    const policy=lmcachePolicy(info.head,policyBase,previousPolicy,allItems(parts),old()?.lmcacheBenchmark,data.title);
+    const resume=(baseChanged || !policy.design && !policy.benchmark) && !trackingPaused() &&
+      settings().scan && settings().reviewMode==='running' && processable(old()) &&
+      !runningReviews.has(key) && !publishing.has(key) && priorDraft.trigger===newestTrigger(old())?.id;
+    if (resume) {
+      put('pr',key,{...old(),...info,lmcachePolicy:policy,phase:'queued',checked:time()});
+      advanceReviewQueue();
+      return;
+    }
+    if (policy.design || policy.benchmark) put('pr',key,{...old(),lmcachePolicy:policy});
   }
   const floor=activityFloor(target.repo);
   const ownDraft=get('draft',key);
@@ -821,6 +842,8 @@ async function generate(pr,epoch,manualWhilePaused=false) {
   if (!currentJob()) return;
   const language=opts.preferences?.language==='zh'?'zh':'en';
   const prompts=reviewPrompts[language];
+  const lmcache=usesLMCachePolicy(pr.repo);
+  if (lmcache) context.repositoryPolicy=prompts.lmcache;
   const fallback={summary:'',comments:[],decision:'hold',reason:prompts.blocked};
   const providerSession=(opts.provider ?? 'codex')==='codex' ?
     {title:`Reviewer · ${pr.repo}#${pr.number} · ${pr.head.slice(0,8)}`,language} : undefined;
@@ -839,7 +862,8 @@ async function generate(pr,epoch,manualWhilePaused=false) {
       })
       : model(opts,kind,prompt,data),
     readSources:(files,budget)=>githubReviewSources(gh,pr.repo,{base:head.base.sha,head:pr.head},files,budget),
-    context,instructions:prompts.review,language,sourceBudget:opts.reviewDiffMaxKiB*1024,
+    context,instructions:prompts.review+(lmcache?'\n'+prompts.lmcache:''),language,
+    assessmentKind:lmcache?'review-lmcache':'review',sourceBudget:opts.reviewDiffMaxKiB*1024,
   });
   if (!currentJob()) return;
   const output=await review.assess().catch(error=>{ if (blocker) return fallback; throw error; });
@@ -862,19 +886,24 @@ async function generate(pr,epoch,manualWhilePaused=false) {
   if (providerSession && (!providerSession.patchesRead || !providerSession.rulesRead)) review.session.incomplete=true;
   const approvable=!review.session.incomplete && assessment.decision==='approve' && Boolean(reason) && !limited && patches.length>0 && !hasFeedback &&
     !assessment.summary.trim() && assessment.comments.length===0;
-  const approve=approvable && !mergeConflict && approvalCIState(requiredState)!=='blocked';
+  const policy=lmcache?lmcachePolicy(pr.head,head.base.sha,assessment,allItems(parts),ready.lmcacheBenchmark,head.title):null;
+  const approve=approvable && !policy?.design && !policy?.benchmark && !mergeConflict && approvalCIState(requiredState)!=='blocked';
   // Keep CI-only holds internal. A valid approval can proceed while checks run.
-  const ciWait=!approve && requiredState?.state!=='ready';
+  const ciWait=!approve && (!lmcache || !hasFeedback) && requiredState?.state!=='ready';
   const resolutions=proposedResolutions(assessment,candidateThreads);
   const draft = { id: pr.id, version: crypto.randomUUID(), head: pr.head, trigger: signal.id, replyTo: blocker?null:request.replyTo,
-    ...clean, approve, reason, resolutions, state:ciWait?'quiet':hasFeedback || approve || resolutions.length ? 'draft' : 'quiet', limited, ciWait, ciApprovalPolicy:1,
+    ...clean, approve, reason, resolutions, lmcachePolicy:policy, state:ciWait?'quiet':hasFeedback || approve || resolutions.length ? 'draft' : 'quiet', limited, ciWait, ciApprovalPolicy:1,
     mergeConflict,failedRequired:required,at:time(),
     ciValidation:files.length===head.changed_files ? ciPlan({...pr,baseRef:head.base.ref},
       files.flatMap(file=>[file.filename,file.previous_filename].filter(Boolean)),head.labels?.map(label=>label.name) || []) : null,
     reviewModel: reviewModelInfo(opts), reviewSession:{...review.session,...(providerSession?.threadId?{codexThreadId:providerSession.threadId}:{})} };
   put('draft', pr.id, draft);
   noteReview(ready,draft);
-  put('pr', pr.id, { ...ready, phase: draft.state === 'draft' ? 'ready' : 'quiet',
+  const benchmark=policy?.benchmark && policy.performanceRelated===true &&
+    !['OWNER','MEMBER','COLLABORATOR'].includes(head.author_association) &&
+    (ready.lmcacheBenchmark?.head!==pr.head || ready.lmcacheBenchmark?.base!==policy.base)
+    ? {head:pr.head,base:policy.base,status:'queued'} : ready.lmcacheBenchmark;
+  put('pr', pr.id, { ...ready, lmcachePolicy:policy, lmcacheBenchmark:benchmark, phase: draft.state === 'draft' ? 'ready' : 'quiet',
     urgentReview:ready.urgentReview===true && draft.state==='draft' && opts.mode==='auto' });
   log(ciWait?'等待必需 CI，暂不发布评论':draft.state === 'draft' ? '草稿已生成' : '已审查，暂无可反馈的问题', pr.id);
   if (!manualWhilePaused && !trackingPaused() && draft.state==='draft' && opts.mode==='auto' && opts.reviewMode==='running' && opts.scan &&
@@ -1063,6 +1092,44 @@ Return a short plain English reason grounded in the patch for each entry. Set de
   return fingerprint;
 }
 
+export async function nextLMCacheBenchmark() {
+  const command=runtime.lmcacheBenchmarkCommand;
+  if (typeof command!=='string' || !isAbsolute(command)) return {status:'skipped',summary:'benchmarkRunnerUnavailable'};
+  if (!settings().scan || settings().reviewMode!=='running' || trackingPaused()) return {status:'skipped',summary:'paused'};
+  const now=Date.now();
+  const pr=list('pr').find(row=>usesLMCachePolicy(row.repo) && row.githubState==='open' &&
+    maintainable(row) && row.lmcachePolicy?.benchmark && row.lmcacheBenchmark?.head===row.head &&
+    ['queued','running'].includes(row.lmcacheBenchmark.status) && (row.lmcacheBenchmark.retryAt || 0)<=now);
+  if (!pr) return {status:'skipped',summary:'completed'};
+  const benchmark=pr.lmcacheBenchmark;
+  const remote=await pull(pr.repo,pr.number);
+  if (remote.state!=='open' || remote.draft || remote.head.sha!==benchmark.head || remote.base.sha!==benchmark.base ||
+      get('pr',pr.id)?.head!==benchmark.head || get('pr',pr.id)?.paused || trackingPaused()) return {status:'skipped',summary:'completed'};
+  const attempts=(benchmark.attempts || 0)+1;
+  const timeout=2*60*60*1000;
+  put('pr',pr.id,{...get('pr',pr.id),lmcacheBenchmark:{...benchmark,attempts,status:'running',retryAt:now+timeout+60000}});
+  try {
+    const {stdout}=await promisify(execFile)(command,[JSON.stringify({
+      id:pr.id,head:benchmark.head,base:benchmark.base,url:pr.url,workload:lmcacheWorkload,presets:lmcachePresets,
+    })],{timeout,maxBuffer:64*1024,jobReadOnly:true});
+    const result=JSON.parse(stdout);
+    if (!hasBenchmarkResult(result,benchmark.head,benchmark.base)) throw Error('Invalid tmbench result');
+    const latest=get('pr',pr.id);
+    if (latest?.head===benchmark.head && latest.lmcacheBenchmark?.base===benchmark.base) {
+      put('pr',pr.id,{...latest,lmcacheBenchmark:{head:result.head,base:result.base,status:'completed',
+        workload:result.workload,baselineRun:result.baselineRun,candidateRun:result.candidateRun,launchScript:true}});
+    }
+    return {status:'done',summary:'completed'};
+  } catch (error) {
+    const latest=get('pr',pr.id);
+    if (latest?.head===benchmark.head && latest.lmcacheBenchmark?.base===benchmark.base) {
+      put('pr',pr.id,{...latest,lmcacheBenchmark:{...benchmark,attempts,status:attempts<3?'queued':'failed',
+        retryAt:Date.now()+10*60000}});
+    }
+    if (!jobSignal()?.aborted) throw Error('tmbench runner failed or returned unverified results');
+  }
+}
+
 export async function nextReviewMaintenance() {
   const config=settings();
   const automatic = () => {
@@ -1148,6 +1215,16 @@ async function publishTurn(key, version, edited, autoSince) {
         current.head.sha !== draft.head || blocked(current.user.login)) throw Error('GitHub 上的 PR 状态已变化');
     if (holdDismissedApproval(key,parts[2],user.login)) throw Error('GitHub 批准已撤销，请重新审查');
     const text = validate(edited || (draft.state==='draft' && draft.saved) || draft, lines(files));
+    if (draft.approve && usesLMCachePolicy(pr.repo)) {
+      const policy=lmcachePolicy(draft.head,current.base.sha,draft.lmcachePolicy,allItems(parts),statusFor(pr)?.lmcacheBenchmark,current.title);
+      if (policy.design || policy.benchmark || draft.lmcachePolicy?.base!==current.base.sha) {
+        const waiting=put('draft',key,{...draft,lmcachePolicy:policy,approve:false,state:'quiet'});
+        const row=statusFor(pr);
+        noteReview(row,waiting);
+        put('pr',key,{...row,lmcachePolicy:policy,phase:policy.design || policy.benchmark?'quiet':'queued',urgentReview:false});
+        return;
+      }
+    }
     const approvalCI=approvalCIState(requiredState);
     if (draft.approve && approvalCI==='blocked') {
       const waiting=put('draft',key,{...draft,approve:false,state:'quiet',ciWait:true,ciApprovalPolicy:1});

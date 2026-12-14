@@ -7,7 +7,7 @@ const maxBytes = 160 * 1024;
 const pathAllowed = path => typeof path === 'string' && path.length <= 512 &&
   !/[\\\x00-\x1f\x7f:]/.test(path) && path.split('/').every(part => part && part !== '.' && part !== '..');
 
-export async function runReviewSession({call, readSources, context, instructions, language='en', sourceBudget=maxBytes}) {
+export async function runReviewSession({call, readSources, context, instructions, language='en', assessmentKind='review', sourceBudget=maxBytes}) {
   const id = randomUUID();
   const prompts = reviewPrompts[language];
   const sources = new Map();
@@ -50,7 +50,7 @@ export async function runReviewSession({call, readSources, context, instructions
     [filename,previous_filename].filter(Boolean)));
   if (!evidence.some(source => source.status === 'read' && changedPaths.has(source.path))) incomplete = true;
   const session = {id, incomplete, sources:evidence.map(({path,revision,status})=>({path,revision,status}))};
-  const assess = (extra='', additions={})=>call('review',instructions+'\n'+prompts.assessment+extra,
+  const assess = (extra='', additions={})=>call(assessmentKind,instructions+'\n'+prompts.assessment+extra,
     {...context,sources:evidence,sourceEvidenceIncomplete:incomplete,...additions});
   return {session,assess};
 }

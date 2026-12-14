@@ -121,3 +121,26 @@ test('Reviewer sessions mark unavailable evidence and exclude paths outside the 
   assert.equal(session.incomplete,true);
   assert.deepEqual(session.sources,[{path:'caller.py',revision:'head',status:'unavailable'}]);
 });
+
+test('LMCache approval gates require trusted current-head design and matched tmbench evidence',async()=>{
+  const {lmcachePolicy,lmcacheWorkload,hasBenchmarkResult}=await import('../lmcache-review-policy.mjs');
+  const head='a'.repeat(40), base='b'.repeat(40);
+  const assessment={corePublicInterface:true,performanceRelated:false};
+  const baselineRun='https://bench.tensormesh.ai/runs/base-1';
+  const candidateRun='https://bench.tensormesh.ai/runs/pr-2';
+  const body=`Reviewer-Design-Approved: ${head}\nReviewer-Tmbench-Verified: ${head} ${base} ${baselineRun} ${candidateRun}`;
+  const unsigned=lmcachePolicy(head,base,assessment,[{author_association:'NONE',body}],null,'[Perf] Improve serving');
+  assert.equal(unsigned.design,true);
+  assert.equal(unsigned.benchmark,true);
+  const confirmed=lmcachePolicy(head,base,assessment,[{author_association:'MEMBER',body}],null,'[Perf] Improve serving');
+  assert.equal(confirmed.design,false);
+  assert.equal(confirmed.benchmark,false);
+  const newBase=lmcachePolicy(head,'c'.repeat(40),assessment,[{author_association:'MEMBER',body}],null,'[Perf] Improve serving');
+  assert.equal(newBase.design,false);
+  assert.equal(newBase.benchmark,true);
+  const result={head,base,baselineRun,candidateRun,workload:lmcacheWorkload,launchScript:true};
+  assert.equal(hasBenchmarkResult(result,head,base),true);
+  assert.equal(hasBenchmarkResult({...result,baselineRun:candidateRun},head,base),false);
+  assert.equal(hasBenchmarkResult({...result,launchScript:false},head,base),false);
+  assert.equal(lmcachePolicy(head,base,undefined,[],null).design,true);
+});

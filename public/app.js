@@ -90,6 +90,14 @@ const chip = phase => `<span class="chip ${phase}">${phases[phase] || uiCopy("ui
 const hasCurrentConflict=pr=>Boolean(pr.head && pr.mergeStatusHead===pr.head && pr.mergeConflict);
 const currentRequiredCI=pr=>pr.head && pr.ciStatusHead===pr.head ? pr.requiredCI?.ci : 'unknown';
 const waitingOnAuthor=pr=>pr.pendingAuthorReply && ['author','quiet','approved','resolved'].includes(pr.phase);
+function lmcachePolicyMarkup(pr) {
+  const policy=pr.lmcachePolicy;
+  if (!policy || policy.head!==pr.head) return '';
+  return [
+    policy.design && uiCopy('ui.lmcache-design-wait'),
+    policy.benchmark && uiCopy('ui.lmcache-benchmark-wait'),
+  ].filter(Boolean).map(label=>`<span class="chip checking">${label}</span>`).join('');
+}
 function prStatusMarkup(pr) {
   if (!pr || ['merged','closed'].includes(pr.phase)) return '';
   const ci=currentRequiredCI(pr);
@@ -98,7 +106,7 @@ function prStatusMarkup(pr) {
   const [kind,text]=labels[ci] || labels.unknown;
   const failures=ci==='failed'?(pr.requiredCI?.ciFailures || []):[];
   const conflict=hasCurrentConflict(pr);
-  return `<div class="pr-status">${conflict?`<span class="chip error">${uiCopy("ui.conflicts")}</span>`:''}<span class="chip ${kind}">${text}</span>${pr.autoMergeEnabled===true?
+  return `<div class="pr-status">${lmcachePolicyMarkup(pr)}${conflict?`<span class="chip error">${uiCopy("ui.conflicts")}</span>`:''}<span class="chip ${kind}">${text}</span>${pr.autoMergeEnabled===true?
     `<span class="chip watching">${uiCopy("ui.auto-merge-enabled")}</span>`:''}${failures.length?`<div class="pr-meta">${failures.map(escape).join(' · ')}</div>`:''}</div>`;
 }
 
@@ -2347,6 +2355,7 @@ function detail(key) {
   const form = draft ? `<form class="form" data-form="draft" data-id="${escape(key)}" data-version="${escape(draft.version)}">
     <div><span class="description">${uiCopy("ui.last-reviewed")}</span> · ${when(draft.at)}${reviewRunDetails(draft)}</div>
     ${reviewSessionDetails(draft.reviewSession)}
+    ${lmcachePolicyMarkup(pr)}
     ${draft.limited?`<p class="notice">${uiCopy("ui.some-files-or-diffs-were-truncated-comments-cover-the")}</p>`:''}
     ${stale?`<p class="notice">${uiCopy("ui.this-draft-is-for-an-older-commit-or-request")}</p>`:''}
     ${uncertain?`<p class="notice">${uiCopy("ui.the-last-publish-could-not-be-confirmed-continuing-checks")}</p>`:''}

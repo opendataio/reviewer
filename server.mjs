@@ -13,7 +13,7 @@ import { readFile } from 'node:fs/promises';
 import { randomBytes, createHash } from 'node:crypto';
 import { get, list, put, record, del, log, settings, time, storage, storageFailure, storageTarget, stateDir,
   adminMode, trackingPaused, refreshAdminStorage, sharedRuntime,mongoControl,storageRecords,saveRetention,deleteStorageRecords,sweepRetention,deploymentMongoConfigured,prepareDeploymentStorage } from './store.mjs';
-import { status, poll, nextReview, startPausedManualReview, nextReviewMaintenance, activeReviews, enqueueManual, regenerate, publish, saveDraft, saveFeedback, confirmHumanComment, learningProposalVisible, learn, onSlack } from './review.mjs';
+import { status, poll, nextReview, nextLMCacheBenchmark, startPausedManualReview, nextReviewMaintenance, activeReviews, enqueueManual, regenerate, publish, saveDraft, saveFeedback, confirmHumanComment, learningProposalVisible, learn, onSlack } from './review.mjs';
 import { actorIgnored, cleanVipNames, saveIdentity, removeIdentity, recentSlackProfiles, refreshSlackProfiles, suggestSlackProfiles, observedSlackProfile, identifySlack } from './identity.mjs';
 import { checkedProject, projectAllowed, validRepo } from './projects.mjs';
 import { authorFollowupPolicy, checkedAuthorFollowup } from './repository-policy.mjs';
@@ -1017,6 +1017,7 @@ createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', (
     [nextAuthor,runtime.intervals.author===9000?60000:runtime.intervals.author],
     [nextReview,runtime.intervals.review],
     [nextReviewMaintenance,runtime.intervals.review],
+    [nextLMCacheBenchmark,60000],
     [learn,runtime.intervals.learning],
     [nextApproval,runtime.intervals.approval],
     [refreshApprovalStatuses,runtime.intervals.approval,true],

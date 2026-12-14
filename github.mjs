@@ -248,11 +248,11 @@ export async function viewer() {
 
 const conversationQuery=`query($owner:String!,$name:String!,$number:Int!){
   repository(owner:$owner,name:$name){pullRequest(number:$number){
-    comments(last:35){nodes{fullDatabaseId body createdAt updatedAt url author{login}}}
-    reviews(last:35){nodes{fullDatabaseId body submittedAt updatedAt url state commit{oid} author{login __typename}}}
-    reviewThreads(last:40){nodes{path isResolved isOutdated root:comments(first:1){nodes{fullDatabaseId body createdAt updatedAt url author{login __typename}}}
+    comments(last:35){nodes{fullDatabaseId authorAssociation body createdAt updatedAt url author{login}}}
+    reviews(last:35){nodes{fullDatabaseId authorAssociation body submittedAt updatedAt url state commit{oid} author{login __typename}}}
+    reviewThreads(last:40){nodes{path isResolved isOutdated root:comments(first:1){nodes{fullDatabaseId authorAssociation body createdAt updatedAt url author{login __typename}}}
       comments(last:10){nodes{fullDatabaseId replyTo{fullDatabaseId author{login}}
-      body createdAt updatedAt url author{login __typename} line}}}}
+      authorAssociation body createdAt updatedAt url author{login __typename} line}}}}
   }}
 }`;
 export async function recentConversation(repo, number) {
@@ -261,7 +261,7 @@ export async function recentConversation(repo, number) {
   const pr=result.data?.repository?.pullRequest;
   if (!pr) throw Error('GitHub 404');
   const common=item=>({id:Number(item.fullDatabaseId),body:item.body,user:item.author,created_at:item.createdAt,
-    updated_at:item.updatedAt,html_url:item.url});
+    updated_at:item.updatedAt,html_url:item.url,author_association:item.authorAssociation});
   return [
     pr.comments.nodes.map(common),
     pr.reviewThreads.nodes.flatMap(thread=>{
