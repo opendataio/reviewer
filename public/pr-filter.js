@@ -8,6 +8,7 @@ const normalize=value=>String(value ?? '').toLowerCase();
 const logins=new Set(['author','reviewer','assignee']);
 const tokens=query=>query.matchAll(/(?:[^\s"]|"(?:[^"\\]|\\.)*"|".*$)+/g);
 const unquote=value=>{
+  if (!value.startsWith('"')) return value;
   const quoted=/^"((?:[^"\\]|\\.)*)"$/.exec(value);
   const content=quoted ? quoted[1] : value.replace(/^"/,'');
   return content.replace(/\\(["\\])/g,'$1');
