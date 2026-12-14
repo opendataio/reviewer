@@ -159,6 +159,9 @@ export function drawReviewDayCharts(root,bins,{language,timeZone,dark,throughLab
           return item;
         }));
         const plotWidth=canvas.clientWidth;
+        tooltip.style.maxWidth=plotWidth+'px';
+        tooltip.style.whiteSpace='normal';
+        tooltip.style.overflowWrap='anywhere';
         const anchor=pointX(bin)*plotWidth/canvas.width;
         const width=tooltip.offsetWidth;
         tooltip.style.left=Math.max(0,anchor+10+width<=plotWidth?anchor+10:anchor-10-width)+'px';
