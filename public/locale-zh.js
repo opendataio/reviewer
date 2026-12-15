@@ -637,6 +637,7 @@ export const messages = {
   "ui.merged-prs": "合并 PR",
   "ui.reviewed-prs-2": "审查 PR",
   "ui.approved-prs": "批准 PR",
+  "ui.slack-approved": "已批准",
   "ui.slack-pr-progress": "Slack PR 进度",
   "ui.cumulative-trends": "累计趋势",
   "ui.all-projects": "所有项目",

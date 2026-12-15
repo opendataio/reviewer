@@ -827,11 +827,23 @@ const bins=hourlyReviewDay([
   {draft:true,mergedAt:stamp('10')},
   {mergedAt:stamp('12')},
 ],{windowStart:stamp('08'),windowEnd:stamp('12')},'me',Date.parse(stamp('10','30')));
-assert.deepEqual(bins[0].counts,{merged:0,myMerges:0,reviewed:1,approved:0,myApprovals:0,slackShared:2,slackReviewed:1,slackMerged:0});
-assert.deepEqual(bins[1].counts,{merged:0,myMerges:0,reviewed:2,approved:1,myApprovals:0,slackShared:2,slackReviewed:2,slackMerged:0});
-assert.deepEqual(bins[2].counts,{merged:1,myMerges:1,reviewed:2,approved:1,myApprovals:1,slackShared:2,slackReviewed:2,slackMerged:1});
+assert.deepEqual(bins[0].counts,{merged:0,myMerges:0,reviewed:1,approved:0,myApprovals:0,slackShared:2,slackReviewed:1,slackApproved:0,slackMerged:0});
+assert.deepEqual(bins[1].counts,{merged:0,myMerges:0,reviewed:2,approved:1,myApprovals:0,slackShared:2,slackReviewed:2,slackApproved:1,slackMerged:0});
+assert.deepEqual(bins[2].counts,{merged:1,myMerges:1,reviewed:2,approved:1,myApprovals:1,slackShared:2,slackReviewed:2,slackApproved:1,slackMerged:1});
 assert.equal(bins[2].through,Date.parse(stamp('10','30')));
 assert.equal(bins[3].counts,null);
+const slackApprovals=hourlyReviewDay([
+  {slackSource:{at:stamp('08','30')},reviewEvents:[
+    {at:stamp('08','20'),login:'another',bindingApproval:true},
+  ]},
+  {slackSource:{at:stamp('08','30')},reviewEvents:[
+    {at:stamp('09'),login:'another',bindingApproval:true},
+    {at:stamp('10'),login:'me',bindingApproval:true},
+  ]},
+  {reviewEvents:[{at:stamp('09'),login:'another',bindingApproval:true}]},
+],{windowStart:stamp('08'),windowEnd:stamp('12')},'me',Date.parse(stamp('10','30')));
+assert.deepEqual(slackApprovals.slice(0,3).map(bin=>bin.counts.slackApproved),[0,1,1]);
+
 checks.push('cumulative unique PRs, binding approvals, personal activity, and Slack progression');
 saveReviewDaySlack({enabled:true,workspace:'T1234',channel:'reviews'});
 const window=reviewDaySlackConfig();

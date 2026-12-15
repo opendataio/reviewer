@@ -250,6 +250,8 @@ th[aria-sort] .column-sort span { opacity:1; }
 .trend-legend { display:flex; flex-wrap:wrap; gap:5px 12px; min-height:24px; }
 .trend-legend label { display:flex; flex:none; align-items:center; gap:4px; font-size:12px; white-space:nowrap; cursor:pointer; }
 .trend-legend input { flex:none; width:auto; margin:0; padding:0; accent-color:var(--accent); }
+.trend-legend label:has(input[data-review-day-series="slackApproved"]) { --series-color:#7854a4; }
+[data-theme=dark] .trend-legend label:has(input[data-review-day-series="slackApproved"]) { --series-color:#cfb2f5; }
 .trend-legend label:has(input:is([data-review-day-series="reviewed"],[data-review-day-series="slackShared"])) { --series-color:#285eaf; }
 .trend-legend label:has(input:is([data-review-day-series="myMerges"],[data-review-day-series="myApprovals"],[data-review-day-series="slackMerged"])) { --series-color:#aa4a17; }
 [data-theme=dark] .trend-legend label:has(input:is([data-review-day-series="reviewed"],[data-review-day-series="slackShared"])) { --series-color:#8eb8ff; }

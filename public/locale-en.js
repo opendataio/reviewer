@@ -637,6 +637,7 @@ export const messages = {
   "ui.merged-prs": "Merged PRs",
   "ui.reviewed-prs-2": "Reviewed PRs",
   "ui.approved-prs": "Approved PRs",
+  "ui.slack-approved": "Approved",
   "ui.slack-pr-progress": "Slack PR progress",
   "ui.cumulative-trends": "Cumulative trends",
   "ui.all-projects": "All projects",

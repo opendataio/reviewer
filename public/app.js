@@ -323,7 +323,7 @@ function reviewDayCharts(board) {
   return `<section class="review-day-trends"><div class="trend-heading"><h2>${uiCopy("ui.cumulative-trends")}</h2>
     <span>${time.formatRange(new Date(windowStart),new Date(windowEnd))} · ${escape(timezone)}</span></div>
     <div class="trend-grid">${chart(uiCopy("ui.merged-prs"),['merged','myMerges'])}${chart(uiCopy("ui.reviewed-prs-2"),['reviewed'])}
-      ${chart(uiCopy("ui.approved-prs"),['approved','myApprovals'])}${chart(uiCopy("ui.slack-pr-progress"),['slackShared','slackReviewed','slackMerged'])}</div></section>`;
+      ${chart(uiCopy("ui.approved-prs"),['approved','myApprovals'])}${chart(uiCopy("ui.slack-pr-progress"),['slackShared','slackReviewed','slackApproved','slackMerged'])}</div></section>`;
 }
 const projectOptions = () => state.config.repos.filter(repo=>repo!=='*');
 function toolsMarkup() {

@@ -1,7 +1,7 @@
 import {uiCopy} from './i18n.js';
 const hour = 3600000;
 export const seriesNames={merged:uiCopy("ui.all-merges"),myMerges:uiCopy("ui.my-merges"),reviewed:uiCopy("ui.reviewed"),approved:uiCopy("ui.all-approvals"),myApprovals:uiCopy("ui.my-approvals"),
-  slackShared:uiCopy("ui.shared-on-slack"),slackReviewed:uiCopy("ui.reviewed-2"),slackMerged:uiCopy("ui.merged-2")};
+  slackShared:uiCopy("ui.shared-on-slack"),slackReviewed:uiCopy("ui.reviewed-2"),slackApproved:uiCopy("ui.slack-approved"),slackMerged:uiCopy("ui.merged-2")};
 
 export function hourlyReviewDay(rows,window,login,now=Date.now()) {
   const start=Date.parse(window.windowStart),end=Date.parse(window.windowEnd);
@@ -39,6 +39,7 @@ export function hourlyReviewDay(rows,window,login,now=Date.now()) {
       add('reviewed',at);
       if (review.bindingApproval===true) {
         add('approved',at);
+        if (fromSlack && at>=shared) add('slackApproved',at);
         if (mine && !review.automated && reviewer===mine) add('myApprovals',at);
       }
       if (fromSlack && at>=shared) firstSlackReview=Math.min(firstSlackReview,at);
@@ -56,7 +57,7 @@ export function hourlyReviewDay(rows,window,login,now=Date.now()) {
 
 const colors={merged:['#17664f','#83d3ad'],myMerges:['#aa4a17','#ffae74'],reviewed:['#285eaf','#8eb8ff'],
   approved:['#17664f','#83d3ad'],myApprovals:['#aa4a17','#ffae74'],slackShared:['#285eaf','#8eb8ff'],
-  slackReviewed:['#17664f','#83d3ad'],slackMerged:['#aa4a17','#ffae74']};
+  slackReviewed:['#17664f','#83d3ad'],slackApproved:['#7854a4','#cfb2f5'],slackMerged:['#aa4a17','#ffae74']};
 
 export function drawReviewDayCharts(root,bins,{language,timeZone,dark,throughLabel}) {
   const time=new Intl.DateTimeFormat(language,{timeZone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
