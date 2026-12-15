@@ -4,5 +4,21 @@
     "draft": "readyAfterFix",
     "reviewRequest": "addressedReviewers",
     "protectedTitlePattern": "\\b(?:do not merge|ci only)\\b"
+  },
+  "workflowApproval": {
+    "lmcache/lmcache": {
+      "scopeHeading": "CI scope after \"Ready for review\"",
+      "workflows": {
+        ".github/workflows/code_quality_checks.yml": [
+          "py3.11",
+          "py3.12",
+          "py3.13",
+          "py3.14",
+          "ubuntu-22.04",
+          "macos-latest",
+          "rust"
+        ]
+      }
+    }
   }
 }

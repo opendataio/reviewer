@@ -40,6 +40,11 @@ export function repositoryPolicy(repo) {
   return cache.get(key).policy;
 }
 
+export function workflowApprovalPolicy(repo) {
+  const key=repo.toLowerCase();
+  return rawRepositoryPolicy(key).workflowApproval ?? defaults.workflowApproval?.[key];
+}
+
 export function authorFollowupPolicy(repo) {
   return {...defaults.authorFollowup,...localPolicies.get(repo.toLowerCase())?.authorFollowup,
     ...get('repositoryPolicy',repo.toLowerCase())?.authorFollowup};

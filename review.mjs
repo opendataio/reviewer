@@ -23,7 +23,7 @@ import { githubReviewSources, runReviewSession } from './review-session.mjs';
 import { autoReviewRequested, newestTrigger, reviewRequest, trackingTrigger, manualPriority, manualQuotaRequired, holdOverQuotaMention, directGitHubMention, githubMentionScope,
   compareReviewPriority, reviewPriority, claim, quota, quotaExempt, quotaPartition, changedLines, outsideReviewScope, bypassReviewSize, reviewSizeAdmitted, reviewScopeLines, vipRequest, focusedChange, reviewScopedDiff,
   handledAuthorReply, otherReviewHold } from './review-policy.mjs';
-import { repositoryPolicy } from './repository-policy.mjs';
+import { repositoryPolicy, workflowApprovalPolicy } from './repository-policy.mjs';
 import { localConfig, runtime } from './local-config.mjs';
 export { newestTrigger, trackingTrigger, quota };
 import { actorIgnored, identifySlack } from './identity.mjs';
@@ -1248,11 +1248,12 @@ export async function nextReviewMaintenance() {
   const now=Date.now();
   const targets=list('pr').filter(pr=>pr.head && pr.githubState==='open' && maintainable(pr) && !outsideReviewScope(pr));
   const jobs=targets.flatMap(pr=>{
-    const types=settledReview(pr)?['workflows','threads']:['workflows'];
+    const types=[pr.approved && workflowApprovalPolicy(pr.repo) && 'workflows',
+      settledReview(pr) && 'threads'].filter(Boolean);
     return types.map(type=>{
       const id=pr.id+':'+type;
       const prior=get('reviewMaintenance',id);
-      const due=prior?.head!==pr.head || (type==='threads' && prior.remoteUpdated!==pr.remoteUpdated) ? 0 : prior.after;
+      const due=prior?.head!==pr.head || prior.remoteUpdated!==pr.remoteUpdated || (type==='workflows' && prior.policyVersion!==1) ? 0 : prior.after;
       return {pr,type,id,prior,due};
     });
   }).filter(job=>job.due<=now).sort((a,b)=>a.due-b.due);
@@ -1262,9 +1263,11 @@ export async function nextReviewMaintenance() {
   const fresh=()=>{
     const current=statusFor(pr);
     return automatic() && current?.head===pr.head && current.githubState==='open' && maintainable(current) &&
-      !outsideReviewScope(current) && (type!=='threads' || (settledReview(current) && current.remoteUpdated===pr.remoteUpdated));
+      !outsideReviewScope(current) && (type==='workflows'?current.approved && Boolean(workflowApprovalPolicy(pr.repo)):
+        settledReview(current) && current.remoteUpdated===pr.remoteUpdated);
   };
-  const receipt={head:pr.head,remoteUpdated:pr.remoteUpdated,after:now+maintenanceInterval};
+  const receipt={head:pr.head,remoteUpdated:pr.remoteUpdated,after:now+maintenanceInterval,
+    ...(type==='workflows'?{policyVersion:1}:{})};
   maintenanceRunning=true;
   try {
     if (type==='threads') {

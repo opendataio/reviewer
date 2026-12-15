@@ -49,6 +49,12 @@ If source evidence is incomplete, the worker keeps the current commit and trigge
 
 For providers that rely on a supplied evidence packet, the configured review diff limit also applies to source evidence independently for the head and base. It does not limit the size of the diff or source Codex can request.
 
+## Fork CI workflow approval
+
+`pr-policies.json` maps a repository's PR template heading and CI checkbox values to its trusted workflow paths. A worker can override the mapping in `repositoryPolicies.<owner/repo>.workflowApproval`. The default LMCache mapping uses the Python, CPU device, and Rust selections under **CI scope after "Ready for review"** for Code Quality. Additional workflows require an explicit mapping. Projects without a mapping have no automatic workflow approval.
+
+Automatic approval requires a standing write-access review of the exact head, the matching selection in the current PR description, and a GitHub fork run still awaiting approval for that PR and head. The worker rechecks the approval, selection, and run before posting. Queued, running, and previously approved runs continue normally. Changes to workflows, local Actions, or GitHub CI scripts require manual approval. Existing tracking and pause settings apply.
+
 ## Self-improvement publication
 
 In publish mode, the worker checks the current main branch and open PRs before

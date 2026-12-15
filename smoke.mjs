@@ -27,6 +27,7 @@ await writeFile(process.env.REVIEWER_CONFIG,JSON.stringify({
   repositoryPolicies:{[repo]:{
     documentationPattern:'^docs/',packagingPattern:'^build/',labels:[['docs','^docs/','Docs change']],
     focusedPathPattern:'^docs/',
+    workflowApproval:{scopeHeading:'CI scope',workflows:{'.github/workflows/test.yml':['py3.12']}},
     reviewSizeExcludePattern:'^platform/devices/[^/]+/.+$',
     full:{label:'full',basePattern:'^release$',sourcePattern:'^src/',jobs:fullJobs},
     skip:{label:expensiveSkip,overrideLabels:['run-ci']}
@@ -929,10 +930,11 @@ store.put('reviewDayCI','receipt',{url:sampleUrl(14)});
 store.put('proposal','legacy',{id:'legacy',source:sampleUrl(16),text:'Unverified history'});
 const maintenanceHead='f'.repeat(40);
 const maintenancePR={number:77,state:'open',draft:false,changed_files:1,user:{login:'author'},
-  title:'Maintenance PR',html_url:'https://github.com/'+repo+'/pull/77',updated_at:new Date().toISOString(),
+  body:'**CI scope**:\n- [x] `py3.12`',title:'Maintenance PR',html_url:'https://github.com/'+repo+'/pull/77',updated_at:new Date().toISOString(),
   head:{sha:maintenanceHead,ref:'topic',repo:{full_name:'author/project'}},
   base:{sha:'b'.repeat(40),ref:'main',repo:{full_name:repo,private:false}}};
-const workflowRun={id:81,event:'pull_request',conclusion:'action_required',head_sha:maintenanceHead,
+const workflowRun={id:81,event:'pull_request',status:'completed',conclusion:'action_required',
+  path:'.github/workflows/test.yml',head_sha:maintenanceHead,
   head_repository:{full_name:'author/project'},head_branch:'topic',repository:{full_name:repo},pull_requests:[]};
 const thread={id:'thread-1',path:'src/change.py',isResolved:false,viewerCanResolve:true,
   comments:{totalCount:3,nodes:[{author:{login:'viewer'},body:'Could you handle an empty value?\n\n'+reviewMarker},
@@ -1023,8 +1025,12 @@ const data={
     head:{sha:slackHeadChanged?'new-head':'${maintenanceHead}'}},
   'repos/${repo}/pulls/42/reviews?per_page=100':[[{id:42,state:slackRevoked?'DISMISSED':'APPROVED',
     commit_id:'${maintenanceHead}',user:{login:'viewer'}}]],
+  'repos/${repo}/actions/runs/81':{...${JSON.stringify(workflowRun)},...(existsSync(process.env.FIXTURE_MAINTENANCE_WRITES+'-already-queued')
+    ?{status:'queued',conclusion:null}:{})},
   '${maintenanceEndpoint}':[{workflow_runs:[${JSON.stringify(workflowRun)},
-    {...${JSON.stringify(workflowRun)},id:82,head_branch:'other'}, {...${JSON.stringify(workflowRun)},id:83,pull_requests:[{number:78}]}]}],
+    {...${JSON.stringify(workflowRun)},id:82,head_branch:'other'}, {...${JSON.stringify(workflowRun)},id:83,pull_requests:[{number:78}]},
+    {...${JSON.stringify(workflowRun)},id:84,status:'queued'}, {...${JSON.stringify(workflowRun)},id:85,status:'in_progress'},
+    {...${JSON.stringify(workflowRun)},id:86,path:'.github/workflows/unselected.yml'}]}],
 };
 if (endpoint==='repos/${repo}/actions/runs/81/approve') {
   if (!process.argv.includes('POST')) process.exit(1);
@@ -1037,6 +1043,14 @@ if (endpoint==='graphql' && process.argv.includes('--input')) {
     data.graphql={data:{viewer:{login:'viewer'},repository:{p42:{number:42,title:'Slack bulletin',
       url:'https://github.com/${repo}/pull/42',state:'OPEN',isDraft:false,additions:1,deletions:0,
       author:{login:'author'},headRefOid:'${maintenanceHead}',mergeable:'MERGEABLE'}}}};
+  }
+  if (query.includes('latestOpinionatedReviews(first:50,writersOnly:true)')) {
+    const state=flag=>existsSync(process.env.FIXTURE_MAINTENANCE_WRITES+flag);
+    data.graphql={data:{repository:{pullRequest:{state:'OPEN',isDraft:false,headRefOid:'${maintenanceHead}',baseRefOid:'${maintenancePR.base.sha}',
+      body:state('-unchecked')?'**CI scope**:\\n- [ ] py3.12\\n**Other**:\\n- [x] py3.12':${JSON.stringify(maintenancePR.body)},
+      reviewDecision:approvalDismissed?'CHANGES_REQUESTED':'APPROVED',
+      latestOpinionatedReviews:{nodes:[{state:'APPROVED',authorCanPushToRepository:true,
+        commit:{oid:state('-old-approval')?'stale-head':'${maintenanceHead}'}}]}}}}};
   }
   if (query.includes('reviewThreads(first:50')) {
     data.graphql={data:{repository:{pullRequest:{headRefOid:variables.number===77 && updatedHead?'${'e'.repeat(40)}':'${maintenanceHead}',state:'OPEN',isDraft:false,
@@ -1180,6 +1194,13 @@ assert.equal(get('reviewMaintenance',pr.id+':workflows'),null);
 put('config','settings',{...settings(),reviewMode:'running'});
 await nextReviewMaintenance();
 assert.deepEqual(writes(),['workflow']);
+for (const flag of ['-already-queued','-old-approval','-unchecked','-dismissed']) {
+  const file=process.env.FIXTURE_MAINTENANCE_WRITES+flag;
+  writeFileSync(file,'');
+  await approveWaitingWorkflows(pr,()=>true,()=>assert.fail('approved an ineligible run'));
+  unlinkSync(file);
+}
+assert.deepEqual(writes(),['workflow']);
 await nextReviewMaintenance();
 assert.deepEqual(writes(),['workflow','thread']);
 await nextReviewMaintenance();
@@ -1208,7 +1229,7 @@ assert.deepEqual(writes(),['workflow','thread']);
 `],{cwd:root,env:{...process.env,PATH:temporary+':'+process.env.PATH,REVIEWER_STATE:maintenanceState,
   REVIEWER_CODEX_BIN:modelFixture,FIXTURE_MAINTENANCE_WRITES:maintenanceWrites},encoding:'utf8',timeout:12000});
 assert.equal(maintenanceFixture.status,0,maintenanceFixture.stderr || String(maintenanceFixture.error));
-checks.push('automatic maintenance protects human feedback, honors dismissed approvals, and allows manual review of the latest head');
+checks.push('automatic maintenance respects exact-head CI approval, author CI selections, active runs, and dismissed reviews');
 // Use persisted grouped mentions to check the ordering of queue badges.
 const queueSizeLimit=store.settings().autoReviewMaxLines;
 const groupedQueueRows=[

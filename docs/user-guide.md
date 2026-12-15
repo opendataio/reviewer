@@ -115,7 +115,7 @@ Each backup saves `reviewer-settings.json` on the default branch. Saving a diffe
 
 Reviewer identifies its GitHub posts using hidden markers, review metadata, and available local publication receipts. Required CI and Review Day reminders are identified the same way. It can resolve a thread started by Reviewer or by the connected account when the current diff shows that all concerns in the thread were addressed. Automatic mode also checks tracked PRs that have already been reviewed or approved. Draft mode displays suggested resolutions for confirmation.
 
-Automatic mode approves GitHub Actions runs waiting for fork approval when a run can be tied to the current commit of a tracked PR. Changes to workflow definitions or local actions require approval in GitHub. Both background actions respect the review scope and pause settings.
+Automatic mode can approve a GitHub Actions run when an approved current commit has a matching CI option checked in the PR description and GitHub still requires fork approval. Queued and running jobs stay in their existing runs. Changes to workflow definitions, local actions, or GitHub CI scripts require approval in GitHub. Both background actions respect review scope and pause settings.
 
 Use **Review profile** to edit rules and accept or reject suggestions. For historical learning, paste a GitHub comment or review link under **Your review examples** and select **I wrote this**. Reviewer skips unconfirmed comments and edited samples until you confirm them. Feedback such as **Tone fits** or **Save correction** helps tune the profile. Use **Approval brief** to read the PR background, changes, and validation in English and Chinese. Summaries distinguish author-reported testing from GitHub check evidence.
 
