@@ -48,7 +48,7 @@ try {
   ]});
   seed('Original title');
   put('reviewDayBoard','current',{at,rows:[
-    {id:repo+'#4',repo,number:4,title:'Ready after CI',url:'https://github.com/'+repo+'/pull/4',updated:at,state:'OPEN',
+    {id:repo+'#4',repo,number:4,title:'Ready after CI',url:'https://github.com/'+repo+'/pull/4',updated:at,state:'OPEN',head:'gate-head',
       merge:'clear',ci:'pending',approved:true,autoMerge:'suggested'},
     {id:repo+'#5',repo,number:5,title:'Auto-merge already enabled',url:'https://github.com/'+repo+'/pull/5',updated:at,state:'OPEN',
       merge:'clear',ci:'pending',approved:true,autoMerge:'enabled'},
@@ -313,6 +313,18 @@ lines.on('line',line=>{
   assert.equal((await boardRows()).length,1);
   assert.match((await boardRows())[0],/Ready after CI/);
   await until(()=>fetch(base+'/api/state').then(r=>r.json()).then(s=>s.config.preferences.reviewDayGroup==='autoMerge'));
+  const gatesId=repo+'#4';
+  put('pr',gatesId,{id:gatesId,repo,number:4,title:'Ready after CI',head:'gate-head',githubState:'open',phase:'quiet',
+    checked:new Date().toISOString(),remoteUpdated:new Date().toISOString(),intake:{kind:'manual'},triggers:[{kind:'manual',id:'gate-trigger'}],
+    lmcachePolicy:{head:'gate-head',base:'gate-base',design:true,benchmark:true},
+    lmcacheBenchmark:{head:'gate-head',base:'gate-base',status:'queued'}});
+  await evaluate("fixtureRefresh()");
+  const gateRow=await until(()=>boardRows().then(rows=>rows.find(row=>row.includes('Waiting for design confirmation'))));
+  assert.match(gateRow,/core maintainer must confirm the public interface design for this commit/);
+  assert.match(gateRow,/Waiting for end-to-end validation.*baseline and PR runs, plus the launch script.*tmbench runner is not configured/s);
+  assert.doesNotMatch(gateRow,/Pending review/);
+  del('pr',gatesId);
+  await evaluate("fixtureRefresh()");
   await evaluate("document.querySelector('[data-action=review-day-group][data-id=all]').click()");
   await evaluate(`(() => {
     const field=document.querySelector('#queue-search');
@@ -602,6 +614,7 @@ lines.on('line',line=>{
   assert.match((await boardRows()).find(row=>row.includes('Handled author reply')),/Waiting for the author to reply/);
   await evaluate("document.querySelector('[data-filter=all]').click()");
   assert.ok((await boardRows()).some(row=>/Another reviewer owns the discussion.*Waiting for the author to mention you again/s.test(row)));
+  await until(()=>readQueue().then(state=>state.config.preferences.filter==='all'));
   const renewed={...direct,id:'renewed',actor:'contributor',at:new Date(Date.parse(at)+1000).toISOString()};
   put('pr',foreignId,{...get('pr',foreignId),triggers:[...foreignPR.triggers,renewed]});
   await evaluate("fixtureRefresh()");

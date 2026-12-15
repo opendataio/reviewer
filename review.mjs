@@ -1,4 +1,5 @@
 import { isAbsolute } from 'node:path';
+import { accessSync, constants as fsConstants, statSync } from 'node:fs';
 import { promisify } from 'node:util';
 import { hasBenchmarkResult, lmcachePolicy, needsLMCachePerformanceRecheck, usesLMCachePolicy, lmcacheWorkload, lmcachePresets } from './lmcache-review-policy.mjs';
 import {transientPublicationFailure} from './follow-through.mjs';
@@ -935,7 +936,9 @@ async function generate(pr,epoch,manualWhilePaused=false) {
     phase: incomplete?'queued':draft.state === 'draft' ? 'ready' : 'quiet',
     urgentReview:ready.urgentReview===true && draft.state==='draft' && opts.mode==='auto' });
   if (incomplete) return 'reviewSourceIncomplete';
-  log(ciWait?'等待必需 CI，暂不发布评论':draft.state === 'draft' ? '草稿已生成' : '已审查，暂无可反馈的问题', pr.id);
+  const waitingEvidence=policy?.design || policy?.benchmark;
+  log(draft.state==='draft'?'草稿已生成':waitingEvidence?'review.waitingApprovalEvidence':
+    ciWait?'等待必需 CI，暂不发布评论':'已审查，暂无可反馈的问题',pr.id);
   if (!manualWhilePaused && !trackingPaused() && draft.state==='draft' && opts.mode==='auto' && opts.reviewMode==='running' && opts.scan &&
       settings().mode==='auto' && settings().reviewMode==='running' && settings().autoSince===opts.autoSince &&
       JSON.stringify(activeProfile)===JSON.stringify(profile())) {
@@ -1139,9 +1142,20 @@ Return a short plain English reason grounded in the patch for each entry. Set de
   return fingerprint;
 }
 
+export function lmcacheBenchmarkRunnerStatus() {
+  const command=runtime.lmcacheBenchmarkCommand;
+  if (typeof command!=='string' || !command) return 'unconfigured';
+  if (!isAbsolute(command)) return 'unavailable';
+  try {
+    accessSync(command,fsConstants.X_OK);
+    return statSync(command).isFile()?'configured':'unavailable';
+  } catch {return 'unavailable';}
+}
+
 export async function nextLMCacheBenchmark() {
   const command=runtime.lmcacheBenchmarkCommand;
-  if (typeof command!=='string' || !isAbsolute(command)) return {status:'skipped',summary:'benchmarkRunnerUnavailable'};
+  const runner=lmcacheBenchmarkRunnerStatus();
+  if (runner!=='configured') return {status:'skipped',summary:runner==='unconfigured'?'benchmarkRunnerUnavailable':'benchmarkRunnerNotExecutable'};
   if (!settings().scan || settings().reviewMode!=='running' || trackingPaused()) return {status:'skipped',summary:'paused'};
   const now=Date.now();
   const pr=list('pr').find(row=>usesLMCachePolicy(row.repo) && row.githubState==='open' &&

@@ -305,6 +305,8 @@ th[aria-sort] .column-sort span { opacity:1; }
 
 .pr-status { display:flex; flex-wrap:wrap; align-items:center; gap:5px; margin-top:5px; }
 .pr-status .pr-meta { flex-basis:100%; overflow-wrap:anywhere; }
+.review-gate { display:grid; justify-items:start; gap:3px; margin-block:4px; }
+.pr-status .review-gate { flex-basis:100%; }
 
 .instance-columns { display:grid; grid-template-columns:minmax(0,1fr); gap:16px; align-items:start; }
 .deployment-profile-controls { padding:0 18px 16px; }

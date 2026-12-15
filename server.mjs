@@ -13,7 +13,7 @@ import { readFile } from 'node:fs/promises';
 import { randomBytes, createHash } from 'node:crypto';
 import { get, list, put, record, del, log, settings, time, storage, storageFailure, storageTarget, stateDir,
   adminMode, trackingPaused, refreshAdminStorage, sharedRuntime,mongoControl,storageRecords,saveRetention,deleteStorageRecords,sweepRetention,deploymentMongoConfigured,prepareDeploymentStorage } from './store.mjs';
-import { status, poll, nextReview, nextLMCacheBenchmark, startPausedManualReview, nextReviewMaintenance, activeReviews, enqueueManual, regenerate, publish, saveDraft, saveFeedback, confirmHumanComment, learningProposalVisible, learn, onSlack } from './review.mjs';
+import { status, poll, nextReview, nextLMCacheBenchmark, lmcacheBenchmarkRunnerStatus, startPausedManualReview, nextReviewMaintenance, activeReviews, enqueueManual, regenerate, publish, saveDraft, saveFeedback, confirmHumanComment, learningProposalVisible, learn, onSlack } from './review.mjs';
 import { actorIgnored, cleanVipNames, saveIdentity, removeIdentity, recentSlackProfiles, refreshSlackProfiles, suggestSlackProfiles, observedSlackProfile, identifySlack } from './identity.mjs';
 import { checkedProject, projectAllowed, validRepo } from './projects.mjs';
 import { authorFollowupPolicy, checkedAuthorFollowup } from './repository-policy.mjs';
@@ -256,6 +256,7 @@ function snapshot(deployments,releaseUpdate,allowProfileSwitch) {
     taskAgents:tasks.agents,configuredTaskAgent:tasks.configured,
     databaseUsage:adminMode?worker?.databaseUsage || null:databaseUsage,
     workerOnline:adminMode?adminWorkerOnline():true,codexChatRunning:adminMode?worker?.codexChatRunning || null:activeCodexChat(),
+    benchmarkRunner:adminMode?worker?.benchmarkRunner ?? null:lmcacheBenchmarkRunnerStatus(),
     releaseUpdate,deploymentProfile:allowProfileSwitch?switcher.snapshot():null,periodicJobs:{local:scheduler.snapshot(),worker:adminMode?worker?.periodicJobs || []:[]},evolutionWork:evolutionDashboard(),evolution:list('evolution').slice(0,20),troubleshooting:list('troubleshooting').slice(0,20),
     updateLog:{history:release?.history || [],repository:release?.repository ?? null}, status:worker?.status ?? status,
     pullRequests, drafts, own, authorStatus:authorView, reviewDay:reviewDaySnapshot(), assigned:assignedPRSnapshot(),
@@ -955,6 +956,7 @@ createServer((req,res)=>void handleRequest(req,res)).listen(port, '127.0.0.1', (
   if (storage==='mongodb') adminBusy=startAdminCommands((action,input)=>route(action,input,true),()=>({
     defaults:localConfig.defaults, status, authorStatus, activeReviews:activeReviews(), codexChatRunning:activeCodexChat(), databaseUsage,reviewProviders:reviewProviderCapabilities(),taskAgents:taskAgentCapabilities(),codexModels, budget:quota(),
     workspaceTitle:runtime.workspaceTitle, quotaTimeZone:runtime.quotaTimeZone, connections:connectionState(),periodicJobs:scheduler.snapshot(),trafficSource:traffic.source,
+    benchmarkRunner:lmcacheBenchmarkRunnerStatus(),
   }),error=>console.error('Reviewer database control:',error.message),()=>!draining(),scheduler.start);
   if (process.env.REVIEWER_NO_BACKGROUND) return;
   if (slackCodex || slackChannel) scheduler.start(slackCodex?'syncSlackCodex':'syncSlackChannel',

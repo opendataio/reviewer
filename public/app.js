@@ -90,13 +90,35 @@ const chip = phase => `<span class="chip ${phase==='sourceIncomplete'?'checking'
 const hasCurrentConflict=pr=>Boolean(pr.head && pr.mergeStatusHead===pr.head && pr.mergeConflict);
 const currentRequiredCI=pr=>pr.head && pr.ciStatusHead===pr.head ? pr.requiredCI?.ci : 'unknown';
 const waitingOnAuthor=pr=>pr.pendingAuthorReply && ['author','quiet','approved','resolved'].includes(pr.phase);
+function lmcachePendingPolicy(pr) {
+  const policy=pr?.lmcachePolicy;
+  return policy && policy.head===pr.head && !['merged','closed'].includes(pr.phase) && (policy.design || policy.benchmark)?policy:null;
+}
+function lmcacheGateLabels(policy) {
+  return [policy?.design && uiCopy('ui.lmcache-design-wait'),policy?.benchmark && uiCopy('ui.lmcache-benchmark-wait')].filter(Boolean);
+}
+function lmcacheBenchmarkProgress(pr,policy) {
+  const record=pr.lmcacheBenchmark;
+  const status=record?.head===policy.head && record.base===policy.base?record.status:null;
+  if (status==='completed') return uiCopy('review.benchmarkAwaitingVerification');
+  if (state.workerOnline===false) return uiCopy('review.benchmarkWorkerOffline');
+  if (state.benchmarkRunner==='unconfigured') return uiCopy('jobs.result.benchmarkRunnerUnavailable');
+  if (state.benchmarkRunner==='unavailable') return uiCopy('jobs.result.benchmarkRunnerNotExecutable');
+  if (!state.benchmarkRunner) return '';
+  if (pr.paused || state.trackingPaused || state.config.reviewMode==='paused' || !state.config.scan) return uiCopy('review.benchmarkPaused');
+  if (status==='queued' && record.retryAt>Date.now()) return uiCopy('review.benchmarkRetry')+' · '+when(record.retryAt);
+  const key={queued:'review.benchmarkQueued',running:'review.benchmarkRunning',failed:'review.benchmarkFailed'}[status];
+  return key?uiCopy(key):uiCopy('review.benchmarkNoWorkerRun');
+}
 function lmcachePolicyMarkup(pr) {
-  const policy=pr.lmcachePolicy;
-  if (!policy || policy.head!==pr.head) return '';
+  const policy=lmcachePendingPolicy(pr);
+  if (!policy) return '';
+  const gate=(label,reason,progress='')=>`<div class="review-gate"><span class="chip checking">${uiCopy(label)}</span>
+    <div class="pr-meta">${uiCopy(reason)}${progress?`<div>${escape(progress)}</div>`:''}</div></div>`;
   return [
-    policy.design && uiCopy('ui.lmcache-design-wait'),
-    policy.benchmark && uiCopy('ui.lmcache-benchmark-wait'),
-  ].filter(Boolean).map(label=>`<span class="chip checking">${label}</span>`).join('');
+    policy.design && gate('ui.lmcache-design-wait','review.designEvidenceNeeded'),
+    policy.benchmark && gate('ui.lmcache-benchmark-wait','review.benchmarkEvidenceNeeded',lmcacheBenchmarkProgress(pr,policy)),
+  ].filter(Boolean).join('');
 }
 function prStatusMarkup(pr) {
   if (!pr || ['merged','closed'].includes(pr.phase)) return '';
@@ -506,7 +528,7 @@ function reviewHistory() {
     return `<tr data-review-id="${escape(item.id)}" ${searchAttributes({...current,...item})} class="review-history-row">
       <td><button class="link-button pr-title" data-action="detail" data-id="${escape(item.id)}">${escape(item.title || label(item))}</button>
       <div class="pr-meta">${escape(label(item))} · ${changedLinesMarkup(current?.changedLines ?? item.changedLines)}</div>${requestSourceMarkup(item.id,'GitHub')}</td>
-      <td>${chip(item.phase)}${prStatusMarkup(current)}</td>
+      <td>${item.phase==='quiet' && lmcachePendingPolicy(current)?'':chip(item.phase)}${prStatusMarkup(current)}</td>
       <td><div class="review-outcome"><span class="chip ${item.result==='draft'?'reviewer':item.result}">${results[item.result] || uiCopy("ui.reviewed")}</span>
         ${item.approvalUrl && github(item.approvalUrl)?`<a href="${github(item.approvalUrl)}" target="_blank" rel="noreferrer">${item.approvalOrigin==='account-unmarked'?uiCopy("ui.view-existing-approval"):uiCopy("ui.view-approval")}</a>`:''}
         ${item.sentAt?action(uiCopy("ui.view-reviewer-comments"),'reviewer-comments',item.id,'ghost'):''}
@@ -560,6 +582,8 @@ function queue() {
     if (pr.sourceIncomplete && !pr.paused) return phases.sourceIncomplete;
     if (retrying.has(pr.id)) return filters.retrying;
     if (deferred.has(pr.id)) return filters.deferred;
+    const gates=lmcacheGateLabels(lmcachePendingPolicy(pr));
+    if (pr.phase==='quiet' && gates.length) return gates.join(' · ');
     return positions.has(pr.id)?uiCopy("ui.queued-for-automatic-review"):phases[queuePhase(pr)];
   };
   const queueFocus=pr=>{
@@ -572,6 +596,8 @@ function queue() {
     if (ci==='failed') return uiCopy('queue.waitCIFix');
     if (ci==='pending') return uiCopy('ui.waiting-for-ci');
     if (pr.phase==='approved' && !running.has(pr.id)) return uiCopy('queue.checkMerge');
+    const gates=lmcacheGateLabels(lmcachePendingPolicy(pr));
+    if (gates.length && !running.has(pr.id)) return gates.join(' · ');
     if (['quiet','resolved'].includes(pr.phase)) return uiCopy('queue.noReviewAction');
     if (pr.phase==='ready' && !running.has(pr.id) && !retrying.has(pr.id)) return uiCopy('ui.view-draft');
     return queueStatus(pr) || '—';
@@ -595,7 +621,7 @@ function queue() {
       extra:[slackSignal?.slackSource?.workspaceName,slackSignal?.slackSource?.channelName].filter(Boolean),
       ...(pr.phase==='draftPR'?{draft:true}:{})})}><td><button class="link-button pr-title" data-action="detail" data-id="${escape(pr.id)}">${escape(pr.title || label(pr))}</button>
       <div class="pr-meta">${escape(label(pr))}${pr.author ? ' · @'+escape(pr.author):''} · ${changedLinesMarkup(pr.changedLines)}</div></td>
-      <td>${!job && pr.sourceIncomplete && !pr.paused?chip('sourceIncomplete'):retryAt || deferred.has(pr.id) || positions.has(pr.id)?`<span class="chip queued">${retryAt?filters.retrying:deferred.has(pr.id)?filters.deferred:uiCopy("ui.queued-for-automatic-review")}</span>`:chip(job?job.stage==='publish'?'publishing':'reviewing':queuePhase(pr))}${queuePhase(pr)==='manualReview'?manualReviewExplanation(pr):''}${prStatusMarkup(pr)}
+      <td>${!job && pr.sourceIncomplete && !pr.paused?chip('sourceIncomplete'):retryAt || deferred.has(pr.id) || positions.has(pr.id)?`<span class="chip queued">${retryAt?filters.retrying:deferred.has(pr.id)?filters.deferred:uiCopy("ui.queued-for-automatic-review")}</span>`:!job && pr.phase==='quiet' && lmcachePendingPolicy(pr)?'':chip(job?job.stage==='publish'?'publishing':'reviewing':queuePhase(pr))}${queuePhase(pr)==='manualReview'?manualReviewExplanation(pr):''}${prStatusMarkup(pr)}
       ${job?`<div class="pr-meta">${uiCopy("ui.started-at")} ${when(job.startedAt)}</div>`:retryAt?`<div class="description">${retryReasons.has(pr.id)?escape(uiCopy(retryReasons.get(pr.id)))+' · ':''}${uiCopy("ui.earliest-retry")} ${when(retryAt)}</div>`:pr.phase==='oversize'?`<div class="pr-meta">${pr.reviewScope?.lines ?? pr.changedLines} / ${state.config.autoReviewMaxLines} ${uiCopy("ui.label")}</div>`:''}</td>
       <td>${waitingOnAuthor(pr) && !pr.paused && !hasCurrentConflict(pr)
         ?external(pr.pendingAuthorReply.url,queueFocus(pr)):escape(queueFocus(pr))}${pr.otherReview?`<div class="pr-meta">${external(pr.otherReview.url,'@'+pr.otherReview.reviewer)}</div>`:''}
@@ -1768,6 +1794,7 @@ function boardReviewStatus(row) {
   const tracked=trackedPRs.get(row.id);
   const incomplete=tracked?.sourceIncomplete && tracked.head===row.head && !boardEnded(row);
   const running=incomplete && state.activeReviews.some(job=>job.id===row.id);
+  const gates=!boardEnded(row) && tracked?.head===row.head?lmcachePolicyMarkup(tracked):'';
   const reviewers=row.reviewers || [];
   const recentReviews=reviewers.map(item=>{
     const url=github(item.commentUrl || item.reviewUrl);
@@ -1777,7 +1804,8 @@ function boardReviewStatus(row) {
   });
   return `${row.approved?`<span class="chip approved">${uiCopy("ui.approved")}</span>`:''}
         ${incomplete?chip(tracked.paused?'paused':running?'reviewing':'sourceIncomplete'):followup?`<a class="chip author" href="${followup}" target="_blank" rel="noreferrer">${uiCopy("ui.commented-waiting-for-author")}</a>`:
-          row.decision==='CHANGES_REQUESTED'?`<span class="chip author">${uiCopy("ui.changes-requested-2")}</span>`:row.approved?'':uiCopy("ui.pending-review")}
+          row.decision==='CHANGES_REQUESTED'?`<span class="chip author">${uiCopy("ui.changes-requested-2")}</span>`:row.approved || gates?'':uiCopy("ui.pending-review")}
+        ${gates}
         ${row.draft?'<span class="chip draftPR">Draft PR</span>':''}
         ${recentReviews.slice(0,3).join('')}${recentReviews.length>3?`<details><summary>${uiCopy("ui.more-reviewers")}</summary>${recentReviews.slice(3).join('')}</details>`:''}`;
 }
@@ -1887,7 +1915,7 @@ function reviewDayPage() {
       <td>${when(row.updated)}</td>
       <td><div class="row-actions">${row.removed || boardEnded(row)?'':`
         ${slackAdmitted?action(uiCopy("ui.slack-priority-no-quota-charge"),'show-quota-free','','ghost'):
-          queued?`<span class="chip watching">${uiCopy("ui.queued-for-review")}</span>`:!own && !row.draft?action(uiCopy("ui.queue-for-review-no-quota-charge"),'review-day-queue',row.id,'ghost'):''}
+          queued?`<span class="chip watching">${uiCopy("ui.queued-for-review")}</span>`:!own && !row.draft && !lmcachePendingPolicy(tracked)?action(uiCopy("ui.queue-for-review-no-quota-charge"),'review-day-queue',row.id,'ghost'):''}
         ${row.merge==='conflicting' && !row.stale?(reminder?`<a href="${reminder}" target="_blank" rel="noreferrer">${uiCopy("ui.view-conflict-reminder")}</a>`:
           own?`<a href="${link}" target="_blank" rel="noreferrer">${uiCopy("ui.resolve-conflicts-on-github")}</a>`:action(uiCopy("ui.ask-author-to-resolve-conflicts"),'review-day-conflict',row.id,'ghost')):
           row.ready?`<a href="${link}" target="_blank" rel="noreferrer">${uiCopy("ui.merge-on-github")}</a>`:''}
@@ -2360,7 +2388,6 @@ function detail(key) {
   const form = draft ? `<form class="form" data-form="draft" data-id="${escape(key)}" data-version="${escape(draft.version)}">
     <div><span class="description">${uiCopy(draft.reviewSession?.incomplete?"ui.last-review-attempt":"ui.last-reviewed")}</span> · ${when(draft.at)}${reviewRunDetails(draft)}</div>
     ${reviewSessionDetails(draft.reviewSession)}
-    ${lmcachePolicyMarkup(pr)}
     ${draft.limited?`<p class="notice">${uiCopy("ui.some-files-or-diffs-were-truncated-comments-cover-the")}</p>`:''}
     ${stale?`<p class="notice">${uiCopy("ui.this-draft-is-for-an-older-commit-or-request")}</p>`:''}
     ${uncertain?`<p class="notice">${uiCopy("ui.the-last-publish-could-not-be-confirmed-continuing-checks")}</p>`:''}
@@ -2369,7 +2396,7 @@ function detail(key) {
     ${draft.resolvedThreads?.length?`<div><span class="description">${uiCopy("ui.review-threads-resolved")}</span><ul>${threadRows(draft.resolvedThreads)}</ul></div>`:''}
     ${(writable || uncertain) && draft.resolutions?.length?`<div><span class="description">${uiCopy("ui.suggested-thread-resolutions")}</span><ul>${threadRows(draft.resolutions.filter(item=>!draft.resolvedThreads?.some(done=>done.id===item.id)))}</ul></div>`:''}
     ${draft.approve?`<p class="description">${draft.state==='approved'?(draft.approvalOrigin==='account-unmarked'?uiCopy("ui.verified-existing-account-approval"):uiCopy("ui.approved-on-github")):uiCopy("ui.approval-recommended")}</p>`:
-      draft.reviewSession?.incomplete?'':draft.state==='quiet'?`<p class="description">${uiCopy("ui.reviewed-no-feedback-to-post")}</p>`:resolveOnly?'':`<label>${draft.replyTo ? uiCopy("ui.inline-reply") : uiCopy("ui.summary")}<textarea name="summary" ${writable?'':'readonly'}>${escape(draftText.summary)}</textarea></label>`}
+      draft.reviewSession?.incomplete?'':draft.state==='quiet'?(lmcachePendingPolicy(pr)?'':`<p class="description">${uiCopy("ui.reviewed-no-feedback-to-post")}</p>`):resolveOnly?'':`<label>${draft.replyTo ? uiCopy("ui.inline-reply") : uiCopy("ui.summary")}<textarea name="summary" ${writable?'':'readonly'}>${escape(draftText.summary)}</textarea></label>`}
     ${draft.comments.map((comment,i)=>`<label>${escape(comment.path)} · ${comment.line}<textarea name="comment${i}" ${writable?'':'readonly'}>${escape(draft.saved ? draft.saved.comments.find(x=>x.path===comment.path&&x.line===comment.line)?.body || '' : comment.body)}</textarea></label>`).join('')}
     <label>${uiCopy("ui.feedback-for-the-reviewer")} <small>${uiCopy("ui.for-example-ask-why-before-suggesting-a-change")}</small><textarea name="note" placeholder="${uiCopy("ui.what-sounds-like-you-what-would-you-change")}"></textarea></label>
     <div class="actions">${writable ? (draft.approve ? `<button name="submit" value="publish" class="button primary">${uiCopy("ui.approve-on-github")}</button>` :
@@ -2389,7 +2416,8 @@ function detail(key) {
     ${slackRequestSource(pr.triggers.findLast(signal=>signal.kind==='slack') || pr.intake)}
     ${Number.isSafeInteger(pr.changedLines)?`<p class="description">${uiCopy("ui.changed-lines")} ${pr.changedLines}${pr.reviewScope && pr.reviewScope.lines!==pr.changedLines?` ${uiCopy("ui.lines-counted-toward-automatic-review")} ${pr.reviewScope.lines}`:''} ${uiCopy("ui.automatic-review-limit")} ${state.config.autoReviewMaxLines}</p>`:''}
     ${reviewed?publishedCommentsSection(uiCopy("ui.comments-posted-by-reviewer")):''}
-    ${form}${summaryMarkup(state.approvals.find(x=>x.id===key))}`,chip(pr.sourceIncomplete && !pr.paused?(state.activeReviews.some(job=>job.id===key)?'reviewing':'sourceIncomplete'):pr.phase)+manualReviewExplanation(pr)+prStatusMarkup(pr));
+    ${form}${summaryMarkup(state.approvals.find(x=>x.id===key))}`,(pr.sourceIncomplete && !pr.paused?chip(state.activeReviews.some(job=>job.id===key)?'reviewing':'sourceIncomplete'):
+      pr.phase==='quiet' && lmcachePendingPolicy(pr)?'':chip(pr.phase))+manualReviewExplanation(pr)+prStatusMarkup(pr));
   attachPRContext(key);
   if (reviewed) loadPublishedComments(key);
 }
