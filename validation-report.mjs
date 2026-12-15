@@ -4,14 +4,16 @@ export function preCommitFailure(error) {
   const failures=lines.filter(line=>/\.{3,}\s*(?:\([^)]*\)\s*)?(?:Failed|Error)\s*$|^- hook id:|^- exit code:|files were modified by this hook|command not found|No such file or directory/.test(line));
   if(error.killed) failures.unshift('执行超时或被终止，整轮校验未完成');
   if(error.code==='ERR_CHILD_PROCESS_STDIO_MAXBUFFER') failures.unshift('校验输出超过上限，整轮结果未确认');
-  let failedHook=false,diagnostic;
+  let failedHook=false,diagnostic,diagnosticHook;
   for (const line of lines) {
     const result=line.match(/\.{3,}\s*(?:\([^)]*\)\s*)?(Passed|Failed|Error|Skipped)\s*$/)?.[1];
     if (result) {
       failedHook=result==='Failed' || result==='Error';
+      diagnosticHook=undefined;
       continue;
     }
     if (!failedHook) continue;
+    if (line.startsWith('- hook id:')) diagnosticHook=line;
     const message=line.trim().replace(/^E\s{2,}(?=[\w.]*(?:Error|Exception):)/, '');
     if (message !== line.trim()) {
       diagnostic=line;
@@ -33,7 +35,7 @@ export function preCommitFailure(error) {
   let excerpt=diagnostic?.trim() || '';
   let context=excerpt?summary:'';
   if (context && context.length+separator.length+excerpt.length>bodyLimit) {
-    const hook=failures.find(line=>line.startsWith('- hook id:'))?.slice(0,70);
+    const hook=diagnosticHook?.slice(0,70);
     context=failures.filter(line=>/^执行超时|^校验输出超过上限/.test(line)).concat(hook || []).join(separator);
   }
   if (excerpt.length + (context?context.length+separator.length:0)>bodyLimit) {
