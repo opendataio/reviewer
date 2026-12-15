@@ -286,7 +286,7 @@ export async function enqueueManual(value,urgent = false,selectedRepo,channelEve
   if (channelEvent && pr?.approvalDismissed) return null;
   const signal=newestTrigger(pr);
   if (pr?.head===remote.head.sha && (runningReviews.has(key) ||
-      (channelEvent && ['queued','ready','quiet','author','approved'].includes(pr.phase) && signal?.kind==='reviewDaySlack') ||
+      (channelEvent && ['queued','ready','quiet','author','approved'].includes(pr.phase) && ['reviewDaySlack','manual'].includes(signal?.kind)) ||
       (pr.phase==='queued' && signal?.kind==='manual' && (!adminReview || signal.adminReview) &&
         (manualPriority(pr) || (!urgent && !channelEvent))))) return channelEvent?signal?.id || key:key;
   const draft=get('draft',key);
