@@ -68,8 +68,8 @@ export async function readSlackCodexSnapshot(call,{channel,linkId,oldest,latest,
 
 async function withSlackCodex({model,binary=resolveCodexBinary()},work) {
   const directory=await mkdtemp(join(tmpdir(),'reviewer-slack-codex-'));
-  const deadline=AbortSignal.timeout(45000);
-  const signal=jobSignal()?AbortSignal.any([jobSignal(),deadline]):deadline;
+  const deadline=new AbortController();
+  const signal=jobSignal()?AbortSignal.any([jobSignal(),deadline.signal]):deadline.signal;
   let child,reader;
   try {
     child=spawn(binary,['--disable','shell_tool','--disable','chronicle',
@@ -88,19 +88,25 @@ async function withSlackCodex({model,binary=resolveCodexBinary()},work) {
     async function rpc(method,params) {
       signal.throwIfAborted();
       const current=++id;
-      send({method,id:current,params});
-      for (;;) {
-        const line=await response.next();
-        if (line.done || line.value.length>1024*1024) throw Error('slackCodexFailed');
-        let payload;
-        try {payload=JSON.parse(line.value);} catch {continue;}
-        if (payload?.method && payload.id!==undefined) {
-          send({id:payload.id,error:{code:-32601,message:'Unavailable in the Slack polling client'}});
-          continue;
+      // GitHub intake can take longer than a Slack RPC. Time only the pending response.
+      const timer=setTimeout(()=>deadline.abort(),45000);
+      try {
+        send({method,id:current,params});
+        for (;;) {
+          const line=await response.next();
+          if (line.done || line.value.length>1024*1024) throw Error('slackCodexFailed');
+          let payload;
+          try {payload=JSON.parse(line.value);} catch {continue;}
+          if (payload?.method && payload.id!==undefined) {
+            send({id:payload.id,error:{code:-32601,message:'Unavailable in the Slack polling client'}});
+            continue;
+          }
+          if (payload?.id!==current) continue;
+          if (payload.error) throw Error('slackCodexFailed');
+          return payload.result;
         }
-        if (payload?.id!==current) continue;
-        if (payload.error) throw Error('slackCodexFailed');
-        return payload.result;
+      } finally {
+        clearTimeout(timer);
       }
     }
     await rpc('initialize',{clientInfo:{name:'reviewer',title:'Reviewer',version:'0.1.0'},
@@ -112,7 +118,7 @@ async function withSlackCodex({model,binary=resolveCodexBinary()},work) {
     const call=(tool,args)=>rpc('mcpServer/tool/call',{threadId,server:'codex_apps',tool,arguments:args});
     return await work(call);
   } catch(error) {
-    if (deadline.aborted) throw Error('slackCodexTimedOut');
+    if (deadline.signal.aborted) throw Error('slackCodexTimedOut');
     if (error?.message==='slackCodexChannelIncomplete') throw error;
     throw Error('slackCodexFailed');
   } finally {
