@@ -3,7 +3,7 @@ export { requiredReviewDayCI } from './pr-status.mjs';
 import { createHash } from 'node:crypto';
 import { gh, parsePR, pull, pullReviews, viewer } from './github.mjs';
 import { ciPlan, fullLabelFor } from './author-policy.mjs';
-import { changedLines } from './review-policy.mjs';
+import { changedLines, outsideReviewScope, reviewScopeLines } from './review-policy.mjs';
 import { enqueueManual, nextReview } from './review.mjs';
 import { reviewMarkers,reviewOrigin } from './review-origin.mjs';
 import { projectAllowed, projectDays, validRepo } from './projects.mjs';
@@ -112,17 +112,24 @@ export function reviewDaySnapshot() {
   const projects=projectList();
   const board=get(boardBucket,'current');
   const slack=reviewDaySlackConfig();
+  const limit=settings().autoReviewMaxLines;
   const rows=(board?.rows || []).filter(row=>!row.draft && visibleSource(row,slack) && projects.some(repo=>repo.toLowerCase()===row.repo.toLowerCase()) &&
     (!row.private || settings().private))
-    .map(row=>({...row,small:row.changedLines!==undefined && row.changedLines<=lineLimit && Date.parse(row.created)>=cutoff,
-      slackSource:inSlackWindow(row.slackSource,slack)?row.slackSource:undefined,
-      localReviewAt:localReviewTime(row.id),
-      reviewers:(row.reviewers || []).filter(reviewer=>Date.parse(reviewerActivityAt(reviewer))>=now-reviewerWindowMs),
-      reminder:get('reviewDayConflict',reminderKey(row))?.url || '',
-      ciReminder:get('reviewDayCI',reminderKey(row))?.url || '',
-      canAnalyzeCI:Boolean(repositoryPolicy(row.repo)?.skip?.label && (row.state==='OPEN' || (!row.state && !row.stale))),
-      validation:reviewDayValidation(row),
-      removed:Boolean(get('reviewDayRemoved',row.id))}));
+    .map(row=>{
+      const slackSource=inSlackWindow(row.slackSource,slack)?row.slackSource:undefined;
+      const tracked=slackSource && get('pr',row.id);
+      const automaticReviewScope=tracked && !tracked.paused && tracked.head===row.head && row.state==='OPEN' &&
+        outsideReviewScope(tracked,limit)?{changedLines:tracked.changedLines,countedLines:reviewScopeLines(tracked),limit}:undefined;
+      return {...row,small:row.changedLines!==undefined && row.changedLines<=lineLimit && Date.parse(row.created)>=cutoff,
+        slackSource,automaticReviewScope,
+        localReviewAt:localReviewTime(row.id),
+        reviewers:(row.reviewers || []).filter(reviewer=>Date.parse(reviewerActivityAt(reviewer))>=now-reviewerWindowMs),
+        reminder:get('reviewDayConflict',reminderKey(row))?.url || '',
+        ciReminder:get('reviewDayCI',reminderKey(row))?.url || '',
+        canAnalyzeCI:Boolean(repositoryPolicy(row.repo)?.skip?.label && (row.state==='OPEN' || (!row.state && !row.stale))),
+        validation:reviewDayValidation(row),
+        removed:Boolean(get('reviewDayRemoved',row.id))};
+    });
   return {rows,days,lineLimit,configured:projects.length>0,lastSync:board?.at || '',lastDiscovery:board?.discovery || '',
     slack,window:reviewDayWindow(now),reports:reviewDayReports(),
     slackWorkspaces:(localConfig.slackAccounts || []).map(({workspace,name})=>({workspace,name})),...status};
@@ -603,20 +610,24 @@ async function queueSlackRequests() {
   const config=reviewDaySlackConfig();
   if (trackingPaused() || !settings().scan || !config.enabled || !config.windowActive) return;
   const rows=savedRows();
+  // Older workers stored the size hold as a generic manual outcome without tracking the PR.
+  const admissionPending=(task,row)=>!task.trigger &&
+    (!task.outcome && !task.queueChecked ||
+      task.outcome==='manual review needed' && row?.changedLines>settings().autoReviewMaxLines);
   const tasks=list('reviewDaySlackWork').filter(task=>activeSlackTask(task,config) &&
-    !task.trigger && !task.outcome && !task.queueChecked && (task.queueRetryAt || 0)<=Date.now()).slice(0,24);
+    admissionPending(task,rows.get(task.pr)) && (task.queueRetryAt || 0)<=Date.now()).slice(0,24);
   if (!tasks.length) return;
   const account=await viewer();
   let queued=false;
   for (const task of tasks) {
     checkJobCancellation();
+    const row=rows.get(task.pr);
     const canQueue=()=>{
       const current=reviewDaySlackConfig(),saved=get('reviewDaySlackWork',task.id);
       return !trackingPaused() && settings().scan && current.windowActive && cursorKey(current)===cursorKey(config) &&
-        activeSlackTask(task,current) && saved && !saved.trigger && !saved.queueChecked;
+        saved && activeSlackTask(saved,current) && admissionPending(saved,row);
     };
-    if (!canQueue()) break;
-    const row=rows.get(task.pr);
+    if (!canQueue()) continue;
     try {
       let trigger='',outcome='';
       if (row && eligibleProject(row.repo) && !get('reviewDayRemoved',task.pr) &&
@@ -626,11 +637,12 @@ async function queueSlackRequests() {
         const conflict=row.merge==='conflicting';
         trigger=conflict?'':await enqueueManual(row.url,false,row.repo,{id:task.id,at:task.at},{canQueue});
         if (trigger===false || !canQueue()) continue;
-        outcome=conflict?'conflict':trigger===null?'manual review needed':'';
+        outcome=conflict?'conflict':trigger===null?'manualReview':'';
       }
+      const tracked=trigger && get('pr',task.pr);
       put('reviewDaySlackWork',task.id,{...get('reviewDaySlackWork',task.id),queueChecked:true,
-        head:trigger?get('pr',task.pr)?.head:row?.head ?? task.head,trigger,outcome});
-      queued ||= Boolean(trigger);
+        head:tracked?.head ?? row?.head ?? task.head,trigger,outcome});
+      queued ||= Boolean(tracked && !outsideReviewScope(tracked));
     } catch {
       checkJobCancellation();
       if (canQueue()) put('reviewDaySlackWork',task.id,{...get('reviewDaySlackWork',task.id),queueRetryAt:Date.now()+60000});

@@ -283,7 +283,7 @@ export async function enqueueManual(value,urgent = false,selectedRepo,channelEve
   };
   pr=get('pr',key);
   if (!canQueue() || pr?.paused || (channelEvent && (trackingPaused() || !settings().scan)) || !allowed(target.repo) || blocked(remote.user.login)) return false;
-  if (channelEvent && (pr?.approvalDismissed || outsideReviewScope({...size,repo:target.repo,reviewSizeAdmitted:reviewSizeAdmitted(pr)}))) return null;
+  if (channelEvent && pr?.approvalDismissed) return null;
   const signal=newestTrigger(pr);
   if (pr?.head===remote.head.sha && (runningReviews.has(key) ||
       (channelEvent && ['queued','ready','quiet','author','approved'].includes(pr.phase) && signal?.kind==='reviewDaySlack') ||
@@ -298,12 +298,13 @@ export async function enqueueManual(value,urgent = false,selectedRepo,channelEve
       ...(adminReview && {adminReview:true}),head:remote.head.sha};
   trigger(target,event);
   const queued=get('pr',key);
-  put('pr',key,{...queued,repo:remote.base.repo.full_name,number:remote.number,title:remote.title,url:remote.html_url,
+  const tracked={...queued,repo:remote.base.repo.full_name,number:remote.number,title:remote.title,url:remote.html_url,
     author:remote.user.login,head:remote.head.sha,private:remote.base.repo.private,githubState:remote.state,
     merged:false,remoteUpdated:remote.updated_at,phase:'queued',approved,approvalDismissed:false,
-    ...size,urgentReview:urgent || pr?.urgentReview===true});
+    ...size,urgentReview:urgent || pr?.urgentReview===true};
+  put('pr',key,tracked);
   del('retry',key);
-  log(channelEvent?'Review Day · Slack':urgent?'手动优先审查已入队 · 免额度':'手动审查已入队',key);
+  if (!outsideReviewScope(tracked)) log(channelEvent?'Review Day · Slack':urgent?'手动优先审查已入队 · 免额度':'手动审查已入队',key);
   return channelEvent?event.id:key;
 }
 

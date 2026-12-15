@@ -519,6 +519,11 @@ function changedLinesMarkup(lines) {
   const count=Number.isSafeInteger(lines) && lines>=0 ? lines.toLocaleString(language) : '—';
   return `<span class="pr-changed-lines">${uiCopy("ui.changed-lines")} ${count}</span>`;
 }
+function automaticReviewScopeMarkup(changedLines,countedLines,limit) {
+  return `<div class="pr-meta">${changedLinesMarkup(changedLines)}${Number.isSafeInteger(countedLines) && countedLines!==changedLines?
+    ` ${uiCopy("ui.lines-counted-toward-automatic-review")} ${countedLines.toLocaleString(language)}`:''}
+    ${uiCopy("ui.automatic-review-limit")} ${limit.toLocaleString(language)}</div>`;
+}
 function reviewHistory() {
   const history=state.reviewHistory.filter(matchesProject);
   const activeRows=history.filter(item=>!item.removed);
@@ -629,7 +634,7 @@ function queue() {
       ...(pr.phase==='draftPR'?{draft:true}:{})})}><td><button class="link-button pr-title" data-action="detail" data-id="${escape(pr.id)}">${escape(pr.title || label(pr))}</button>
       <div class="pr-meta">${escape(label(pr))}${pr.author ? ' · @'+escape(pr.author):''} · ${changedLinesMarkup(pr.changedLines)}</div></td>
       <td>${!job && pr.sourceIncomplete && !pr.paused?chip('sourceIncomplete'):retryAt || deferred.has(pr.id) || positions.has(pr.id)?`<span class="chip queued">${retryAt?filters.retrying:deferred.has(pr.id)?filters.deferred:uiCopy("ui.queued-for-automatic-review")}</span>`:!job && pr.phase==='quiet' && lmcachePendingPolicy(pr)?'':chip(job?job.stage==='publish'?'publishing':'reviewing':queuePhase(pr))}${queuePhase(pr)==='manualReview'?manualReviewExplanation(pr):''}${prStatusMarkup(pr)}
-      ${job?`<div class="pr-meta">${uiCopy("ui.started-at")} ${when(job.startedAt)}</div>`:retryAt?`<div class="description">${retryReasons.has(pr.id)?escape(uiCopy(retryReasons.get(pr.id)))+' · ':''}${uiCopy("ui.earliest-retry")} ${when(retryAt)}</div>`:pr.phase==='oversize'?`<div class="pr-meta">${pr.reviewScope?.lines ?? pr.changedLines} / ${state.config.autoReviewMaxLines} ${uiCopy("ui.label")}</div>`:''}</td>
+      ${job?`<div class="pr-meta">${uiCopy("ui.started-at")} ${when(job.startedAt)}</div>`:retryAt?`<div class="description">${retryReasons.has(pr.id)?escape(uiCopy(retryReasons.get(pr.id)))+' · ':''}${uiCopy("ui.earliest-retry")} ${when(retryAt)}</div>`:pr.phase==='oversize'?automaticReviewScopeMarkup(pr.changedLines,pr.reviewScope?.lines ?? pr.changedLines,state.config.autoReviewMaxLines):''}</td>
       <td>${waitingOnAuthor(pr) && !pr.paused && !hasCurrentConflict(pr)
         ?external(pr.pendingAuthorReply.url,queueFocus(pr)):escape(queueFocus(pr))}${pr.otherReview?`<div class="pr-meta">${external(pr.otherReview.url,'@'+pr.otherReview.reviewer)}</div>`:''}
       ${activeRequest && signal?.label?`<div class="description">${escape(signal.label)}</div>`:''}${activeRequest && slackSignal && slackSignal!==signal?`<div class="description">${escape(slackSignal.label)}</div>`:''}${activeRequest?slackRequestSource(slackSignal):''}${activeRequest && quotaFree.has(pr.id)?`<div class="description">${priority}</div>`:''}</td><td>${when(pr.checked)}</td>
@@ -1922,6 +1927,7 @@ function reviewDayPage() {
     const sourceLabel=source?'Slack: #'+escape(source.channel):'';
     const slackURL=/^https:\/\/[a-zA-Z0-9-]+\.slack\.com\/archives\/[CG][A-Z0-9]+\/p\d+$/.test(source?.url || '')?escape(source.url):'';
     const tracked=state.pullRequests.find(item=>item.id===row.id && item.head===row.head);
+    const scope=row.automaticReviewScope;
     const slackAdmitted=source && tracked?.triggers.some(event=>event.kind==='reviewDaySlack' && event.head===row.head);
     const queued=tracked && ['queued','checking','ready'].includes(tracked.phase) && state.quotaExempt.includes(row.id);
     return `<tr ${searchAttributes(row,boardSearch(row,source?['slack', ...(row.githubSource?['github']:[])]:['github']))}>
@@ -1932,14 +1938,15 @@ function reviewDayPage() {
       <td>${source?`${slackURL?`<a href="${slackURL}" target="_blank" rel="noreferrer" data-no-translate>${sourceLabel} ↗</a>`:sourceLabel}
         ${row.githubSource?' · GitHub':''}${source.name?`<div class="pr-meta">${escape(source.name)}</div>`:''}`:'GitHub'}${requestSourceMarkup(row.id)}</td>
       <td>${row.changedLines ?? '—'}</td>
-      <td>${boardReviewStatus(row)}</td>
+      <td>${scope?`${chip('oversize')}${automaticReviewScopeMarkup(scope.changedLines,scope.countedLines,scope.limit)}`:boardReviewStatus(row)}</td>
       <td>${boardMergeStatus(row)}</td>
       <td>${boardCIStatus(row)}
         ${ciPlanMarkup(row.validation)}
         ${row.canAnalyzeCI && !row.removed?action(row.validation?uiCopy("ui.reanalyze-ci-scope"):uiCopy("ui.analyze-ci-scope"),'review-day-ci-plan',row.id,'ghost'):''}</td>
       <td>${when(row.updated)}</td>
       <td><div class="row-actions">${row.removed || boardEnded(row)?'':`
-        ${slackAdmitted?action(uiCopy("ui.slack-priority-no-quota-charge"),'show-quota-free','','ghost'):
+        ${scope && !own?action(uiCopy("ui.review-now"),'review-day-queue',row.id,'ghost'):
+          slackAdmitted?action(uiCopy("ui.slack-priority-no-quota-charge"),'show-quota-free','','ghost'):
           queued?`<span class="chip watching">${uiCopy("ui.queued-for-review")}</span>`:!own && !row.draft && !lmcachePendingPolicy(tracked)?action(uiCopy("ui.queue-for-review-no-quota-charge"),'review-day-queue',row.id,'ghost'):''}
         ${row.merge==='conflicting' && !row.stale?(reminder?`<a href="${reminder}" target="_blank" rel="noreferrer">${uiCopy("ui.view-conflict-reminder")}</a>`:
           own?`<a href="${link}" target="_blank" rel="noreferrer">${uiCopy("ui.resolve-conflicts-on-github")}</a>`:action(uiCopy("ui.ask-author-to-resolve-conflicts"),'review-day-conflict',row.id,'ghost')):
