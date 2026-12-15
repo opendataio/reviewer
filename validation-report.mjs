@@ -30,7 +30,7 @@ export function preCommitFailure(error) {
     (diagnostic?'':output.trim()?output.trim().slice(-250):error.message);
   const separator=' · ';
   const bodyLimit=300;
-  let excerpt=diagnostic?.trim() || '';
+  let excerpt=diagnostic?.trim().replace(/^E\s{2,}(?=[\w.]*(?:Error|Exception):)/, '') || '';
   let context=excerpt?summary:'';
   if (context && context.length+separator.length+excerpt.length>bodyLimit) {
     const hook=failures.find(line=>line.startsWith('- hook id:'))?.slice(0,70);
