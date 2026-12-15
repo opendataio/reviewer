@@ -60,7 +60,7 @@ Use **one worker per database**. Multiple administrators may share it. While the
 
 ### 1. Try a standalone worker
 
-Install **Node.js 24+**, Git, and the GitHub CLI. Authenticate the GitHub account Reviewer should use. Install and sign in to Codex CLI if you choose the Codex provider; the other built-in provider is Doubao API.
+Install **Node.js 24+**, Git, and the GitHub CLI. Authenticate the GitHub account Reviewer should use. Install and sign in to Codex CLI if you choose the Codex provider. You can select other review providers in **Connections & settings**.
 
 ```sh
 git clone https://github.com/opendataio/reviewer.git
