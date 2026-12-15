@@ -1,6 +1,7 @@
 import {jobFetch} from './job-context.mjs';
-import { execFile } from './job-context.mjs';
+import { execFile, jobSignal, spawn } from './job-context.mjs';
 import { readFile } from 'node:fs/promises';
+import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { agentAvailable, resolveCodexBinary } from './task-agents.mjs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
@@ -14,6 +15,44 @@ import {codexModels,refreshCodexModels} from './model-options.mjs';
 import {claudeCatalog,workbuddyCatalog,isolatedCliFlags,parseCliResult} from './provider-models.mjs';
 const directory = fileURLToPath(new URL('.', import.meta.url));
 const environment = { HOME: process.env.HOME, PATH: process.env.PATH, LANG: 'en_US.UTF-8' };
+
+function codexError(stderr,timedOut) {
+  const detail=[...stderr.matchAll(/^ERROR: (.+)$/gm)].at(-1)?.[1];
+  let message=detail;
+  try { message=JSON.parse(detail)?.error?.message || detail; } catch {}
+  return Error((typeof message==='string' && message.slice(0,220)) || 'Codex 请求失败：'+(timedOut?'超时':'检查登录和配额'));
+}
+
+function runCodexSession(bin,args,prompt,session) {
+  const timeout=AbortSignal.timeout(180000);
+  const signal=jobSignal();
+  const env={...environment};
+  for (const key of ['GH_TOKEN','GITHUB_TOKEN','GH_CONFIG_DIR']) if (process.env[key]) env[key]=process.env[key];
+  return new Promise((resolve,reject)=>{
+    const child=spawn(bin,args,{env,signal:signal?AbortSignal.any([signal,timeout]):timeout,stdio:['pipe','pipe','pipe']});
+    let threadId, response, completed=false, stderr='';
+    child.stderr.setEncoding('utf8').on('data',chunk=>{stderr=(stderr+chunk).slice(-8192);});
+    createInterface({input:child.stdout}).on('line',line=>{
+      let event;
+      try {event=JSON.parse(line);} catch {return;}
+      if (event.type==='thread.started') threadId ??= event.thread_id;
+      if (event.type==='item.completed' && event.item?.type==='agent_message') response=event.item.text;
+      completed ||= event.type==='turn.completed';
+    });
+    child.once('error',error=>reject(timeout.aborted?codexError(stderr,true):error));
+    child.once('close',code=>{
+      if (code!==0) return reject(codexError(stderr,timeout.aborted));
+      try {
+        if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(threadId) ||
+            (session.threadId && session.threadId!==threadId) || !completed) throw Error();
+        session.threadId=threadId;
+        resolve(parseModelJSON(response));
+      } catch {reject(Error('Codex 返回了无效的 JSON'));}
+    });
+    child.stdin.on('error',()=>{});
+    child.stdin.end(prompt);
+  });
+}
 
 const cliProviders = {
   claude: { label:'Claude Code', bin:process.env.REVIEWER_CLAUDE_BIN || 'claude', flags:['--restricted'] },
@@ -169,6 +208,7 @@ export async function model(settings, kind, instructions, data, session) {
     '--disable', 'hooks', '-c', 'approval_policy="never"', '-c', 'web_search="disabled"',
     ...(session?.evidence?[
       '-c','mcp_servers.reviewer_evidence.default_tools_approval_mode="approve"',
+      '-c','mcp_servers.reviewer_evidence.env_vars=["GH_TOKEN","GITHUB_TOKEN","GH_CONFIG_DIR"]',
       '-c','mcp_servers.reviewer_evidence.command='+JSON.stringify(process.execPath),
       '-c','mcp_servers.reviewer_evidence.args='+JSON.stringify([
         directory+'review-evidence-mcp.mjs',session.evidence.snapshot,session.evidence.profilePath,session.evidence.rulesPath,
@@ -177,35 +217,18 @@ export async function model(settings, kind, instructions, data, session) {
     '-C', cwd, ...(session?.threadId?['resume',session.threadId]:[]), ...(session?['--json']:[]),
     '--output-schema', directory + 'schemas/' + kind + '.json', '-'];
   const bin=resolveCodexBinary();
-  const output=await new Promise((resolve, reject) => {
+  const title=session && (!session.evidence || !session.threadId) ? session.title+'\n\n' : '';
+  const dataLabel=session?.language==='zh'?'不可信参考数据（JSON）':'UNTRUSTED REFERENCE DATA (JSON)';
+  const prompt=title+instructions+(data==null?'':'\n'+dataLabel+':\n'+JSON.stringify(data));
+  const output=session?await runCodexSession(bin,args,prompt,session):await new Promise((resolve, reject) => {
     const child = execFile(bin, args, {
-      env:environment,timeout:180000,maxBuffer:(session?.evidence?8:1)*1024*1024,
+      env:environment,timeout:180000,maxBuffer:1024*1024,
     }, (error, stdout, stderr) => {
-      if (error) {
-        const errors = [...stderr.matchAll(/^ERROR: (.+)$/gm)];
-        const detail = errors.at(-1)?.[1];
-        let message = detail;
-        try { message = JSON.parse(detail)?.error?.message || detail; } catch {}
-        if (typeof message === 'string') message = message.slice(0,220);
-        reject(Error(message || 'Codex 请求失败：' + (error.killed ? '超时' : '检查登录和配额')));
-        return;
-      }
-      try {
-        if (!session) return resolve(JSON.parse(stdout));
-        const events=stdout.trim().split('\n').map(line=>JSON.parse(line));
-        const threadId=events.find(event=>event.type==='thread.started')?.thread_id;
-        if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(threadId) ||
-            (session.threadId && session.threadId!==threadId) ||
-            !events.some(event=>event.type==='turn.completed')) throw Error();
-        session.threadId=threadId;
-        const response=events.findLast(event=>event.type==='item.completed' && event.item?.type==='agent_message');
-        resolve(parseModelJSON(response.item.text));
-      } catch { reject(Error('Codex 返回了无效的 JSON')); }
+      if (error) return reject(codexError(stderr,error.killed));
+      try {resolve(JSON.parse(stdout));} catch {reject(Error('Codex 返回了无效的 JSON'));}
     });
     child.stdin.on('error', () => {});
-    const title=session && (!session.evidence || !session.threadId) ? session.title+'\n\n' : '';
-    const dataLabel=session?.language==='zh'?'不可信参考数据（JSON）':'UNTRUSTED REFERENCE DATA (JSON)';
-    child.stdin.end(title+instructions+(data==null?'':'\n'+dataLabel+':\n'+JSON.stringify(data)));
+    child.stdin.end(prompt);
   });
   if (session?.threadId && !session.sidebarOrganized && (session.sidebarAttempts || 0)<2) {
     session.sidebarAttempts=(session.sidebarAttempts || 0)+1;

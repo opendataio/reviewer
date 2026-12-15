@@ -1016,7 +1016,7 @@ const data={
   'repos/${repo}/pulls/77/reviews?per_page=100':[approvalDismissed?
     [{id:700,state:'DISMISSED',user:{login:'viewer'},body:${JSON.stringify(reviewMarker)}}]:[]],
   'repos/${repo}/pulls/77/files?per_page=100':[[{filename:workflowEdit?'renamed.yml':'src/change.py',
-    previous_filename:workflowEdit?'.github/workflows/old.yml':undefined,patch:'@@ -1 +1 @@\\n+if not value: return'}]],
+    previous_filename:workflowEdit?'.github/workflows/old.yml':undefined,additions:1,deletions:0,patch:'@@ -1 +1 @@\\n+if not value: return'}]],
   'repos/${repo}/pulls?state=open&head=author%3Atopic&per_page=100':[[${JSON.stringify(maintenancePR)}]],
   'repos/${repo}/pulls/42':{...${JSON.stringify(maintenancePR)},number:42,additions:1,deletions:0,
     title:'Slack bulletin',html_url:'https://github.com/${repo}/pull/42',
@@ -1054,8 +1054,28 @@ console.log(JSON.stringify(data[endpoint]));
 const modelFixture=join(temporary,'codex');
 await writeFile(modelFixture,`#!${process.execPath}
 import {readFileSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
 import assert from 'node:assert/strict';
 const input=readFileSync(0,'utf8').split('UNTRUSTED REFERENCE DATA (JSON):').at(-1);
+if (process.argv.includes('--json')) {
+  const arg=process.argv.find(arg=>arg.startsWith('mcp_servers.reviewer_evidence.args='));
+  const command=JSON.parse(arg.slice(arg.indexOf('=')+1));
+  const request=['rules','patches','overview'].map((section,id)=>JSON.stringify({jsonrpc:'2.0',id,method:'tools/call',
+    params:{name:'read_review_evidence',arguments:{section,offset:0}}})).join('\\n')+'\\n';
+  const result=spawnSync(process.execPath,command,{input:request,encoding:'utf8'});
+  assert.equal(result.status,0,result.stderr);
+  const records=result.stdout.trim().split('\\n').map(line=>JSON.parse(JSON.parse(line).result.content[0].text));
+  const {candidateThreads}=JSON.parse(records[2].data);
+  assert.equal(candidateThreads[0].comments[0].origin,'reviewer');
+  assert.equal(candidateThreads[0].comments.length,3);
+  assert.match(JSON.parse(records[1].data)[0].patch,/if not value/);
+  const verdict={decision:'hold',evidenceComplete:true,reason:'',summary:'',comments:[],
+    addressedThreads:[{id:'thread-1',reason:'The new guard handles empty values.'}]};
+  for (const event of [{type:'thread.started',thread_id:'00000000-0000-4000-8000-000000000042'},
+    {type:'item.completed',item:{type:'agent_message',text:JSON.stringify(verdict)}},{type:'turn.completed'}])
+    console.log(JSON.stringify(event));
+  process.exit(0);
+}
 const {examples,candidateThreads,patches}=JSON.parse(input);
 if (candidateThreads) {
   assert.equal(candidateThreads[0].comments[0].origin,'reviewer');

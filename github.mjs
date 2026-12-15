@@ -80,6 +80,24 @@ export async function search(qualifiers, limit = 40) {
 }
 export const pull = (repo, number) => gh(`repos/${repo}/pulls/${number}`);
 export const pullFiles = (repo, number) => gh(`repos/${repo}/pulls/${number}/files?per_page=100`,undefined,true).then(pages=>pages.flat());
+export async function pullFileStats(repo,number,head) {
+  const [owner,name]=repo.split('/');
+  const files=[];
+  let cursor;
+  do {
+    const query=`query{repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){
+      pullRequest(number:${number}){headRefOid files(first:100${cursor?',after:'+JSON.stringify(cursor):''}){
+        nodes{path additions deletions changeType} pageInfo{hasNextPage endCursor}}}}}`;
+    const pr=(await gh('graphql',{query})).data?.repository?.pullRequest;
+    if (pr?.headRefOid!==head || !Array.isArray(pr.files?.nodes)) throw Error('GitHub PR file stats unavailable');
+    for (const item of pr.files.nodes) files.push({filename:item.path,additions:item.additions,deletions:item.deletions,
+      status:item.changeType.toLowerCase()});
+    const next=pr.files.pageInfo?.hasNextPage ? pr.files.pageInfo.endCursor : null;
+    if (next && next===cursor) throw Error('GitHub PR file stats pagination stalled');
+    cursor=next;
+  } while (cursor);
+  return files;
+}
 export const approveWorkflowRun = (repo,id) =>
   gh(`repos/${repo}/actions/runs/${id}/approve`,{},false,{allowEmpty:true});
 export const pullReviews = (repo, number) =>

@@ -1351,7 +1351,7 @@ function settingsPage() {
     <label>${uiCopy("ui.review-concurrency")} <small>${uiCopy("ui.number-of-prs-processed-at-once-vip-requests-get")}</small><input type="number" name="reviewConcurrency" min="1" max="20" required value="${config.reviewConcurrency}"></label>
     <label>${uiCopy("ui.daily-review-limit")} <small><span>${uiCopy("ui.resets-daily-in-the-configured-time-zone-each-pr")}</span> · ${escape(state.quotaTimeZone)}</small><input type="number" name="dailyLimit" min="1" max="100" required value="${config.dailyLimit}"></label>
     <label>${uiCopy("ui.automatic-review-line-limit")} <small>${uiCopy("ui.counts-added-and-deleted-lines-configured-directories-can-be")}</small><input type="number" name="autoReviewMaxLines" min="1" max="100000" required value="${config.autoReviewMaxLines}"></label>
-    <label>${uiCopy("ui.review-diff-budget")} <small>${uiCopy("ui.review-diff-budget-help")}</small><input type="number" name="reviewDiffMaxKiB" min="16" max="1024" required value="${escape(config.reviewDiffMaxKiB)}"></label>
+    ${config.provider==='codex'?'':`<label>${uiCopy("ui.review-diff-budget")} <small>${uiCopy("ui.review-diff-budget-help")}</small><input type="number" name="reviewDiffMaxKiB" min="16" max="1024" required value="${escape(config.reviewDiffMaxKiB)}"></label>`}
     <label>${uiCopy("ui.activity-window")} <small>${uiCopy("ui.number-of-days-of-recent-pr-activity")}</small><input type="number" name="days" min="1" max="365" required value="${config.days}"></label>
     <label>${uiCopy("ui.ignored-github-users")} <small>${uiCopy("ui.one-github-id-per-line-ignore-prs-and-requests")}</small><textarea name="ignore">${escape(config.ignore.join('\n'))}</textarea></label>
     <p class="description">${uiCopy("ui.vip-requests-are-reviewed-automatically-direct-mentions-and-pr")}</p>
@@ -2950,7 +2950,7 @@ function saveSettings(form,names) {
   const payload={};
   for (const name of names) {
     const value=values.get(name);
-    if (['codexModel','reasoningEffort','reviewModel','reviewEffort'].includes(name) && value===null) continue;
+    if (['codexModel','reasoningEffort','reviewModel','reviewEffort','reviewDiffMaxKiB'].includes(name) && value===null) continue;
     payload[name]=name==='allowedActors'?nameLines(value):listSettings.has(name)?String(value||'').split(/[\s,]+/).filter(Boolean):
       booleanSettings.has(name)?values.has(name):numericSettings.has(name)?Number(value):value;
   }

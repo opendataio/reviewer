@@ -40,13 +40,17 @@ if(args[0]==='pr' && args[1]==='view') console.log(JSON.stringify({headRefOid:'a
 else if(args[0]==='pr' && args[1]==='checks') console.log(fs.readFileSync(${JSON.stringify(join(state,'checks.json'))},'utf8'));
 else if(args.includes('graphql')) {
  const {query}=JSON.parse(fs.readFileSync(0,'utf8'));
- const blob=fs.existsSync(process.env.REVIEWER_STATE+'/missing-source')?null:query.includes('byteSize')?{byteSize:10,isBinary:false,isTruncated:false}:{text:'newCode();'};
- console.log(JSON.stringify({data:{repository:{f0:blob}}}));
+ const blob=fs.existsSync(__dirname+'/missing-source')?null:{text:'newCode();',isBinary:false,isTruncated:false};
+ console.log(JSON.stringify({data:{repository:{object:blob}}}));
 }
 else if(args.includes('user')) console.log(JSON.stringify({login:'reviewer'}));
 else if(args.includes('repos/example/project/pulls/42')) console.log(JSON.stringify({state:'open',draft:false,head:{sha:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'},
   user:{login:'author'},base:{ref:'main',sha:'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'},changed_files:1,additions:750,deletions:0,labels:[]}));
-else if(args.includes('repos/example/project/pulls/42/files?per_page=100')) console.log(JSON.stringify([[{filename:'change.js',patch:'@@ -0,0 +1 @@\\n+newCode();'}]]));
+else if(args.includes('repos/example/project/pulls/42/files?per_page=100')) {
+ fs.appendFileSync(__dirname+'/diff-reads','diff\\n');
+ const patch=fs.existsSync(__dirname+'/missing-source')?undefined:'@@ -0,0 +1 @@\\n+newCode();';
+ console.log(JSON.stringify([[{filename:'change.js',patch,additions:1,deletions:0,changes:1}]]));
+}
 else if(args.includes('repos/example/project/pulls/42/reviews?per_page=100') && fs.existsSync(process.env.REVIEWER_STATE+'/late-approval')) {
  const count=fs.readFileSync(process.env.REVIEWER_STATE+'/late-approval','utf8');
  fs.writeFileSync(process.env.REVIEWER_STATE+'/late-approval','1');
@@ -86,9 +90,15 @@ process.stdin.on('end',()=>{
           !prompt.includes('review-rules.en.md'))) ||
         (resuming && (prompt.includes(link) || prompt.includes('review-rules.en.md')))) process.exit(1);
     const target=JSON.parse(argsEntry.slice(argsEntry.indexOf('=')+1));
+    const snapshot=require('node:fs').readFileSync(target[1],'utf8');
+    const evidence=JSON.parse(snapshot);
+    if(evidence.patches || evidence.sources || evidence.github?.repo!=='example/project') process.exit(1);
     const sections=resuming?['patches']:['rules','patches'];
-    const input=sections.map((section,id)=>JSON.stringify({jsonrpc:'2.0',id,method:'tools/call',
-      params:{name:'read_review_evidence',arguments:{section,offset:0}}})).join('\\n')+'\\n';
+    const calls=sections.map((section,id)=>({jsonrpc:'2.0',id,method:'tools/call',
+      params:{name:'read_review_evidence',arguments:{section,offset:0}}}));
+    calls.push({jsonrpc:'2.0',id:99,method:'tools/call',
+      params:{name:'read_review_source',arguments:{path:'change.js',revision:'head',offset:0}}});
+    const input=calls.map(call=>JSON.stringify(call)).join('\\n')+'\\n';
     const child=require('node:child_process').spawnSync(process.execPath,target,{input,encoding:'utf8'});
     if (child.status!==0 || !child.stdout.includes('change.js') ||
         (!resuming && !child.stdout.includes('You are drafting a pull request review'))) process.exit(1);
@@ -98,7 +108,6 @@ process.stdin.on('end',()=>{
     const thread='00000000-0000-4000-8000-000000000042';
     const command=process.argv.indexOf('resume');
     if (command>=0 && process.argv[command+1]!==thread) process.exit(1);
-    if (process.argv.some(arg=>arg.endsWith('/review.json')) && command<0) process.exit(1);
     for (const event of [{type:'thread.started',thread_id:thread},
       {type:'item.completed',item:{type:'agent_message',text:JSON.stringify(result)}},
       {type:'turn.completed'}]) console.log(JSON.stringify(event));
@@ -108,8 +117,8 @@ process.stdin.on('end',()=>{
     return;
   }
   const approve=require('node:fs').existsSync(__dirname+'/model-approval');
-  output(approve?{decision:'approve',reason:'The code is sound.',summary:'',comments:[]}:
-    {decision:'hold',reason:'Check this path.',summary:'Could you cover the empty input case?',comments:[]});
+  output(approve?{decision:'approve',evidenceComplete:true,reason:'The code is sound.',summary:'',comments:[]}:
+    {decision:'hold',evidenceComplete:true,reason:'Check this path.',summary:'Could you cover the empty input case?',comments:[]});
 });
 `,{mode:0o700});
     await run(process.execPath,['--input-type=module','-e',`
@@ -200,6 +209,7 @@ process.stdin.on('end',()=>{
       await waitForReview();
       assert.equal(get('draft',id).state,'draft',status.modelError);
       assert.equal(get('draft',id).trigger,'manual-now');
+      assert.deepEqual(get('draft',id).reviewSession.sources,[{path:'change.js',revision:'head',status:'read'}]);
       assert.equal(get('pr',id).reviewSizeAdmitted,undefined);
       assert.equal(get('pr',other).phase,'queued');
       assert.equal(get('draft',other),null);

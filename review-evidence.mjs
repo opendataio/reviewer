@@ -18,21 +18,26 @@ async function cacheReviewFile(stateDir,filename,content) {
 }
 
 export async function withReviewEvidence(stateDir,data,language,call) {
-  const {profile,patches,sources,...overview}=data;
+  const {profile,patches,sources,github,...overview}=data;
   const prompts=reviewPrompts[language];
   const [profilePath,rulesPath]=await Promise.all([
     cacheReviewFile(stateDir,'review-profile.json',JSON.stringify(profile)),
     cacheReviewFile(stateDir,`review-rules.${language}.md`,
-      `# Reviewer\n\n${prompts.review}\n\n## Evidence\n\n${prompts.evidence}\n\n## Source\n\n${prompts.source}\n\n## Assessment\n\n${prompts.assessment}\n\n## Correction\n\n${prompts.correct}\n`),
+      `# Reviewer\n\n${prompts.review}\n\n## Evidence\n\n${prompts.evidence}\n\n## Source\n\n${prompts.source}\n\n## Assessment\n\n${github?prompts.githubAssessment:prompts.assessment}\n\n## Correction\n\n${prompts.correct}\n`),
   ]);
   const directory=await mkdtemp(join(tmpdir(),'reviewer-evidence-'));
   try {
     const snapshot=join(directory,'review.json');
-    await writeFile(snapshot,JSON.stringify({overview,patches,sources}),{mode:0o600});
+    await writeFile(snapshot,JSON.stringify({overview,...(github?{github}:{patches,sources})}),{mode:0o600});
     const output=await call({snapshot,profilePath,rulesPath});
     const didRead=section=>access(snapshot+'.'+section+'-read').then(()=>true,()=>false);
     const [patchesRead,rulesRead]=await Promise.all([didRead('patches'),didRead('rules')]);
-    return {output,patchesRead,rulesRead};
+    const receipt=github && patchesRead?JSON.parse(await readFile(snapshot+'.patches-read','utf8')):null;
+    const reads=github?JSON.parse(await readFile(snapshot+'.sources-read','utf8').catch(error=>{
+      if (error.code!=='ENOENT') throw error;
+      return '[]';
+    })):[];
+    return {output,patchesRead,rulesRead,receipt,reads};
   } finally { await rm(directory,{recursive:true,force:true}); }
 }
 
