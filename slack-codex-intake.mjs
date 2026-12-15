@@ -7,7 +7,7 @@ import {spawn,checkJobCancellation,jobSignal} from './job-context.mjs';
 import {slackChannelItems,validSlackChannel,sendReviewDayReactions} from './slack-channel-sync.mjs';
 
 const slackApp='asdk_app_69a1d78e929881919bba0dbda1f6436d';
-const readChannel='slack.slack_read_channel',searchDM='slack.slack_search_public_and_private',addReaction='slack.slack_add_reaction';
+const readChannel='slack.slack_read_channel',readThread='slack.slack_read_thread',searchDM='slack.slack_search_public_and_private',addReaction='slack.slack_add_reaction';
 const minute=60000, lookback=24*60*minute;
 export const slackCodexInterval=15*minute;
 
@@ -30,7 +30,9 @@ function parseChannelPage(text,channel) {
   for (const block of text.split(/^=== Message from /m).slice(1)) {
     const header=block.match(/^[^\n]*\(([UW][A-Z0-9]+)\) at [^\n]*===\s*\nMessage TS: (\d{10}\.\d{6})\s*\n/);
     if (!header) continue;
-    const body=block.slice(header[0].length).split('\n').filter(line=>line.startsWith('> ')).map(line=>line.slice(2)).join('\n');
+    const body=block.slice(header[0].length)
+      .split(/^> Forwarded message from .*? \(https?:\/\/[^\s()]+\/archives\/[^\s()]+\):/m,1)[0]
+      .split('\n').filter(line=>line.startsWith('> ')).map(line=>line.slice(2)).join('\n');
     messages.push({channel:{id:channel},user:header[1],ts:header[2],text:body});
   }
   return messages;
@@ -129,6 +131,14 @@ async function withSlackCodex({model,binary=resolveCodexBinary()},work) {
   }
 }
 
+export async function readSlackCodexMessage(call,linkId,channel,ts) {
+  const result=await call(readThread,{link_id:linkId,channel_id:channel,message_ts:ts,limit:1,include_structured_content:true});
+  const payload=result?.structuredContent?.slack_data ?? toolResult(result)?.slack_data;
+  if (result?.isError || payload?.ok!==true || payload.channel_id!==channel || payload.message_ts!==ts ||
+      !Array.isArray(payload.messages)) return null;
+  return payload.messages.find(message=>message.ts===ts) ?? null;
+}
+
 async function runCodex(config,query,processSnapshot) {
   const {linkId}=config;
   return withSlackCodex(config,async call=>{
@@ -138,7 +148,7 @@ async function runCodex(config,query,processSnapshot) {
       const data=toolResult(result);
       if (!result || result.isError || data?.ok===false || data?.success===false || data?.error)
         throw Error('slackReactionFailed');
-    });
+    },(channel,ts)=>readSlackCodexMessage(call,linkId,channel,ts));
   });
 }
 
@@ -176,7 +186,7 @@ export function slackCodexIntake({account,config,reviewDay,receiveMentions,recei
     const dmAfter=Math.floor(Math.max(lastDM || now-slackCodexInterval,now-lookback)/1000);
     const oldest=Math.floor(Math.min(boardSince,start)/1000),latest=Math.floor(now/1000);
     try {
-      return await run(config,{channel:account.reviewChannel.id,oldest,latest,dmAfter},async({messages,dmCount},sendReaction)=>{
+      return await run(config,{channel:account.reviewChannel.id,oldest,latest,dmAfter},async({messages,dmCount},sendReaction,readMessage)=>{
         checkJobCancellation();
         const items=slackChannelItems(messages,account,oldest*1000,now);
         const mentions=items.mentions.filter(item=>Number(item.ts)*1000>=start);
@@ -197,7 +207,7 @@ export function slackCodexIntake({account,config,reviewDay,receiveMentions,recei
         status.lastDMCount=dmCount;
         if (dmCount!==null) lastDM=now;
         writeCheckpoint({channel:lastChannel,dm:lastDM});
-        const failures=await sendReviewDayReactions(account,readOutbox,receiveReceipt,sendReaction,verifyApproval);
+        const failures=await sendReviewDayReactions(account,readOutbox,receiveReceipt,sendReaction,verifyApproval,readMessage);
         if (dmCount===null) return {status:'failed',summary:'slackCodexDMUnavailable',count:mentions.length};
         return {summary:failures?'slackReactionFailed':'slackCodexScanned',count:mentions.length};
       });

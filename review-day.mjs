@@ -557,13 +557,16 @@ export function reviewDaySlackOutbox() {
   if (trackingPaused() || !config.enabled || !config.windowActive) return [];
   const rows=savedRows();
   const tasks=list('reviewDaySlackWork').filter(task=>activeSlackTask(task,config));
-  const checked=new Set(tasks.filter(task=>task.checked).map(slackMessageKey));
+  // A legacy check receipt may have come from a forwarded PR. Only a body-verified
+  // receipt can suppress checks for other PRs on the same Slack message.
+  const checked=new Set(tasks.filter(task=>task.bodyChecked).map(slackMessageKey));
   const checks=[],seen=[];
   for (const task of tasks) {
-    if (prTrackingPaused(task.pr) || rows.get(task.pr)?.draft) continue;
+    const row=rows.get(task.pr);
+    if (prTrackingPaused(task.pr) || row?.draft || get('reviewDayRemoved',task.pr)) continue;
     const target={id:task.id,workspace:task.workspace,channelId:task.channelId,ts:task.ts};
-    if (!checked.has(slackMessageKey(task)) && slackApproval(task))
-      checks.push({...target,step:'check',emoji:'white_check_mark'});
+    if (!task.checked && !checked.has(slackMessageKey(task)) && (slackApproval(task) || row?.approved))
+      checks.push({...target,url:task.url,step:'check',emoji:'white_check_mark'});
     if (!task.seen) seen.push({...target,step:'seen',emoji:'eyes'});
   }
   return [...checks.slice(0,20),...seen].slice(0,40);
@@ -571,20 +574,22 @@ export function reviewDaySlackOutbox() {
 
 export async function verifyReviewDaySlackApproval({id}) {
   const task=get('reviewDaySlackWork',id);
-  const config=reviewDaySlackConfig();
-  const draft=task && slackApproval(task);
   const target=task && parsePR(task.url);
-  if (!draft || !target || task.checked || !config.windowActive || !activeSlackTask(task,config) ||
-      trackingPaused() || prTrackingPaused(task.pr)) return false;
-  const [remote,reviews]=await Promise.all([pull(target.repo,target.number),pullReviews(target.repo,target.number)]);
-  const reviewId=draft.approvalUrl.match(/#pullrequestreview-(\d+)$/)?.[1];
-  const approval=reviews.find(review=>review.html_url===draft.approvalUrl || reviewId===String(review.id));
-  const login=approval?.user?.login;
-  const latest=login && reviews.findLast(review=>review.user?.login===login && ['APPROVED','CHANGES_REQUESTED','DISMISSED'].includes(review.state));
-  const current=reviewDaySlackConfig();
-  return Boolean(!trackingPaused() && !prTrackingPaused(task.pr) && current.windowActive && activeSlackTask(task,current) &&
-    slackApproval(task)?.version===draft.version && remote.head?.sha===task.head && !remote.draft && (remote.state==='open' || remote.merged===true) &&
-    approval?.state==='APPROVED' && approval.commit_id===task.head && latest?.state==='APPROVED' && latest.commit_id===task.head);
+  const currentTask=()=>{
+    const config=reviewDaySlackConfig(),latest=get('reviewDaySlackWork',id);
+    return latest && !latest.checked && config.windowActive && activeSlackTask(latest,config) &&
+      !trackingPaused() && !prTrackingPaused(latest.pr) && !get('reviewDayRemoved',latest.pr) &&
+      eligibleProject(target.repo);
+  };
+  if (!target || !currentTask()) return false;
+  if (!slackApproval(task) && !savedRows().get(task.pr)?.approved) return false;
+  const [remote,reviews,account]=await Promise.all([pull(target.repo,target.number),pullReviews(target.repo,target.number),viewer()]);
+  const login=account?.login?.toLowerCase();
+  const latest=login && reviews.findLast(review=>review.user?.login?.toLowerCase()===login &&
+    ['APPROVED','CHANGES_REQUESTED','DISMISSED'].includes(review.state));
+  const head=remote.head?.sha;
+  return Boolean(currentTask() && head && !remote.draft && (remote.state==='open' || remote.merged===true) &&
+    (!remote.base?.repo?.private || settings().private) && latest?.state==='APPROVED' && latest.commit_id===head);
 }
 
 let slackQueueRun;
@@ -644,7 +649,7 @@ export async function reviewDaySlackReceipt({id,step}) {
   if (step==='seen' && !task.seen) {
     if (config.windowActive) put('reviewDaySlackWork',id,{...task,seen:true});
   } else if (step==='check' && !task.checked) {
-    put('reviewDaySlackWork',id,{...task,checked:true});
+    put('reviewDaySlackWork',id,{...task,checked:true,bodyChecked:true});
   }
 }
 

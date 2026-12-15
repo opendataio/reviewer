@@ -49,3 +49,28 @@ test('refuses mismatched auth and leaves intake untouched while authorization is
   assert.equal(denied.status.connected,false);
   assert.deepEqual(await slackChannelSync(common).run(),{status:'skipped',summary:'slackCredentialMissing'});
 });
+
+test('token-backed checks verify the exact Slack message before posting',async()=>{
+  const forwarded='https://github.com/LMCache/LMCache/pull/7455';
+  const candidates=[{id:'forwarded',url:forwarded},{id:'body',url}].map(task=>({
+    ...task,step:'check',workspace:account.workspace,channelId:account.reviewChannel.id,ts,
+  }));
+  const receipts=[],sent=[];
+  const sync=slackChannelSync({account,token:'test',clock:()=>now,reviewDay:()=>({enabled:false}),
+    receiveMentions:async()=>{},receiveReviewDay:async()=>{},readOutbox:()=>candidates,
+    verifyApproval:async task=>task.id==='body',receiveReceipt:async receipt=>receipts.push(receipt),
+    request:async (target,options)=>{
+      if (target.pathname.endsWith('auth.test')) return Response.json({ok:true,team_id:account.workspace,user_id:account.recipient});
+      if (target.pathname.endsWith('search.messages')) return Response.json({ok:true,messages:{matches:[],paging:{pages:1}}});
+      if (target.pathname.endsWith('reactions.get')) {
+        assert.equal(target.searchParams.get('timestamp'),ts);
+        return Response.json({ok:true,type:'message',channel:account.reviewChannel.id,
+          message:{ts,text:url,attachments:[{text:forwarded}]}});
+      }
+      sent.push([target.pathname,Object.fromEntries(new URLSearchParams(options.body))]);
+      return Response.json({ok:true});
+    }});
+  assert.deepEqual(await sync.run(),{summary:'slackChannelScanned',count:0});
+  assert.deepEqual(receipts,[{id:'body',step:'check'}]);
+  assert.deepEqual(sent,[['/api/reactions.add',{channel:account.reviewChannel.id,timestamp:ts,name:'white_check_mark'}]]);
+});

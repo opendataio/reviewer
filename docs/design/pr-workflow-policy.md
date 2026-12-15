@@ -49,6 +49,10 @@ If source evidence is incomplete, the worker keeps the current commit and trigge
 
 For providers that rely on a supplied evidence packet, the configured review diff limit also applies to source evidence independently for the head and base. It does not limit the size of the diff or source Codex can request.
 
+## Review Day Slack approval reactions
+
+The Worker resolves a check against the current Slack message's own text, matching the exact channel and timestamp. The structured Slack response supplies the text independently of attachments and replies. A verified approval on GitHub's current head is required. An existing check from the connected Slack account is reused. Only a receipt verified against the body can suppress later checks for other PRs on that message. Legacy receipts preserve their original task history.
+
 ## Fork CI workflow approval
 
 `pr-policies.json` maps a repository's PR template heading and CI checkbox values to its trusted workflow paths. A worker can override the mapping in `repositoryPolicies.<owner/repo>.workflowApproval`. The default LMCache mapping uses the Python, CPU device, and Rust selections under **CI scope after "Ready for review"** for Code Quality. Additional workflows require an explicit mapping. Projects without a mapping have no automatic workflow approval.
