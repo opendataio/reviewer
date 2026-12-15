@@ -1271,6 +1271,8 @@ export const messages = {
   "ui.approved-on-github": "已在 GitHub 批准",
   "ui.approval-recommended": "建议批准",
   "ui.reviewed-no-feedback-to-post": "已审查，暂无可反馈的问题。",
+  "reviewSourceIncomplete": "复审未完成 · 待补齐源码后重试",
+  "ui.last-review-attempt": "上次尝试审查",
   "ui.inline-reply": "行内回复",
   "ui.summary": "总评",
   "ui.approve-on-github": "在 GitHub 批准",

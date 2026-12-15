@@ -34,7 +34,9 @@ export async function runReviewSession({call, readSources, context, instructions
     if (!candidates.length) break;
     const found = await readSources(candidates,budget-bytes);
     for (const {key,path,revision} of candidates) {
-      const text = found.get(key);
+      const source = found.get(key);
+      const text = typeof source === 'string' ? source : source?.text;
+      const resolvedPath = source?.path || path;
       const size = typeof text === 'string' ? Buffer.byteLength(text) : 0;
       if (typeof text !== 'string' || size > budget-bytes) {
         incomplete = true;
@@ -42,7 +44,7 @@ export async function runReviewSession({call, readSources, context, instructions
         continue;
       }
       bytes += size;
-      sources.set(key,{path,revision,status:'read',text});
+      sources.set(key,{path:resolvedPath,revision,status:'read',text});
     }
   }
   const evidence = [...sources.values()];
@@ -66,14 +68,20 @@ export async function githubReviewSources(gh, repo, revisions, candidates, budge
     return result.data.repository;
   };
   const indexed=candidates.map((file,index)=>({...file,index}));
-  const metadata=await query(indexed,'byteSize isBinary isTruncated');
-  const selected=indexed.filter(({index})=>{
-    const blob=metadata['f'+index];
+  const fields='byteSize isBinary isTruncated';
+  const metadata=await query(indexed,fields);
+  // A Python import can resolve to a module file or a package at the same revision.
+  const packages=indexed.filter(({path,index})=>path.endsWith('.py') && !path.endsWith('/__init__.py') && !metadata['f'+index])
+    .map(file=>({...file,path:file.path.slice(0,-3)+'/__init__.py'}));
+  const packageMetadata=packages.length ? await query(packages,fields) : {};
+  const alternatives=new Map(packages.map(file=>[file.index,file]));
+  const selected=indexed.map(file=>packageMetadata['f'+file.index]?alternatives.get(file.index):file).filter(({index})=>{
+    const blob=metadata['f'+index] || packageMetadata['f'+index];
     if (!blob || blob.isBinary || blob.isTruncated || !Number.isInteger(blob.byteSize) || blob.byteSize>budget) return false;
     budget -= blob.byteSize;
     return true;
   });
   if (!selected.length) return new Map();
   const blobs=await query(selected,'text');
-  return new Map(selected.map(({key,index})=>[key,blobs['f'+index]?.text]));
+  return new Map(selected.map(({key,path,index})=>[key,{path,text:blobs['f'+index]?.text}]));
 }

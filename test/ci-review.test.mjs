@@ -114,7 +114,7 @@ process.stdin.on('end',()=>{
 `,{mode:0o700});
     await run(process.execPath,['--input-type=module','-e',`
       import assert from 'node:assert/strict';
-      import {writeFileSync,existsSync,readFileSync} from 'node:fs';
+      import {writeFileSync,existsSync,readFileSync,unlinkSync} from 'node:fs';
       import {put,get,del,settings,trackingPaused} from './store.mjs';
       import {resumeCIReview,publish,status,activeReviews,nextReview,startPausedManualReview,reviewQueue} from './review.mjs';
       import {quota,quotaExempt,outsideReviewScope} from './review-policy.mjs';
@@ -222,8 +222,25 @@ process.stdin.on('end',()=>{
       for(let n=0;activeReviews().length && n<100;n++) await new Promise(resolve=>setTimeout(resolve,25));
       const held=get('draft',id);
       assert.equal(held.reviewSession.incomplete,true);
-      assert.equal(held.state,'quiet');
+      assert.equal(held.state,'sourceIncomplete');
       assert.equal(held.approve,false);
+      assert.equal(get('pr',id).phase,'queued');
+      const retry=get('retry',id);
+      assert.equal(retry.head,selected.head);
+      assert.equal(retry.trigger,'manual-now');
+      assert.equal(retry.reason,'reviewSourceIncomplete');
+      assert.equal(reviewQueue().retrying.some(job=>job.id===id),true);
+      unlinkSync(process.env.REVIEWER_STATE+'/missing-source');
+      put('retry',id,{...retry,after:0});
+      put('pr',other,{...get('pr',other),paused:true});
+      put('config','settings',{...settings(),mode:'draft'});
+      put('config','trackingPaused',{paused:false});
+      await nextReview();
+      for(let n=0;activeReviews().length && n<100;n++) await new Promise(resolve=>setTimeout(resolve,25));
+      assert.equal(get('draft',id).reviewSession.incomplete,false);
+      assert.equal(get('draft',id).state,'draft');
+      assert.equal(get('draft',id).trigger,'manual-now');
+      assert.equal(get('retry',id),null);
       assert.equal(readFileSync(process.env.REVIEWER_STATE+'/writes','utf8').trim(),'review');
       process.exit(0);
     `],{cwd:root,env:{...process.env,REVIEWER_STATE:state,REVIEWER_CONFIG:join(state,'config.json'),

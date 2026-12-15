@@ -122,6 +122,30 @@ test('Reviewer sessions mark unavailable evidence and exclude paths outside the 
   assert.deepEqual(session.sources,[{path:'caller.py',revision:'head',status:'unavailable'}]);
 });
 
+test('Reviewer resolves a missing Python module to its package on the same head and within the source budget',async()=>{
+  const {githubReviewSources}=await import('../review-session.mjs');
+  const head='a'.repeat(40),base='b'.repeat(40);
+  const path='lmcache/v1/distributed/l1_manager.py';
+  const key='head:'+path;
+  const packagePath=path.slice(0,-3)+'/__init__.py';
+  const queries=[];
+  const gh=async(_endpoint,{query})=>{
+    queries.push(query);
+    const f0=query.includes(packagePath)
+      ? query.includes('byteSize')?{byteSize:8,isBinary:false,isTruncated:false}:{text:'import x'}
+      : null;
+    return {data:{repository:{f0}}};
+  };
+  const requests=[{key,path,revision:'head'}];
+  const found=await githubReviewSources(gh,'LMCache/LMCache',{head,base},requests,8);
+  assert.deepEqual(found.get(key),{path:packagePath,text:'import x'});
+  assert.equal(queries.length,3);
+  assert.ok(queries.every(query=>query.includes(head+':')));
+  queries.length=0;
+  assert.equal((await githubReviewSources(gh,'LMCache/LMCache',{head,base},requests,7)).size,0);
+  assert.equal(queries.length,2);
+});
+
 test('LMCache approval gates require trusted current-head design and matched tmbench evidence',async()=>{
   const {lmcachePolicy,lmcacheWorkload,hasBenchmarkResult}=await import('../lmcache-review-policy.mjs');
   const head='a'.repeat(40), base='b'.repeat(40);
@@ -143,4 +167,20 @@ test('LMCache approval gates require trusted current-head design and matched tmb
   assert.equal(hasBenchmarkResult({...result,baselineRun:candidateRun},head,base),false);
   assert.equal(hasBenchmarkResult({...result,launchScript:false},head,base),false);
   assert.equal(lmcachePolicy(head,base,undefined,[],null).design,true);
+});
+
+test('LMCache reclassifies old benchmark holds and lets a shutdown-only correctness fix use the normal review gate',async()=>{
+  const {lmcachePolicy,needsLMCachePerformanceRecheck}=await import('../lmcache-review-policy.mjs');
+  const head='a'.repeat(40), base='b'.repeat(40);
+  const title='[Bugfix] Stop the eviction loops without waiting out the poll interval';
+  const old={head,base,corePublicInterface:false,performanceRelated:true,benchmark:true};
+  assert.equal(needsLMCachePerformanceRecheck(old,title),true);
+  assert.equal(needsLMCachePerformanceRecheck(old,'[Perf] Reduce lookup latency'),false);
+  const correctnessFix=lmcachePolicy(head,base,{corePublicInterface:false,performanceRelated:false},[],null,title);
+  assert.equal(correctnessFix.design,false);
+  assert.equal(correctnessFix.benchmark,false);
+  assert.equal(needsLMCachePerformanceRecheck(correctnessFix,title),false);
+  const servingChange=lmcachePolicy(head,base,{corePublicInterface:false,performanceRelated:true},[],null,'[Bugfix] Tune serving-time eviction cadence');
+  assert.equal(servingChange.benchmark,true);
+  assert.equal(needsLMCachePerformanceRecheck(servingChange,title),false);
 });

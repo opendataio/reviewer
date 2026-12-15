@@ -99,6 +99,8 @@ export function otherReviewHold(pr) {
 
 export function handledAuthorReply(pr,draft=get('draft',pr.id)) {
   const signal=newestTrigger(pr);
+  if (draft?.head===pr.head && draft?.trigger===signal?.id && draft?.reviewSession?.incomplete &&
+      ['quiet','sourceIncomplete'].includes(draft.state)) return false;
   return signal?.kind==='followup' && Boolean(signal.id) && (pr.handledFollowup===signal.id ||
     (draft?.trigger===signal.id && !(draft.state==='quiet' && draft.limited===true) &&
       ['sent','approved','quiet','resolved','discarded'].includes(draft.state)));

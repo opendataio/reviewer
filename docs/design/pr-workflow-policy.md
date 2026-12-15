@@ -45,6 +45,8 @@ The worker opens a Reviewer-owned session for the configured review provider. Th
 
 Approval, required CI and merge conflicts are independent facts on tracked PRs. The worker refreshes conflicts even when only the base branch advances. The queue displays a known conflict alongside approval and CI badges. A complete, positive code review can publish an approval while required checks are queued or running. The approval body says that CI is pending. Failed, cancelled, or unavailable required checks still hold automated approval. Existing quiet reviews held solely by pending CI can be reassessed once on the same head. CI finishing does not create a second approval on the same head. Approval publication is tied to the reviewed head. The worker rechecks the head and mergeability before publishing, and reuses an approval already recorded by the connected account for that head. A new head can be reviewed automatically. If the connected account’s latest decisive review is still an approval, a positive result for the new head stays a draft for optional manual publication. A fresh request can trigger another review while the existing approval still stands.
 
+If source evidence is incomplete, the worker keeps the current commit and trigger queued for another attempt with bounded backoff. It displays an incomplete review, excludes the attempt from completion counts, and defers publication. A missing Python module file can resolve to its package entry point at the same revision within the existing evidence budget.
+
 ## Self-improvement publication
 
 In publish mode, the worker checks the current main branch and open PRs before
@@ -74,6 +76,8 @@ After its approval, the Worker rechecks the current GitHub head and the review r
 ### LMCache approval gates
 
 Review LMCache/LMCache code and publish actionable findings while design or performance evidence is pending. Changes to the public contract of an existing core module require the core maintainers' design confirmation. Reviewers should flag specialized branches on concrete L1/L2 types in general flows. Private implementation and new modules can follow normal review. Performance changes require a baseline and candidate run using the same tmbench InferenceX-AgentX workload and configuration, with the launch script attached. Microbenchmarks are supplemental.
+
+Require tmbench for explicit performance claims or concrete changes to steady-state serving latency, throughput, or resource use. Small correctness or test fixes with an unchanged public interface follow ordinary review when they preserve steady-state serving behavior. For example, waking an eviction worker promptly during shutdown while preserving the normal polling cadence can be covered by targeted tests and CI. Judge the behavior in the diff even when the change is small. When the classification rule changes, the normal sync reopens eligible quiet benchmark holds on the current head for reassessment. Explicit performance titles still require benchmark evidence.
 
 A repository maintainer can record that Yihua and Weishu have reviewed a design by posting a standalone line `Reviewer-Design-Approved: <full-head-SHA>`. A maintainer who has verified the workload, matched configuration, and launch script can post `Reviewer-Tmbench-Verified: <full-head-SHA> <full-base-SHA> <baseline-run-url> <candidate-run-url>`. A new commit invalidates evidence for the previous head. A changed baseline invalidates the performance comparison. The worker rechecks approval gates just before publication.
 

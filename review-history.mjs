@@ -41,7 +41,11 @@ function sortRows() {
 }
 export function reviewedRows(current) {
   const byId=new Map(current.map(pr=>[pr.id,pr]));
-  return sortRows().map(item=>({...item,phase:byId.get(item.id)?.phase || 'old'}));
+  return sortRows().map(item=>{
+    const current=byId.get(item.id);
+    const result=item.result==='quiet' && item.reviewSession?.incomplete?'sourceIncomplete':item.result;
+    return {...item,result,phase:current?.sourceIncomplete?'sourceIncomplete':current?.phase || 'old'};
+  });
 }
 export function changeReviewHistory({id,op,neighbor}) {
   const row=get('reviewHistory',id);

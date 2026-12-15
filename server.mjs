@@ -219,7 +219,10 @@ function snapshot(deployments,releaseUpdate,allowProfileSwitch) {
       if (oversize) return {...pr,phase:'oversize'};
       if (reason) return {...pr,phase:'manualReview',manualReviewReason:reason};
     }
-    return {...pr,otherReview:otherReviewHold(pr),authorReplyHandled:handledAuthorReply(pr,drafts[pr.id]),
+    const draft=drafts[pr.id];
+    const sourceIncomplete=Boolean(draft?.reviewSession?.incomplete && ['quiet','sourceIncomplete'].includes(draft.state) &&
+      draft.head===pr.head && draft.trigger===newestTrigger(pr)?.id);
+    return {...pr,sourceIncomplete,otherReview:otherReviewHold(pr),authorReplyHandled:!sourceIncomplete && handledAuthorReply(pr,draft),
       automaticFollowup:!oversize && !reason && Boolean(maintainable(pr,login))};
   });
   const own = list('own').map(pr=>{

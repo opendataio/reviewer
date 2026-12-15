@@ -1271,6 +1271,8 @@ export const messages = {
   "ui.approved-on-github": "Approved on GitHub",
   "ui.approval-recommended": "Approval recommended",
   "ui.reviewed-no-feedback-to-post": "Reviewed. No feedback to post.",
+  "reviewSourceIncomplete": "Review incomplete · fetching source for retry",
+  "ui.last-review-attempt": "Last review attempt",
   "ui.inline-reply": "Inline reply",
   "ui.summary": "Summary",
   "ui.approve-on-github": "Approve on GitHub",

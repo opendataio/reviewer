@@ -65,7 +65,7 @@ export function authorFollowup(row, login) {
 
 function localReviewTime(id) {
   const draft=get('draft',id);
-  return ['sent','approved','quiet','resolved'].includes(draft?.state)?draft.sentAt || draft.at:undefined;
+  return !draft?.reviewSession?.incomplete && ['sent','approved','quiet','resolved'].includes(draft?.state)?draft.sentAt || draft.at:undefined;
 }
 
 export function recentReviewers(row,now) {
