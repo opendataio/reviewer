@@ -2,6 +2,9 @@ export function preCommitFailure(error) {
   const output=[error.stdout,error.stderr].filter(Boolean).join('\n').replace(/\x1b\[[0-9;]*m/g,'');
   const lines=output.split('\n');
   const failures=lines.filter(line=>/\.{3,}\s*(?:\([^)]*\)\s*)?(?:Failed|Error)\s*$|^- hook id:|^- exit code:|files were modified by this hook|command not found|No such file or directory/.test(line));
+  if (error.code==='ENOSPC' || /\bENOSPC\b|no space left on device/i.test(output)) {
+    failures.unshift('磁盘空间不足，整轮校验未完成');
+  }
   if(error.killed) failures.unshift('执行超时或被终止，整轮校验未完成');
   if(error.code==='ERR_CHILD_PROCESS_STDIO_MAXBUFFER') failures.unshift('校验输出超过上限，整轮结果未确认');
   let failedHook=false,diagnostic;
