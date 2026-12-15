@@ -884,7 +884,7 @@ export const messages = {
   "ui.tracking-rules": "Tracking rules",
   "ui.number-of-prs-processed-at-once-vip-requests-get": "Number of PRs processed at once. VIP requests get priority when a slot opens.",
   "ui.review-diff-budget": "Review diff budget (KiB)",
-  "ui.review-diff-budget-help": "Total size of the complete diff sent to the model.",
+  "ui.review-diff-budget-help": "Size limit for the diff. The same limit applies separately to source fetched from the PR head and the base revision.",
   "reviewDiffBudgetRange": "Enter a whole number between 16 and 1024 KiB.",
   "ui.review-concurrency": "Review concurrency",
   "ui.resets-daily-in-the-configured-time-zone-each-pr": "Resets daily in the configured time zone. Each PR counts once per day. VIP requests do not use quota.",

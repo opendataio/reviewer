@@ -884,7 +884,7 @@ export const messages = {
   "ui.tracking-rules": "跟进规则",
   "ui.number-of-prs-processed-at-once-vip-requests-get": "同时处理的 PR 数。VIP 请求优先进入空位。",
   "ui.review-diff-budget": "审查差异输入上限（KiB）",
-  "ui.review-diff-budget-help": "发送给模型的完整差异总大小。",
+  "ui.review-diff-budget-help": "差异大小上限。读取当前提交和基线的源码时，分别使用同样的上限。",
   "reviewDiffBudgetRange": "请输入 16 到 1024 KiB 之间的整数。",
   "ui.review-concurrency": "审查并发度",
   "ui.resets-daily-in-the-configured-time-zone-each-pr": "按配置的时区按日计数。同一个 PR 当天只计一次。VIP 请求免额度。",

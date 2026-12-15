@@ -47,6 +47,8 @@ Approval, required CI and merge conflicts are independent facts on tracked PRs. 
 
 If source evidence is incomplete, the worker keeps the current commit and trigger queued for another attempt with bounded backoff. It displays an incomplete review, excludes the attempt from completion counts, and defers publication. A missing Python module file can resolve to its package entry point at the same revision within the existing evidence budget.
 
+The configured review diff limit also caps source evidence independently for the PR head and the base revision. Comparing a base file leaves the head budget available for the changed implementation and its callers. The worker still limits the number of files and checks blob sizes before fetching their contents.
+
 ## Self-improvement publication
 
 In publish mode, the worker checks the current main branch and open PRs before

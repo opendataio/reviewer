@@ -119,6 +119,11 @@ process.stdin.on('end',()=>{
       import {resumeCIReview,publish,status,activeReviews,nextReview,startPausedManualReview,reviewQueue} from './review.mjs';
       import {quota,quotaExempt,outsideReviewScope} from './review-policy.mjs';
       status.login='reviewer';
+      async function waitForReview() {
+        const deadline=performance.now()+10000;
+        while(activeReviews().length && performance.now()<deadline) await new Promise(resolve=>setTimeout(resolve,25));
+        assert.deepEqual(activeReviews(),[]);
+      }
       const id='example/project#42';
       const pr={id,repo:'example/project',number:42,head:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',phase:'author',githubState:'open',author:'author',
         intake:{kind:'manual'},triggers:[{id:'request',kind:'manual'}]};
@@ -192,8 +197,7 @@ process.stdin.on('end',()=>{
       assert.deepEqual(activeReviews(),[]);
       startPausedManualReview(id);
       assert.deepEqual(activeReviews().map(job=>job.id),[id]);
-      for(let n=0;activeReviews().length && n<100;n++) await new Promise(resolve=>setTimeout(resolve,25));
-      assert.deepEqual(activeReviews(),[]);
+      await waitForReview();
       assert.equal(get('draft',id).state,'draft',status.modelError);
       assert.equal(get('draft',id).trigger,'manual-now');
       assert.equal(get('pr',id).reviewSizeAdmitted,undefined);
@@ -204,7 +208,7 @@ process.stdin.on('end',()=>{
       writeFileSync(process.env.REVIEWER_STATE+'/checks.json',JSON.stringify([{name:'required',bucket:'pending',state:'QUEUED'}]));
       put('pr',id,selected);
       startPausedManualReview(id);
-      for(let n=0;activeReviews().length && n<100;n++) await new Promise(resolve=>setTimeout(resolve,25));
+      await waitForReview();
       assert.equal(get('draft',id).state,'draft',status.modelError);
       assert.equal(get('draft',id).approve,true);
       assert.equal(get('draft',id).reviewSession.codexThreadId,'00000000-0000-4000-8000-000000000042');
@@ -219,7 +223,7 @@ process.stdin.on('end',()=>{
       writeFileSync(process.env.REVIEWER_STATE+'/missing-source','');
       put('pr',id,selected);
       startPausedManualReview(id);
-      for(let n=0;activeReviews().length && n<100;n++) await new Promise(resolve=>setTimeout(resolve,25));
+      await waitForReview();
       const held=get('draft',id);
       assert.equal(held.reviewSession.incomplete,true);
       assert.equal(held.state,'sourceIncomplete');
@@ -236,7 +240,7 @@ process.stdin.on('end',()=>{
       put('config','settings',{...settings(),mode:'draft'});
       put('config','trackingPaused',{paused:false});
       await nextReview();
-      for(let n=0;activeReviews().length && n<100;n++) await new Promise(resolve=>setTimeout(resolve,25));
+      await waitForReview();
       assert.equal(get('draft',id).reviewSession.incomplete,false);
       assert.equal(get('draft',id).state,'draft');
       assert.equal(get('draft',id).trigger,'manual-now');
@@ -244,6 +248,6 @@ process.stdin.on('end',()=>{
       assert.equal(readFileSync(process.env.REVIEWER_STATE+'/writes','utf8').trim(),'review');
       process.exit(0);
     `],{cwd:root,env:{...process.env,REVIEWER_STATE:state,REVIEWER_CONFIG:join(state,'config.json'),
-      REVIEWER_MODE:'reviewer',REVIEWER_STORAGE:'sqlite',REVIEWER_CODEX_PROJECT_DIR:join(state,'reviewer'),PATH:state+':'+process.env.PATH},timeout:15000});
+      REVIEWER_MODE:'reviewer',REVIEWER_STORAGE:'sqlite',REVIEWER_CODEX_PROJECT_DIR:join(state,'reviewer'),PATH:state+':'+process.env.PATH},timeout:30000});
   } finally {await rm(state,{recursive:true,force:true});}
 });

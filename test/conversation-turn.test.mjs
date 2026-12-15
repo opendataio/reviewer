@@ -81,7 +81,7 @@ test('Reviewer sessions read a changed file and its caller before requesting a v
     ['base:caller.py','worker.run()'],
   ]);
   const {session,assess}=await runReviewSession({
-    context:{pull:{head:'fixed-head'},patches:[{filename:'worker.py'}]},instructions:'Review the PR.',
+    context:{pull:{head:'fixed-head'},patches:[{filename:'worker.py'}]},instructions:'Review the PR.',sourceBudget:32,
     call:async(kind,_prompt,data)=>{
       turns.push(kind);
       if (turns.length===1) return {requests:[{path:'worker.py',revision:'head'}]};
@@ -105,7 +105,7 @@ test('Reviewer sessions mark unavailable evidence and exclude paths outside the 
   const {runReviewSession}=await import('../review-session.mjs');
   let reads=0;
   const {session}=await runReviewSession({
-    context:{patches:[]},instructions:'',
+    context:{patches:[]},instructions:'',sourceBudget:32,
     call:async()=>({requests:[
       {path:'../outside',revision:'head'},
       {path:'host.py',revision:'main'},
@@ -137,13 +137,39 @@ test('Reviewer resolves a missing Python module to its package on the same head 
     return {data:{repository:{f0}}};
   };
   const requests=[{key,path,revision:'head'}];
-  const found=await githubReviewSources(gh,'LMCache/LMCache',{head,base},requests,8);
+  const found=await githubReviewSources(gh,'LMCache/LMCache',{head,base},requests,{head:8,base:8});
   assert.deepEqual(found.get(key),{path:packagePath,text:'import x'});
   assert.equal(queries.length,3);
   assert.ok(queries.every(query=>query.includes(head+':')));
   queries.length=0;
-  assert.equal((await githubReviewSources(gh,'LMCache/LMCache',{head,base},requests,7)).size,0);
+  assert.equal((await githubReviewSources(gh,'LMCache/LMCache',{head,base},requests,{head:7,base:8})).size,0);
   assert.equal(queries.length,2);
+});
+
+test('large changed files and callers fit the configured head budget without consuming the base budget',async()=>{
+  const {runReviewSession}=await import('../review-session.mjs');
+  const files=[
+    {revision:'head',path:'connector.py',size:110752},
+    {revision:'head',path:'adapter.py',size:110322},
+    {revision:'head',path:'test_connector.py',size:70694},
+    {revision:'head',path:'lazy_offload.py',size:24036},
+    {revision:'base',path:'test_connector.py',size:69000},
+  ];
+  let rounds=0;
+  const {session}=await runReviewSession({
+    context:{patches:[{filename:'connector.py'}]},instructions:'',sourceBudget:320*1024,
+    call:async()=>({requests:rounds++===0?files.slice(0,2):files.slice(2)}),
+    readSources:async(requests,remaining)=>{
+      for (const request of requests) {
+        const file=files.find(({path,revision})=>path===request.path && revision===request.revision);
+        assert.ok(remaining[file.revision]>=file.size);
+        remaining[file.revision]-=file.size;
+      }
+      return new Map(requests.map(({key,revision,path})=>[key,'x'.repeat(files.find(file=>file.path===path && file.revision===revision).size)]));
+    },
+  });
+  assert.equal(session.incomplete,false);
+  assert.equal(session.sources.length,5);
 });
 
 test('LMCache approval gates require trusted current-head design and matched tmbench evidence',async()=>{

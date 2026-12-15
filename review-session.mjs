@@ -3,16 +3,14 @@ import { randomUUID } from 'node:crypto';
 
 // Bound both repository downloads and the amount replayed to each provider.
 const maxFiles = 8;
-const maxBytes = 160 * 1024;
 const pathAllowed = path => typeof path === 'string' && path.length <= 512 &&
   !/[\\\x00-\x1f\x7f:]/.test(path) && path.split('/').every(part => part && part !== '.' && part !== '..');
 
-export async function runReviewSession({call, readSources, context, instructions, language='en', assessmentKind='review', sourceBudget=maxBytes}) {
+export async function runReviewSession({call, readSources, context, instructions, language='en', assessmentKind='review', sourceBudget}) {
   const id = randomUUID();
   const prompts = reviewPrompts[language];
   const sources = new Map();
-  const budget = Math.min(maxBytes,sourceBudget);
-  let bytes = 0;
+  const remaining = {base:sourceBudget,head:sourceBudget};
   let incomplete = false;
   for (let round = 0; round < 2; round++) {
     const turn = await call('review-source', instructions + '\n' + prompts.source,
@@ -32,18 +30,18 @@ export async function runReviewSession({call, readSources, context, instructions
     const candidates = [...wanted.values()].slice(0,maxFiles-sources.size);
     if (candidates.length < wanted.size) incomplete = true;
     if (!candidates.length) break;
-    const found = await readSources(candidates,budget-bytes);
+    const found = await readSources(candidates,{...remaining});
     for (const {key,path,revision} of candidates) {
       const source = found.get(key);
       const text = typeof source === 'string' ? source : source?.text;
       const resolvedPath = source?.path || path;
       const size = typeof text === 'string' ? Buffer.byteLength(text) : 0;
-      if (typeof text !== 'string' || size > budget-bytes) {
+      if (typeof text !== 'string' || size > remaining[revision]) {
         incomplete = true;
         sources.set(key,{path,revision,status:'unavailable'});
         continue;
       }
-      bytes += size;
+      remaining[revision] -= size;
       sources.set(key,{path:resolvedPath,revision,status:'read',text});
     }
   }
@@ -57,9 +55,9 @@ export async function runReviewSession({call, readSources, context, instructions
   return {session,assess};
 }
 
-export async function githubReviewSources(gh, repo, revisions, candidates, budget) {
+export async function githubReviewSources(gh, repo, revisions, candidates, remaining) {
   const [owner,name] = repo.split('/');
-  if (!budget || !/^[a-f0-9]{40}$/i.test(revisions.base) || !/^[a-f0-9]{40}$/i.test(revisions.head)) return new Map();
+  if ((!remaining.base && !remaining.head) || !/^[a-f0-9]{40}$/i.test(revisions.base) || !/^[a-f0-9]{40}$/i.test(revisions.head)) return new Map();
   const query = async (files,fields)=>{
     const aliases=files.map(({revision,path,index})=>
       `f${index}:object(expression:${JSON.stringify(revisions[revision]+':'+path)}){... on Blob{${fields}}}`).join('\n');
@@ -67,7 +65,8 @@ export async function githubReviewSources(gh, repo, revisions, candidates, budge
     if (!result.data?.repository) throw Error('GitHub review source unavailable');
     return result.data.repository;
   };
-  const indexed=candidates.map((file,index)=>({...file,index}));
+  const indexed=candidates.filter(file=>remaining[file.revision]>0).map((file,index)=>({...file,index}));
+  if (!indexed.length) return new Map();
   const fields='byteSize isBinary isTruncated';
   const metadata=await query(indexed,fields);
   // A Python import can resolve to a module file or a package at the same revision.
@@ -75,10 +74,10 @@ export async function githubReviewSources(gh, repo, revisions, candidates, budge
     .map(file=>({...file,path:file.path.slice(0,-3)+'/__init__.py'}));
   const packageMetadata=packages.length ? await query(packages,fields) : {};
   const alternatives=new Map(packages.map(file=>[file.index,file]));
-  const selected=indexed.map(file=>packageMetadata['f'+file.index]?alternatives.get(file.index):file).filter(({index})=>{
+  const selected=indexed.map(file=>packageMetadata['f'+file.index]?alternatives.get(file.index):file).filter(({index,revision})=>{
     const blob=metadata['f'+index] || packageMetadata['f'+index];
-    if (!blob || blob.isBinary || blob.isTruncated || !Number.isInteger(blob.byteSize) || blob.byteSize>budget) return false;
-    budget -= blob.byteSize;
+    if (!blob || blob.isBinary || blob.isTruncated || !Number.isInteger(blob.byteSize) || blob.byteSize>remaining[revision]) return false;
+    remaining[revision] -= blob.byteSize;
     return true;
   });
   if (!selected.length) return new Map();
