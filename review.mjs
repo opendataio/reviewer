@@ -1,3 +1,4 @@
+import { messages as copy } from './public/locale-zh.js';
 import { isAbsolute } from 'node:path';
 import { accessSync, constants as fsConstants, statSync } from 'node:fs';
 import { promisify } from 'node:util';
@@ -8,7 +9,7 @@ import { awaitingReply, latestOtherReviewerThread, repliesToReviewer, unanswered
 import { execFile,jobSignal,requestSiblingJob } from './job-context.mjs';
 import { createHash } from 'node:crypto';
 import { gh, viewer, search, pull, pullPollingBatch, pullFiles, pullFileStats, pullReviews, conversation, recentConversation, reviewThreadsFor, resolveReviewThread,
-  latestReviewRequest, restReady, lines, parsePR } from './github.mjs';
+  githubFailureReason, latestReviewRequest, restReady, lines, parsePR } from './github.mjs';
 import { noteReview } from './review-history.mjs';
 import { checksFor, requiredFailures, requiredCheckState, nextApproval } from './approval.mjs';
 import { reviewRequiredFailures } from './author.mjs';
@@ -449,7 +450,10 @@ async function refresh(target, notices = [], discover = false, metadata) {
   if (!baseChanged && !runnerChanged && !benchmarkReady && !reopenReview && !source?.approved && !freshRequest && !notices.length && !needsGroupedBackfill && seen?.conversationVersion===conversationVersion &&
       !recheckPendingReply && seen.remoteUpdated===data.updated_at && seen.head===data.head.sha && seen.decision===data.decision &&
       (!trackingTrigger(source) || (source.checked && source.lastSignal===newestTrigger(source)?.id))) return;
-  const parts = await recentConversation(target.repo, target.number);
+  const parts = await recentConversation(target.repo, target.number).catch(error=>{
+    error.githubOperation='github.conversation';
+    throw error;
+  });
   if (old()?.paused || !allowed(target.repo) || blocked(author)) return;
   if (holdDismissedApproval(key,parts[2],status.login)) {
     put('pr',key,{...old(),...info,phase:'approvalDismissed',approved:false,checked:time(),remoteUpdated:data.updated_at});
@@ -581,6 +585,10 @@ export async function poll(requested = false) {
     return;
   }
   pollRunning = true;
+  const failures=new Set();
+  const report=(scope,error)=>{
+    if (failures.size<4) failures.add([scope,githubFailureReason(error),copy[error.githubOperation]].filter(Boolean).join(' · '));
+  };
   try {
     status.login = (await viewer()).login;
     const repositories = projectRepos('review');
@@ -597,7 +605,10 @@ export async function poll(requested = false) {
       search(`is:open ${qualifier} mentions:${status.login}`, 100),
       gh('notifications?all=true&since=' + encodeURIComponent(since) + '&per_page=100', undefined, true).then(x => x.flat()),
     ]) : [];
-    status.githubError = results.filter(x => x.status === 'rejected').map(x => x.reason.message).join(' · ');
+    const discoveryScopes=['github.mentionSearch','github.notifications'];
+    results.forEach((result,index)=>{
+      if (result.status==='rejected') report(copy[discoveryScopes[index]],result.reason);
+    });
     const targets = new Map();
     const add = (target, fields) => {
       const key = keyFor(target);
@@ -645,26 +656,29 @@ export async function poll(requested = false) {
                 return;
               }
               if (target.notices?.length) notificationFailed=true;
-              status.githubError = target.repo + '#' + target.number + ' · ' + error.message;
+              report(target.repo+'#'+target.number,error);
             }
           }));
         }
       }
     }
-    if (trackingPaused()) return;
+    if (trackingPaused() || jobSignal()?.aborted) return;
     if (results[1]?.status==='fulfilled' && !notificationFailed && !jobSignal()?.aborted)
       put('config','githubNotificationPoll',{scope,at:began});
     status.lastPoll = time();
     put('config','lastPoll',{at:status.lastPoll});
     advanceReviewQueue();
-  } catch (error) { if (!jobSignal()?.aborted) status.githubError = error.message; }
-  finally {
+  } catch (error) {
+    if (!jobSignal()?.aborted) report('',error);
+  } finally {
+    if (!jobSignal()?.aborted && !trackingPaused()) status.githubError=[...failures].join(' · ');
     pollRunning = false;
     if (pollRequested) {
       pollRequested = false;
       void poll();
     }
   }
+  if (failures.size) return {status:'failed',summary:'failed'};
 }
 
 const profile = () => list('profile').map(({category,text}) => ({category,text}));

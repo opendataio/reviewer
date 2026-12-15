@@ -416,7 +416,7 @@ function savePlan(row,status,changes={}) {
 export function evolutionFailure(error) {
   const text=String(error || '');
   if (['evolutionMainMoved','evolutionPRSnapshotUnavailable'].includes(text)) return 'network';
-  if (/Could not resolve host|Could not resolve proxy|Failed to connect|SSL_ERROR_SYSCALL|Connection (?:reset|timed out)|ECONNRESET|ETIMEDOUT|EAI_AGAIN|HTTP (?:429|50[0234])|GitHub (?:429|50[0234]|请求失败|超时|暂时限制请求频率|REST 配额)|non-fast-forward|\((?:fetch first|stale info)\)/i.test(text)) return 'network';
+  if (/Could not resolve host|Could not resolve proxy|Failed to connect|SSL_ERROR_SYSCALL|Connection (?:reset|timed out)|ECONNRESET|ETIMEDOUT|EAI_AGAIN|HTTP (?:429|50[0234])|GitHub (?:429|50[0234]|请求失败|超时|连接|DNS 解析失败|暂时限制请求频率|REST 配额)|无法建立 GitHub 连接|non-fast-forward|\((?:fetch first|stale info)\)/i.test(text)) return 'network';
   if (['evolutionValidationNodeUnavailable','evolutionIsolatedTestUnavailable'].includes(text) ||
       /sandbox-exec: execvp\(\).*failed: Operation not permitted/.test(text) ||
       /xcrun: error:.*file system sandbox blocked open|git: error: unable to locate xcodebuild/.test(text)) return 'environment';

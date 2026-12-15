@@ -55,4 +55,4 @@ export function contextSymbols(text) {
 
 export const transientPublicationFailure = message =>
   !/GitHub (?:400|401|403|404|422)|评论结构|行号|请输入评论/.test(message || '') &&
-  /GitHub (?:429|499|5\d\d|超时|请求失败)|ECONNRESET|ETIMEDOUT|fetch failed|network|MongoDB|超时/i.test(message || '');
+  /GitHub (?:429|499|5\d\d|超时|请求失败|连接|DNS 解析失败)|无法建立 GitHub 连接|ECONNRESET|ETIMEDOUT|fetch failed|network|MongoDB|超时/i.test(message || '');

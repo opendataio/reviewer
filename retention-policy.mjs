@@ -64,6 +64,6 @@ export function pruneIDs(bucket,rows,policy,now=Date.now()) {
   return [...remove];
 }
 export function transientActivity(text) {
-  return /GitHub.*(?:请求失败|暂时限制|超时|rate limit|timed? out|HTTP [45]\d\d)|数据.*(?:已达|上限)|MongoDB.*(?:超时|失败|预算)|\b(?:ECONNRESET|ETIMEDOUT|ENOTFOUND|fetch failed)\b/i.test(text);
+  return /(?:无法建立 GitHub 连接|GitHub.*(?:请求失败|暂时限制|配额|超时|连接|DNS|身份验证失败|拒绝访问|CLI|rate limit|timed? out|HTTP [45]\d\d|\b[45]\d\d\b))|数据.*(?:已达|上限)|MongoDB.*(?:超时|失败|预算)|\b(?:ECONNRESET|ETIMEDOUT|ENOTFOUND|fetch failed)\b/i.test(text);
 }
 export const activityFingerprint=(text,pr)=>String(pr || '')+'|'+text.replace(/https?:\/\/\S+/g,'[url]').replace(/\b\d{3,}\b/g,'#');

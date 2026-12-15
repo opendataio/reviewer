@@ -1,6 +1,8 @@
 import { requiredReviewDayCI } from './pr-status.mjs';
 import { createHash } from 'node:crypto';
-import { accountJobBytes,checkJobCancellation,execFile,withoutJobCancellation } from './job-context.mjs';
+import { setTimeout as wait } from 'node:timers/promises';
+import { messages as copy } from './public/locale-zh.js';
+import { accountJobBytes,checkJobCancellation,execFile,jobSignal,withoutJobCancellation } from './job-context.mjs';
 const env = { ...process.env, GH_PROMPT_DISABLED: '1', GH_HOST: 'github.com' };
 export function parsePR(value) {
   const match = String(value).trim().match(/^(?:https:\/\/github\.com\/)?([\w.-]+\/[\w.-]+)(?:\/pull\/|#)([1-9]\d{0,8})(?:\/?(?:[?#][^\s]*)?)$/i);
@@ -21,7 +23,48 @@ export async function checkRate() {
   }).catch(()=>{}).finally(()=>{rateProbe=null;});
   return rateProbe;
 }
-export async function gh(endpoint, payload, pages = false, { allowEmpty = false, method = 'POST' } = {}) {
+const retryDelays=[400,1000];
+const temporaryHTTP=new Set([408,499,500,502,503,504]);
+const requestError=(message,retryable=false)=>Object.assign(Error(message),{retryable});
+function githubProcessError(error,stderr) {
+  const status=Number(stderr.match(/\bHTTP (\d{3})\b/)?.[1]);
+  if (status) return requestError('GitHub '+status,temporaryHTTP.has(status));
+  const detail=[error.code,stderr].join(' ');
+  if (error.code==='ENOENT') return requestError(copy['github.cliMissing']);
+  if (['EACCES','EPERM'].includes(error.code)) return requestError(copy['github.cliPermission']);
+  if (/gh auth login|not logged in|authentication token/i.test(detail)) return requestError(copy['github.authentication']);
+  if (/certificate|x509|unknown authority/i.test(detail)) return requestError(copy['github.certificate']);
+  if (error.killed || /timed? out|deadline exceeded|ETIMEDOUT/i.test(detail)) return requestError('GitHub 超时',true);
+  if (/ENOTFOUND|EAI_AGAIN|could not resolve|no such host|lookup .+ on /i.test(detail)) return requestError(copy['github.dns'],true);
+  if (/\b(?:unexpected )?EOF\b/i.test(detail)) return requestError(copy['github.connectionEOF'],true);
+  if (/ECONNRESET|connection reset|broken pipe|stream error|connection closed/i.test(detail)) return requestError(copy['github.connectionInterrupted'],true);
+  if (/ECONNREFUSED|connection refused|network is unreachable|no route to host|failed to connect/i.test(detail)) return requestError(copy['github.connectionFailed'],true);
+  if (/ERR_CHILD_PROCESS_STDIO_MAXBUFFER/.test(detail)) return requestError(copy['github.responseTooLarge']);
+  return requestError(copy['github.cliFailed']);
+}
+
+export function githubFailureReason(error) {
+  const hint={'GitHub 401':'github.authentication','GitHub 403':'github.forbidden','GitHub 404':'github.notFound'};
+  const key=hint[error.message];
+  const message=error.message.replace(/^GitHub ([1-5]\d\d)$/,'GitHub HTTP $1');
+  return key?message+' · '+copy[key]:message;
+}
+
+export async function gh(endpoint,payload,pages=false,{allowEmpty=false,method='POST'}={}) {
+  const graphQuery=endpoint==='graphql' && /^\s*query\b/.test(payload?.query || '');
+  const readOnly=graphQuery || (endpoint!=='graphql' && (payload===undefined || /^(GET|HEAD)$/i.test(method)));
+  for (let attempt=0;;attempt++) {
+    checkJobCancellation();
+    try {return await ghRequest(endpoint,payload,pages,{allowEmpty,method,graphQuery});}
+    catch (error) {
+      checkJobCancellation();
+      if (!readOnly || !error.retryable || attempt>=retryDelays.length) throw error;
+      await wait(retryDelays[attempt],undefined,{signal:jobSignal()});
+    }
+  }
+}
+
+function ghRequest(endpoint,payload,pages,{allowEmpty,method,graphQuery}) {
   const core=endpoint!=='graphql' && endpoint!=='rate_limit' && !endpoint.startsWith('search/');
   if (Date.now()<secondaryRetryAt) throw Error(secondaryError);
   if (core && Date.now()<restRetryAt) throw Error('GitHub REST 配额已用尽，将自动重试');
@@ -30,9 +73,8 @@ export async function gh(endpoint, payload, pages = false, { allowEmpty = false,
   if (payload !== undefined) args.push('--method', method, '--input', '-');
   if (pages) args.push('--paginate', '--slurp');
   const input=payload===undefined?undefined:JSON.stringify(payload);
-  const jobReadOnly=endpoint==='graphql' && /^\s*query\b/.test(payload?.query || '');
   return new Promise((resolve, reject) => {
-    const child = execFile('gh',args,{env,maxBuffer:24 * 1024 * 1024,timeout:45000,trackTransport:false,jobReadOnly},(error,stdout,stderr)=>{
+    const child = execFile('gh',args,{env,maxBuffer:24 * 1024 * 1024,timeout:45000,trackTransport:false,jobReadOnly:graphQuery || /^(GET|HEAD)$/i.test(method)},(error,stdout,stderr)=>{
       accountJobBytes(Buffer.byteLength(stdout || ''),Buffer.byteLength(input || ''));
       if (error) {
         if (/secondary rate limit|HTTP 429/i.test(stderr) && !/API rate limit exceeded/i.test(stderr)) {
@@ -51,7 +93,7 @@ export async function gh(endpoint, payload, pages = false, { allowEmpty = false,
           reject(Error('GitHub REST 配额已用尽，将自动重试'));
           return;
         }
-        reject(Error('GitHub ' + (stderr.match(/HTTP (\d+)/)?.[1] || (error.killed ? '超时' : '请求失败'))));
+        reject(githubProcessError(error,stderr));
         return;
       }
       if (allowEmpty && !stdout.trim()) return resolve(null);
