@@ -1175,5 +1175,5 @@ lines.on('line',line=>{
     child.kill();
     await exited;
   }
-  await rm(temp,{recursive:true,force:true});
+  await rm(temp,{recursive:true,force:true,maxRetries:5,retryDelay:100});
 }

@@ -11,22 +11,28 @@ export const hasBenchmarkResult = (result,head,base) => Boolean(sha.test(head) &
   result.baselineRun!==result.candidateRun && result.workload===lmcacheWorkload && result.launchScript===true);
 
 const maintainer = item => ['OWNER','MEMBER','COLLABORATOR'].includes(item.author_association);
-const performancePolicyVersion=1;
-const performanceTitle = title => /\[perf(?:ormance)?\]|^perf(?:\([^)]*\))?!?:/i.test(title);
-export const needsLMCachePerformanceRecheck = (policy,title) => policy?.benchmark===true &&
-  policy.performancePolicyVersion!==performancePolicyVersion && !performanceTitle(title);
+const performancePolicyVersion=2;
+export const needsLMCachePerformanceRecheck = policy => policy?.benchmark===true &&
+  policy.performancePolicyVersion!==performancePolicyVersion;
 
-export function lmcachePolicy(head,base,assessment,discussion,benchmark,title='') {
+export function lmcachePolicy(head,base,assessment,discussion,benchmark,runner='unconfigured') {
   const confirmations=discussion.filter(maintainer).flatMap(item=>String(item.body || '').split('\n'));
   const designNeeded=assessment?.corePublicInterface!==false;
-  const performance=performanceTitle(title) || assessment?.performanceRelated;
+  const l1ApiChanged=assessment?.l1ApiChanged===true;
+  const claimsPerformanceImprovement=assessment?.claimsPerformanceImprovement===true;
+  const benchmarkRequested=l1ApiChanged && claimsPerformanceImprovement;
   const designConfirmed=confirmations.includes('Reviewer-Design-Approved: '+head);
-  const verifiedBenchmark=performance===true && (hasBenchmarkResult(benchmark,head,base) || confirmations.some(line=>{
+  const verifiedBenchmark=benchmarkRequested && (hasBenchmarkResult(benchmark,head,base) || confirmations.some(line=>{
     const match=line.match(/^Reviewer-Tmbench-Verified: (\S+) (\S+) (\S+) (\S+)$/);
     return match && hasBenchmarkResult({
       head:match[1],base:match[2],baselineRun:match[3],candidateRun:match[4],workload:lmcacheWorkload,launchScript:true,
     },head,base);
   }));
-  return {head,base,corePublicInterface:assessment?.corePublicInterface,performanceRelated:performance,performancePolicyVersion,
-    design:designNeeded && !designConfirmed,benchmark:performance!==false && !verifiedBenchmark};
+  const unavailable=benchmark?.head===head && benchmark.base===base && benchmark.status==='unavailable';
+  const benchmarkSkipped=benchmarkRequested && !verifiedBenchmark &&
+    (runner!=='configured'?runner:unavailable?'unavailable':null);
+  return {head,base,corePublicInterface:assessment?.corePublicInterface,l1ApiChanged,claimsPerformanceImprovement,
+    performancePolicyVersion,benchmarkRequested,benchmarkRunner:runner,
+    design:designNeeded && !designConfirmed,benchmark:benchmarkRequested && !verifiedBenchmark && !benchmarkSkipped,
+    benchmarkSkipped:benchmarkSkipped || null};
 }

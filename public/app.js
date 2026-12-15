@@ -90,9 +90,13 @@ const chip = phase => `<span class="chip ${phase==='sourceIncomplete'?'checking'
 const hasCurrentConflict=pr=>Boolean(pr.head && pr.mergeStatusHead===pr.head && pr.mergeConflict);
 const currentRequiredCI=pr=>pr.head && pr.ciStatusHead===pr.head ? pr.requiredCI?.ci : 'unknown';
 const waitingOnAuthor=pr=>pr.pendingAuthorReply && ['author','quiet','approved','resolved'].includes(pr.phase);
-function lmcachePendingPolicy(pr) {
+function lmcacheCurrentPolicy(pr) {
   const policy=pr?.lmcachePolicy;
-  return policy && policy.head===pr.head && !['merged','closed'].includes(pr.phase) && (policy.design || policy.benchmark)?policy:null;
+  return policy && policy.head===pr.head && !['merged','closed'].includes(pr.phase)?policy:null;
+}
+function lmcachePendingPolicy(pr) {
+  const policy=lmcacheCurrentPolicy(pr);
+  return policy?.design || policy?.benchmark?policy:null;
 }
 function lmcacheGateLabels(policy) {
   return [policy?.design && uiCopy('ui.lmcache-design-wait'),policy?.benchmark && uiCopy('ui.lmcache-benchmark-wait')].filter(Boolean);
@@ -111,13 +115,16 @@ function lmcacheBenchmarkProgress(pr,policy) {
   return key?uiCopy(key):uiCopy('review.benchmarkNoWorkerRun');
 }
 function lmcachePolicyMarkup(pr) {
-  const policy=lmcachePendingPolicy(pr);
+  const policy=lmcacheCurrentPolicy(pr);
   if (!policy) return '';
   const gate=(label,reason,progress='')=>`<div class="review-gate"><span class="chip checking">${uiCopy(label)}</span>
     <div class="pr-meta">${uiCopy(reason)}${progress?`<div>${escape(progress)}</div>`:''}</div></div>`;
   return [
     policy.design && gate('ui.lmcache-design-wait','review.designEvidenceNeeded'),
     policy.benchmark && gate('ui.lmcache-benchmark-wait','review.benchmarkEvidenceNeeded',lmcacheBenchmarkProgress(pr,policy)),
+    policy.benchmarkSkipped && gate('review.benchmarkSkipped','review.benchmarkSkippedReason',
+      policy.benchmarkSkipped==='unconfigured'?uiCopy('jobs.result.benchmarkRunnerUnavailable'):
+      policy.benchmarkRunner==='unavailable'?uiCopy('jobs.result.benchmarkRunnerNotExecutable'):uiCopy('jobs.result.benchmarkRunnerNoCapacity')),
   ].filter(Boolean).join('');
 }
 function prStatusMarkup(pr) {
@@ -1794,7 +1801,8 @@ function boardReviewStatus(row) {
   const tracked=trackedPRs.get(row.id);
   const incomplete=tracked?.sourceIncomplete && tracked.head===row.head && !boardEnded(row);
   const running=incomplete && state.activeReviews.some(job=>job.id===row.id);
-  const gates=!boardEnded(row) && tracked?.head===row.head?lmcachePolicyMarkup(tracked):'';
+  const status=!boardEnded(row) && tracked?.head===row.head?lmcachePolicyMarkup(tracked):'';
+  const gates=status && lmcachePendingPolicy(tracked);
   const reviewers=row.reviewers || [];
   const recentReviews=reviewers.map(item=>{
     const url=github(item.commentUrl || item.reviewUrl);
@@ -1805,7 +1813,7 @@ function boardReviewStatus(row) {
   return `${row.approved?`<span class="chip approved">${uiCopy("ui.approved")}</span>`:''}
         ${incomplete?chip(tracked.paused?'paused':running?'reviewing':'sourceIncomplete'):followup?`<a class="chip author" href="${followup}" target="_blank" rel="noreferrer">${uiCopy("ui.commented-waiting-for-author")}</a>`:
           row.decision==='CHANGES_REQUESTED'?`<span class="chip author">${uiCopy("ui.changes-requested-2")}</span>`:row.approved || gates?'':uiCopy("ui.pending-review")}
-        ${gates}
+        ${status}
         ${row.draft?'<span class="chip draftPR">Draft PR</span>':''}
         ${recentReviews.slice(0,3).join('')}${recentReviews.length>3?`<details><summary>${uiCopy("ui.more-reviewers")}</summary>${recentReviews.slice(3).join('')}</details>`:''}`;
 }

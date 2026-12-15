@@ -175,17 +175,17 @@ test('large changed files and callers fit the configured head budget without con
 test('LMCache approval gates require trusted current-head design and matched tmbench evidence',async()=>{
   const {lmcachePolicy,lmcacheWorkload,hasBenchmarkResult}=await import('../lmcache-review-policy.mjs');
   const head='a'.repeat(40), base='b'.repeat(40);
-  const assessment={corePublicInterface:true,performanceRelated:false};
+  const assessment={corePublicInterface:true,l1ApiChanged:true,claimsPerformanceImprovement:true};
   const baselineRun='https://bench.tensormesh.ai/runs/base-1';
   const candidateRun='https://bench.tensormesh.ai/runs/pr-2';
   const body=`Reviewer-Design-Approved: ${head}\nReviewer-Tmbench-Verified: ${head} ${base} ${baselineRun} ${candidateRun}`;
-  const unsigned=lmcachePolicy(head,base,assessment,[{author_association:'NONE',body}],null,'[Perf] Improve serving');
+  const unsigned=lmcachePolicy(head,base,assessment,[{author_association:'NONE',body}],null,'configured');
   assert.equal(unsigned.design,true);
   assert.equal(unsigned.benchmark,true);
-  const confirmed=lmcachePolicy(head,base,assessment,[{author_association:'MEMBER',body}],null,'[Perf] Improve serving');
+  const confirmed=lmcachePolicy(head,base,assessment,[{author_association:'MEMBER',body}],null,'configured');
   assert.equal(confirmed.design,false);
   assert.equal(confirmed.benchmark,false);
-  const newBase=lmcachePolicy(head,'c'.repeat(40),assessment,[{author_association:'MEMBER',body}],null,'[Perf] Improve serving');
+  const newBase=lmcachePolicy(head,'c'.repeat(40),assessment,[{author_association:'MEMBER',body}],null,'configured');
   assert.equal(newBase.design,false);
   assert.equal(newBase.benchmark,true);
   const result={head,base,baselineRun,candidateRun,workload:lmcacheWorkload,launchScript:true};
@@ -195,18 +195,27 @@ test('LMCache approval gates require trusted current-head design and matched tmb
   assert.equal(lmcachePolicy(head,base,undefined,[],null).design,true);
 });
 
-test('LMCache reclassifies old benchmark holds and lets a shutdown-only correctness fix use the normal review gate',async()=>{
+test('LMCache requires tmbench only for an L1 API change claiming an improvement with a usable worker',async()=>{
   const {lmcachePolicy,needsLMCachePerformanceRecheck}=await import('../lmcache-review-policy.mjs');
   const head='a'.repeat(40), base='b'.repeat(40);
-  const title='[Bugfix] Stop the eviction loops without waiting out the poll interval';
   const old={head,base,corePublicInterface:false,performanceRelated:true,benchmark:true};
-  assert.equal(needsLMCachePerformanceRecheck(old,title),true);
-  assert.equal(needsLMCachePerformanceRecheck(old,'[Perf] Reduce lookup latency'),false);
-  const correctnessFix=lmcachePolicy(head,base,{corePublicInterface:false,performanceRelated:false},[],null,title);
+  assert.equal(needsLMCachePerformanceRecheck(old),true);
+  const correctnessFix=lmcachePolicy(head,base,{corePublicInterface:false,l1ApiChanged:false,claimsPerformanceImprovement:false},[],null,'configured');
   assert.equal(correctnessFix.design,false);
   assert.equal(correctnessFix.benchmark,false);
-  assert.equal(needsLMCachePerformanceRecheck(correctnessFix,title),false);
-  const servingChange=lmcachePolicy(head,base,{corePublicInterface:false,performanceRelated:true},[],null,'[Bugfix] Tune serving-time eviction cadence');
-  assert.equal(servingChange.benchmark,true);
-  assert.equal(needsLMCachePerformanceRecheck(servingChange,title),false);
+  assert.equal(needsLMCachePerformanceRecheck(correctnessFix),false);
+  const assessment={corePublicInterface:false,l1ApiChanged:true,claimsPerformanceImprovement:true};
+  for (const field of ['l1ApiChanged','claimsPerformanceImprovement']) {
+    assert.equal(lmcachePolicy(head,base,{...assessment,[field]:false},[],null,'configured').benchmark,false);
+  }
+  const waiting=lmcachePolicy(head,base,assessment,[],null,'configured');
+  assert.equal(waiting.benchmark,true);
+  assert.equal(needsLMCachePerformanceRecheck(waiting),false);
+  const noRunner=lmcachePolicy(head,base,assessment,[],null,'unconfigured');
+  assert.equal(noRunner.benchmark,false);
+  assert.equal(noRunner.benchmarkSkipped,'unconfigured');
+  const noCapacity=lmcachePolicy(head,base,assessment,[],{head,base,status:'unavailable'},'configured');
+  assert.equal(noCapacity.benchmark,false);
+  assert.equal(noCapacity.benchmarkSkipped,'unavailable');
+  assert.equal(lmcachePolicy(head,'c'.repeat(40),assessment,[],{head,base,status:'unavailable'},'configured').benchmark,true);
 });
