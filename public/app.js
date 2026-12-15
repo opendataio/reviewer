@@ -644,7 +644,7 @@ function queue() {
   <div class="actions">${action(uiCopy("ui.in-progress-3")+countInProject(running),'show-running','','primary')}${action(uiCopy("ui.reviewed-prs"),'show-reviewed')} ${action(uiCopy("ui.automatic-review-queue-2")+countInProject(positions),'show-automatic')}${action(uiCopy("ui.requests-without-quota-limit"),'show-quota-free')}
   ${retryCount?action(uiCopy("ui.waiting-to-retry-2")+retryCount,'show-retrying'):''}${deferredCount?action(uiCopy("ui.waiting-for-daily-quota-2")+deferredCount,'show-deferred'):''}
   ${action(config.reviewMode==='paused'?uiCopy("ui.resume-review"):uiCopy("ui.pause-review"),config.reviewMode==='paused'?'review-resume':'review-pause')}</div></div>`;
-  return hero(uiCopy("ui.review-queue"),uiCopy("ui.automatically-accept-explicit-mentions-or-add-a-pr-yourself"),action(uiCopy("ui.add-a-pr"),'track-open','','primary')) + trackForm() +
+  return hero(uiCopy("ui.review-queue"),uiCopy("ui.automatically-accept-explicit-mentions-or-add-a-pr-yourself"),action(uiCopy("ui.add-a-pr"),'track-open','','primary')) + slackIntakeWarning() + trackForm() +
     `<div class="metrics">${metrics}</div><section class="panel control-panel">${controls}</section>` +
     (status.githubError || status.modelError ? `<div class="notice">${escape([status.githubError,status.modelError].filter(Boolean).map(message=>uiCopy(message) || message).join(' · '))}</div>`:'') +
     `<section class="panel"><div class="panel-heading"><h2>${filter==='all'?uiCopy("ui.tracked-pull-requests"):filters[filter]}</h2><div class="queue-tools">${tableSorts.queue?.key?action(uiCopy("ui.restore-queue-order"),'table-sort-reset','queue'):''}${toolsMarkup()}<select id="filter" aria-label="${uiCopy("ui.filter-by-status")}">
@@ -1877,6 +1877,23 @@ function reviewDayWindowMarkup(board) {
       ${jobRows?`<ul class="details-list">${jobRows}</ul>`:''}
     </form></details>`;
 }
+function slackIntakeWarning() {
+  const {slack,window}=state.reviewDay;
+  if (!window?.windowActive) return '';
+  const jobs=state.mode==='admin'?state.periodicJobs?.worker:state.periodicJobs?.local;
+  const poll=jobs?.find(job=>['syncSlackCodex','syncSlackChannel'].includes(job.id));
+  const lastSync=Date.parse(slack.since);
+  const delay=2*(poll?.interval || 15*60000);
+  const reason=!slack.enabled?'disabled':state.trackingPaused?'paused':state.workerOnline===false?'offline':
+    !poll?'missing':poll.summary==='slackCredentialMissing'?'credential':
+    poll.summary==='slackReactionFailed'?'reactions':
+    poll.status==='failed' && poll.summary!=='slackCodexDMUnavailable'?'failed':
+    !Number.isFinite(lastSync)?'unverified':Date.now()-lastSync>delay?'stale':'';
+  if (!reason) return '';
+  return `<aside class="notice slack-intake-warning" aria-label="Slack"><strong>${uiCopy('slackIntake.title')}</strong>
+    <div>${uiCopy('slackIntake.'+reason)}${slack.channel?' · #'+escape(slack.channel):''}</div>
+    ${Number.isFinite(lastSync)?`<div>${uiCopy('ui.last-slack-sync')}${when(lastSync)}</div>`:''}</aside>`;
+}
 function reviewDayPage() {
   const board=state.reviewDay;
   const projects=board.rows.filter(matchesProject);
@@ -1946,7 +1963,7 @@ function reviewDayPage() {
       <label>${uiCopy("ui.slack-channel")} <small>${uiCopy("ui.channel-name-or-id")}</small><input name="channel" value="${escape(slack.channel)}" required></label>
       <div><button class="button">${uiCopy("ui.save-slack-source")}</button></div>
     </form></details>`:'';
-  return hero(uiCopy('ui.review-day-page'),uiCopy("ui.automatically-import-github-and-slack-prs-during-the-configured"),refresh)+reviewDayWindowMarkup(board)+sources+
+  return hero(uiCopy('ui.review-day-page'),uiCopy("ui.automatically-import-github-and-slack-prs-during-the-configured"),refresh)+slackIntakeWarning()+reviewDayWindowMarkup(board)+sources+
     (board.error?`<p class="notice">${escape(board.error)}</p>`:'')+
     reviewDayCharts(board)+
     `<section class="panel"><div class="panel-heading"><div class="actions">${tabs}

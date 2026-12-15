@@ -1129,6 +1129,35 @@ lines.on('line',line=>{
   await evaluate("document.querySelector('[data-action=language]').click()");
   await until(()=>evaluate("document.querySelector('#traffic-content canvas')?.clientWidth>0"));
   assert.equal(await evaluate("document.querySelector('#traffic-content').scrollWidth<=document.querySelector('#traffic-content').clientWidth"),true);
+  await evaluate(`(async()=>{
+    window.fetchBeforeSlackWarning=window.fetch;
+    window.slackPollFixture=[];
+    window.fetch=async (url,options)=>{
+      const response=await window.fetchBeforeSlackWarning(url,options);
+      if (url!=='/api/state' || !response.ok) return response;
+      const data=await response.json();
+      data.mode='admin';
+      data.workerOnline=true;
+      data.trackingPaused=false;
+      data.reviewDay.window={...data.reviewDay.window,windowActive:true};
+      data.reviewDay.slack={...data.reviewDay.slack,enabled:true,channel:'pr-reviews',since:new Date().toISOString()};
+      data.periodicJobs.worker=window.slackPollFixture;
+      return Response.json(data);
+    };
+    await window.fixtureRefresh();
+    document.querySelector('[data-tab=reviewDay]').click();
+  })()`);
+  const slackWarning="document.querySelector('.slack-intake-warning')";
+  await until(()=>evaluate(`Boolean(${slackWarning})`));
+  assert.match(await evaluate(`(${slackWarning}).innerText`),/pr-reviews/);
+  await evaluate("document.querySelector('[data-tab=queue]').click()");
+  await until(()=>evaluate(`Boolean(${slackWarning})`));
+  await evaluate(`(async()=>{
+    window.slackPollFixture=[{id:'syncSlackCodex',interval:900000,status:'done',summary:'slackCodexScanned'}];
+    await window.fixtureRefresh();
+  })()`);
+  await until(()=>evaluate(`!${slackWarning}`));
+  await evaluate(`(async()=>{window.fetch=window.fetchBeforeSlackWarning;await window.fixtureRefresh();})()`);
   if (process.env.REVIEWER_WORKSPACE_AUDIT==='1') {
     const pages=await evaluate("Array.from(document.querySelectorAll('nav button[data-tab]'),button=>button.dataset.tab)");
     assert.ok(pages.length>0 && pages.length<30);

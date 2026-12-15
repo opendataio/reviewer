@@ -400,3 +400,6 @@ th[aria-sort] .column-sort span { opacity:1; }
 
 .job-name { text-decoration:underline dotted; text-underline-offset:3px; }
 .job-traffic { white-space:nowrap; font-variant-numeric:tabular-nums; }
+
+.slack-intake-warning { border-inline-start:5px solid #ba333d; padding:12px 14px; font-size:14px; }
+.slack-intake-warning strong { display:block; font-size:16px; }
