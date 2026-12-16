@@ -19,14 +19,14 @@ export function preCommitFailure(error) {
     }
     if (/^error:\s+(?:could not compile|aborting due to)\b/i.test(message)) continue;
     const ruffDiagnostic = /^(?:.+:\d+:\d+:\s+)?[A-Z]{1,5}\d{3,4}\s+(?:\[\*\]\s+)?\S/.test(message);
-    if (ruffDiagnostic || /^(?:.+:\d+(?::\d+)?:\s+)?(?:error(?:\[[\w-]+\])?|fatal(?: error)?):\s+\S|\bENOENT\b|command not found|No such file or directory/i.test(message)) {
+    if (ruffDiagnostic || /^(?:.+:\d+(?::\d+)?:\s+)?(?:error(?:\[[\w-]+\])?|fatal(?: error)?):\s+\S|\b(?:ENOENT|SQLITE_BUSY)\b|database is locked|command not found|No such file or directory/i.test(message)) {
       diagnostic=line;
       break;
     }
   }
   const summary=failures.length ? failures.filter(line=>line!==diagnostic)
     .map(line=>line.replace(/\.{3,}\s*((?:\([^)]*\)\s*)?(?:Failed|Error))\s*$/, ' $1')).join(' · ') :
-    lines.filter(line=>line!==diagnostic && /error:|fatal:|Traceback|Error|ENOENT|not found/i.test(line)).slice(-4).join(' · ') ||
+    lines.filter(line=>line!==diagnostic && /error:|fatal:|Traceback|Error|ENOENT|SQLITE_BUSY|database is locked|not found/i.test(line)).slice(-4).join(' · ') ||
     (diagnostic?'':output.trim()?output.trim().slice(-250):error.message);
   const separator=' · ';
   const bodyLimit=300;
