@@ -16,7 +16,7 @@ let retention;
 let recordSizes=new Map();
 
 async function readRecords() {
-  const snapshot = await records.find({}, {timeoutMS:75000,projection:{_id:0, bucket:1, id:1, value:1,storedAt:1, sequence:1}}).toArray();
+  const snapshot = await records.find({}, {batchSize:512,timeoutMS:210000,projection:{_id:0, bucket:1, id:1, value:1,storedAt:1, sequence:1}}).toArray();
   if (snapshot.some(row => typeof row.bucket !== 'string' || typeof row.id !== 'string' ||
       typeof row.value !== 'string' || !Number.isSafeInteger(row.sequence) || row.sequence < 1))
     throw Error('Invalid Reviewer record format');

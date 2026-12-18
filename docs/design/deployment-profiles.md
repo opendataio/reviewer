@@ -25,7 +25,7 @@ The deployment-profile tests cover trusted launcher overrides, data copying, res
 For a macOS integration run, use a native MongoDB binary if Docker’s Linux kernel falls in the incompatibility range documented in the [MongoDB production notes](https://www.mongodb.com/docs/manual/administration/production-notes/). Keep the fixture database on loopback with a temporary data directory.
 
 A cold MongoDB load can exceed 30 seconds on a slow link. Negotiate zlib unless
-the URI specifies compressors. Allow 75 seconds for the records cursor, 90 for
-snapshot requests and 100 for bootstrap. Managed update health checks allow
-130 attempts so a cold start can finish before rollback. Ordinary command and
+the URI specifies compressors. Allow 210 seconds for the records cursor, 230 for
+snapshot requests and 240 for bootstrap. Managed update health checks allow
+270 attempts so a cold start can finish before rollback. Ordinary command and
 write acknowledgement deadlines stay short.

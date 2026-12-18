@@ -40,7 +40,7 @@ export function openMongoStore(uri, admin) {
     return new Promise((resolve,reject)=>{
       const {port1:result,port2:reply}=new MessageChannel();
       // A full administrator snapshot can take longer than a control command.
-      const deadline=(admin && action==='refresh') || action==='deployment-snapshot'?90_000:15_000;
+      const deadline=(admin && action==='refresh') || action==='deployment-snapshot'?230_000:15_000;
       const timeout=setTimeout(()=>finish(reject,Error('MongoDB control request timed out')),deadline);
       function finish(callback,value) {
         clearTimeout(timeout);
@@ -54,7 +54,7 @@ export function openMongoStore(uri, admin) {
   }
 
   return {
-    load:() => request('load', undefined, 100_000),
+    load:() => request('load', undefined, 240_000),
     commit:changes => request('commit', changes, 12_000),
     failure:() => fault,
     control,
