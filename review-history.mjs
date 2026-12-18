@@ -7,7 +7,20 @@ export function noteReview(pr, draft) {
   const started=draft.at || draft.sentAt;
   const newest=!previous.reviewedAt || started>=previous.reviewedAt;
   const published=draft.state==='sent' && (!previous.sentAt || draft.sentAt>=previous.sentAt);
-  put('reviewHistory',pr.id,{...previous,id:pr.id,repo:pr.repo,number:pr.number,
+  const old=previous.quality || {};
+  const first=old.first || started;
+  const quality=draft.quality && newest ? {
+    ...draft.quality,first,initialLines:old.initialLines ?? pr.changedLines,
+    rounds:draft.quality.rounds+Number(draft.state==='sent'),
+    approvedAt:old.approvedAt || (draft.state==='approved'?draft.sentAt:null),
+    recent:[...(old.recent || []).filter(r=>r.id!==draft.version),{
+      id:draft.version,at:started,count:draft.quality.findings.filter(f=>!f.duplicate).length,
+      disputed:draft.quality.findings.filter(f=>f.disputed).length,
+      unrelated:draft.quality.findings.filter(f=>f.unrelated).length,
+      classified:draft.quality.findings.filter(f=>f.kind).length,
+    }].slice(-20),
+  } : previous.quality;
+  put('reviewHistory',pr.id,{...previous,quality,id:pr.id,repo:pr.repo,number:pr.number,
     title:pr.title,url:pr.url,
     ...(newest?{reviewedAt:started,result:draft.state,head:draft.head,changedLines:pr.changedLines,reviewModel:draft.reviewModel,reviewSession:draft.reviewSession,
       reason:draft.reason,approvalUrl:draft.approvalUrl,approvalOrigin:draft.approvalOrigin,resolvedThreads:draft.resolvedThreads}:{}),

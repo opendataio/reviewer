@@ -15,7 +15,7 @@ test('configuration round trip preserves automation switches, unknown model name
       import assert from 'node:assert/strict';
       import {put,get,settings,del} from './store.mjs';
       import {exportConfiguration,importConfiguration} from './config-transfer.mjs';
-      const expected={...settings(),repos:['*','example/repo'],mode:'auto',provider:'doubao',authorMode:'auto',maintenance:'repair',reviewMode:'paused',scan:true,learn:true,notify:true,private:true,authorEnabled:true,codexModel:'custom-account-model',reasoningEffort:'high',reviewDiffMaxKiB:384,preferences:{language:'zh',theme:'dark',view:'author'}};
+      const expected={...settings(),repos:['*','example/repo'],mode:'auto',provider:'doubao',authorMode:'auto',maintenance:'repair',reviewMode:'paused',scan:true,learn:true,notify:true,private:true,authorEnabled:true,codexModel:'custom-account-model',reasoningEffort:'high',reviewRoundLimit:4,focusRecheck:false,reviewDiffMaxKiB:384,preferences:{language:'zh',theme:'dark',view:'author'}};
       put('config','settings',expected);
       for(let i=0;i<61;i++) put('prCIPolicy','example/repo#'+i,{checks:['optional test']});
       put('config','retention',{policies:{activity:{maxEntries:100,ttlDays:7}}});
@@ -25,6 +25,9 @@ test('configuration round trip preserves automation switches, unknown model name
       const intervals={reviewer:{poll:45000},admin:{releaseHistory:300000}};
       put('config','periodicIntervals',intervals);
       const file=JSON.parse(JSON.stringify(exportConfiguration()));
+      assert.equal(file.settings.reviewRoundLimit,4);
+      assert.equal(file.settings.focusRecheck,false);
+      assert.throws(()=>importConfiguration({...file,settings:{...file.settings,reviewRoundLimit:0}}));
       assert.equal(file.settings.reviewDiffMaxKiB,384);
       assert.throws(()=>importConfiguration({...file,settings:{...file.settings,reviewDiffMaxKiB:15}}));
       assert.equal(file.sections.filter(row=>row.bucket==='prCIPolicy').length,61);

@@ -1,3 +1,4 @@
+import {qualityDefaults} from './review-quality.mjs';
 import {policyFor,validPolicy,validCollectionPolicy,pruneIDs,pinned,valueTime,recordBytes,totalRecordBytes,totalRecords,maxBuckets,transientActivity,activityFingerprint} from './retention-policy.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { existsSync,mkdirSync } from 'node:fs';
@@ -287,7 +288,7 @@ export function deleteStorageRecords(input,{busy=[]}={}) {
 
 export const settings=()=>{
   const defaults=adminMode?(adminRuntime?.defaults ?? localConfig.defaults):localConfig.defaults;
-  const config={autoReviewMaxLines:500,reviewDiffMaxKiB:reviewDiffBudget.default,authorAutoPushLimit:10,evolutionMode:'publish',evolutionHours:24,selfTroubleshooting:true,...defaults,...get('config','settings')};
+  const config={...qualityDefaults,autoReviewMaxLines:500,reviewDiffMaxKiB:reviewDiffBudget.default,authorAutoPushLimit:10,evolutionMode:'publish',evolutionHours:24,selfTroubleshooting:true,...defaults,...get('config','settings')};
   delete config.reviewTrial;
   delete config.pilot;
   if (config.reviewMode==='trial') config.reviewMode='running';

@@ -1,3 +1,4 @@
+import {qualityPolicy,reviewTrail,qualityRules,judgePrompt,candidateEvidence,candidates,decideQuality} from './review-quality.mjs';
 import { messages as copy } from './public/locale-zh.js';
 import { isAbsolute } from 'node:path';
 import { accessSync, constants as fsConstants, statSync } from 'node:fs';
@@ -868,7 +869,10 @@ async function generate(pr,epoch,manualWhilePaused=false) {
       if (eligibleThread(thread,status.login,reviewIds) && (direct || patches.some(file=>file.filename===thread.path))) candidateThreads.set(thread.id,thread);
     }
   }
+  const trail=reviewTrail(parts,status.login,pr.author);
+  const rules=qualityPolicy(opts);
   const context={
+    quality:{policy:rules,...trail},
     profile: activeProfile,
     corrections: list('feedback').filter(x => x.verdict === 'edit' && x.pr?.startsWith(pr.repo.toLowerCase() + '#')).slice(0, 6).map(x => ({
       note: x.note, observedStyle: [x.after?.summary,...(x.after?.comments || []).slice(0, 2).map(item => item.body)].filter(Boolean),
@@ -909,7 +913,7 @@ async function generate(pr,epoch,manualWhilePaused=false) {
   const review=direct ? directCodexReview(opts,pr,head.base.sha,context,assessmentKind,language) : await runReviewSession({
     call:(kind,prompt,data)=>model(opts,kind,prompt,data),
     readSources:(files,budget)=>githubReviewSources(gh,pr.repo,{base:head.base.sha,head:pr.head},files,budget),
-    context,instructions:prompts.review+(lmcache?'\n'+prompts.lmcache:''),language,
+    context,instructions:prompts.review+'\n'+qualityRules[language]+(lmcache?'\n'+prompts.lmcache:''),language,
     assessmentKind,sourceBudget:opts.reviewDiffMaxKiB*1024,
   });
   const providerSession=review.agent;
@@ -944,8 +948,21 @@ async function generate(pr,epoch,manualWhilePaused=false) {
     clean=checked(rechecked);
     assessment=rechecked;
   }
+  const items=candidates(clean);
+  let verdict;
+  if (rules.secondOpinion && items.length && !review.session.incomplete && trail.rounds<rules.reviewRoundLimit && currentJob()) {
+    // Never resume the drafting agent. The second pass has no tools or posting credentials.
+    verdict=await model(opts,'review-quality',judgePrompt[language],{
+      pull:context.pull,trail,items:candidateEvidence(items,providerSession?.receipt?.patches || patches),reason:String(assessment.reason || '').slice(0,440),
+      discussion:context.discussion,base:head.base.sha,
+    }).catch(()=>null);
+  }
   const ready=currentJob();
   if (!ready) return;
+  const quality={
+    replyHash:createHash('sha256').update(JSON.stringify(trail.replies)).digest('hex'),
+    ...decideQuality(rules,trail,items,verdict),rounds:trail.rounds,policy:rules,
+  };
   const hasFeedback=Boolean(clean.comments.length || clean.summary);
   const reason=typeof assessment.reason==='string' && assessment.reason.length<=440 ? assessment.reason.trim() : '';
   const approvable=!review.session.incomplete && assessment.decision==='approve' && Boolean(reason) && !limited && (direct || patches.length>0) && !hasFeedback &&
@@ -956,7 +973,8 @@ async function generate(pr,epoch,manualWhilePaused=false) {
   const ciWait=!approve && !hasFeedback && requiredState?.state!=='ready';
   const incomplete=review.session.incomplete;
   const resolutions=incomplete?[]:proposedResolutions(assessment,candidateThreads);
-  const draft = { id: pr.id, version: crypto.randomUUID(), head: pr.head, trigger: signal.id, replyTo: blocker?null:request.replyTo,
+  if (approve && !rules.approveClean) quality.hold='approval';
+  const draft = { quality,autoBlocked:Boolean(quality.hold),id: pr.id, version: crypto.randomUUID(), head: pr.head, trigger: signal.id, replyTo: blocker?null:request.replyTo,
     ...clean, approve, reason, resolutions, lmcachePolicy:policy, state:incomplete?'sourceIncomplete':ciWait?'quiet':hasFeedback || approve || resolutions.length ? 'draft' : 'quiet', limited, ciWait, ciApprovalPolicy:1,
     mergeConflict,failedRequired:required,at:time(),
     ...(direct?{agentReviewBase:head.base.sha}:{}),
@@ -977,7 +995,7 @@ async function generate(pr,epoch,manualWhilePaused=false) {
   const waitingEvidence=policy?.design || policy?.benchmark;
   log(draft.state==='draft'?'草稿已生成':waitingEvidence?'review.waitingApprovalEvidence':
     ciWait?'等待必需 CI，暂不发布评论':'已审查，暂无可反馈的问题',pr.id);
-  if (!manualWhilePaused && !trackingPaused() && draft.state==='draft' && opts.mode==='auto' && opts.reviewMode==='running' && opts.scan &&
+  if (!quality.hold && !manualWhilePaused && !trackingPaused() && draft.state==='draft' && opts.mode==='auto' && opts.reviewMode==='running' && opts.scan &&
       settings().mode==='auto' && settings().reviewMode==='running' && settings().autoSince===opts.autoSince &&
       JSON.stringify(activeProfile)===JSON.stringify(profile())) {
     const pending={...draft,autoSince:opts.autoSince,autoAfter:0,autoAttempts:0};
@@ -1374,6 +1392,21 @@ async function publishTurn(key, version, edited, autoSince) {
     const newReply=inlineReply && !replyReceipt;
     if (newReviewText || newReply) {
       const liveParts=await conversation(pr.repo,pr.number);
+      if (autoSince) {
+        const live=reviewTrail(liveParts,user.login,pr.author);
+        const rules=qualityPolicy(settings());
+        if (!fresh()) throw Error('发布已暂停');
+        const replyHash=createHash('sha256').update(JSON.stringify(live.replies)).digest('hex');
+        if (!draft.quality || replyHash!==draft.quality.replyHash ||
+            draft.quality.hold || live.rounds>=rules.reviewRoundLimit ||
+            live.rounds!==draft.quality.rounds || JSON.stringify(rules)!==JSON.stringify(draft.quality.policy) ||
+            candidates(text).some(item=>live.previous.some(p=>p.body===item.body.trim()))) {
+          const held=put('draft',key,{...draft,state:'draft',autoBlocked:true,autoSince:null,
+            quality:{rounds:live.rounds,findings:[],...draft.quality,hold:live.rounds>=rules.reviewRoundLimit?'limit':'recheck'}});
+          noteReview(pr,held);
+          return held;
+        }
+      }
       if (!fresh()) throw Error('发布已暂停');
       if ((newReviewText && awaitingReply(liveParts,user.login)) ||
           (newReply && awaitingReply(liveParts,user.login,draft.replyTo))) {
@@ -1391,6 +1424,10 @@ async function publishTurn(key, version, edited, autoSince) {
       if (hasMergeConflict(latest)) throw Error('PR 存在合并冲突，暂不批准');
       reviewReceipt=approvalOnHead(latestReviews);
       for (const id of automatedReviewIds(latestReviews,user.login)) reviewIds.add(id);
+      if (!reviewReceipt && autoSince && !settings().approveClean) {
+        put('draft',key,{...draft,state:'draft',autoBlocked:true,autoError:null,quality:{...draft.quality,hold:'approval'}});
+        return;
+      }
       if (!reviewReceipt && autoSince && hasStandingApproval(latestReviews,user.login)) {
         put('draft',key,{...draft,state:'draft',autoBlocked:true,autoError:null});
         log('已有有效批准，新提交的批准建议保留为草稿',key);

@@ -56,6 +56,8 @@ async function handle(method,params) {
   const nextOffset=offset+pageSize<value.length?offset+pageSize:null;
   if (offset===readOffsets.get(section)) {
     readOffsets.set(section,nextOffset);
+    if (nextOffset===null && patch?.receipt.complete && data.overview?.quality?.policy?.secondOpinion)
+      await writeFile(snapshot+'.diff',patch.value,{mode:0o600});
     if (nextOffset===null && (!patch || patch.receipt.complete))
       await writeFile(snapshot+'.'+section+'-read',patch?JSON.stringify(patch.receipt):'',{mode:0o600});
   }

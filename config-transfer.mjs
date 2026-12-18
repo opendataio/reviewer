@@ -1,3 +1,4 @@
+import {qualityFlags} from './review-quality.mjs';
 import {doubaoEfforts} from './doubao-review.mjs';
 import {modelIdPattern,cliEfforts} from './provider-models.mjs';
 import {reviewProviderIds} from './model.mjs';
@@ -13,8 +14,8 @@ import { get, list, put, record, settings, transaction,storageRecords } from './
 
 const format='reviewer-settings';
 export const configTransferLimit=256000;
-const limits={days:365,dailyLimit:100,autoReviewMaxLines:100000,reviewDiffMaxKiB:reviewDiffBudget.max,reviewConcurrency:20,authorAutoPushLimit:Number.MAX_SAFE_INTEGER,evolutionHours:168};
-const booleanSettings=['scan','learn','notify','private','authorEnabled','selfTroubleshooting'];
+const limits={reviewRoundLimit:20,days:365,dailyLimit:100,autoReviewMaxLines:100000,reviewDiffMaxKiB:reviewDiffBudget.max,reviewConcurrency:20,authorAutoPushLimit:Number.MAX_SAFE_INTEGER,evolutionHours:168};
+const booleanSettings=[...qualityFlags,'scan','learn','notify','private','authorEnabled','selfTroubleshooting'];
 const enumSettings={mode:['draft','auto'],provider:reviewProviderIds,authorMode:['observe','labels','auto'],maintenance:['off','recover','repair'],evolutionMode:['off','report','publish'],reviewMode:['running','paused']};
 const settingKeys=['repos',...Object.keys(limits),'ignore','allowedActors','restrictActors','codexModel','reasoningEffort','reviewModelPreferences',...booleanSettings,...Object.keys(enumSettings),'preferences'];
 function bucketEntries(bucket) {let offset=0,result=[];do {const page=storageRecords({bucket,offset});result.push(...page.rows.map(({id})=>({bucket,id,value:get(bucket,id)})));if(page.next===null) break;offset=page.next;}while(result.length<10000);return result;}

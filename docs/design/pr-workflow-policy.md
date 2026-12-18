@@ -98,3 +98,30 @@ A repository maintainer can record that Yihua and Weishu have reviewed a design 
 The PR queue, Review Day, and PR details show outstanding design and benchmark evidence for the current revision. The benchmark hold shows whether an available worker can run the comparison and whether its current attempt is queued, running, waiting to retry, or finished. Administrators receive runner availability from the worker without its executable path.
 
 The worker queues qualifying performance comparisons. In the local worker configuration, set `runtime.lmcacheBenchmarkCommand` to an absolute path to a trusted executable that submits both runs through your tmbench installation. It receives one JSON argument containing `id`, `url`, `head`, `base`, `workload`, and the H200 and B300 `presets`. The executable must obtain a GPU Desk reservation before accessing any shared GPU, run both revisions under the same serving configuration, attach the launch script and release the reservation. Return one JSON result with `head`, `base`, `workload`, `baselineRun`, `candidateRun`, and `launchScript: true`. The worker accepts distinct `https://bench.tensormesh.ai/runs/…` links only for the exact requested revisions. The job runs independently of code review, limits retries, and retains the current comparison on the PR record. If the execution environment cannot run the comparison, the runner may return `{"status":"unavailable"}`. The worker records this for the current head and base and re-evaluates the approval gate.
+
+### Review quality and convergence
+
+Workspace settings apply to both queue and manually initiated assessments. The worker
+inherits the defaults in `review-quality.mjs` on upgrade. Settings transfer carries
+the same keys. The following flags default to enabled.
+
+- `scopeReview`, `compareReviewBase` and `batchFindings` ask for one focused first
+  assessment against the stated goal, linked issue and base. `focusRecheck` limits
+  new public findings on later rounds to regressions in revisions.
+- `semanticDedup`, `respectDisputes` and `blockersOnly` keep equivalent feedback,
+  contested scope and optional work private. Exact repeats are always held.
+- `secondOpinion` runs an independent, tool-free assessment of proposed feedback
+  using the configured provider, discussion and available patch excerpts.
+  If disabled, semantic checks depend on the drafting model. Missing or malformed
+  enabled assessments and mixed verdicts keep the whole draft for confirmation.
+  A held finding never becomes an approval. `approveClean` permits the existing
+  approval path only after a positive assessment and all existing guards.
+- `reviewRoundLimit` (1–20, default 2) counts distinct marked feedback batches
+  by this account across commits, including thread replies. Publication rechecks
+  live receipts, policy and author responses. An operator can still publish manually.
+
+Reviewed PRs displays metrics from retained review history. The last 20 assessments
+per PR report candidate counts, disagreements and scope classifications. Unknown
+classifications are excluded from the denominator. Size delta and elapsed minutes
+start at the first instrumented review. Deltas measure correlation only. Self-evolution
+receives bounded aggregates for up to 40 PRs, without comment bodies.

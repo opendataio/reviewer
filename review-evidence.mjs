@@ -1,3 +1,4 @@
+import {qualityRules} from './review-quality.mjs';
 import { access, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
@@ -23,7 +24,7 @@ export async function withReviewEvidence(stateDir,data,language,call) {
   const [profilePath,rulesPath]=await Promise.all([
     cacheReviewFile(stateDir,'review-profile.json',JSON.stringify(profile)),
     cacheReviewFile(stateDir,`review-rules.${language}.md`,
-      `# Reviewer\n\n${prompts.review}\n\n## Evidence\n\n${prompts.evidence}\n\n## Source\n\n${prompts.source}\n\n## Assessment\n\n${github?prompts.githubAssessment:prompts.assessment}\n\n## Correction\n\n${prompts.correct}\n`),
+      `# Reviewer\n\n${prompts.review}\n\n${qualityRules[language]}\n\n## Evidence\n\n${prompts.evidence}\n\n## Source\n\n${prompts.source}\n\n## Assessment\n\n${github?prompts.githubAssessment:prompts.assessment}\n\n## Correction\n\n${prompts.correct}\n`),
   ]);
   const directory=await mkdtemp(join(tmpdir(),'reviewer-evidence-'));
   try {
@@ -33,6 +34,8 @@ export async function withReviewEvidence(stateDir,data,language,call) {
     const didRead=section=>access(snapshot+'.'+section+'-read').then(()=>true,()=>false);
     const [patchesRead,rulesRead]=await Promise.all([didRead('patches'),didRead('rules')]);
     const receipt=github && patchesRead?JSON.parse(await readFile(snapshot+'.patches-read','utf8')):null;
+    if (receipt && overview.quality?.policy?.secondOpinion)
+      receipt.patches=JSON.parse(await readFile(snapshot+'.diff','utf8').catch(()=> '[]'));
     const reads=github?JSON.parse(await readFile(snapshot+'.sources-read','utf8').catch(error=>{
       if (error.code!=='ENOENT') throw error;
       return '[]';

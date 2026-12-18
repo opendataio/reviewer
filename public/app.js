@@ -2,6 +2,7 @@ import { uiCopy, text, translate, setLanguage, displayLanguage } from '/i18n.js'
 import { drawTrafficChart, trafficSize } from '/traffic-chart.js';
 import { compilePRFilter, indexPR, suggestPRFilters } from '/pr-filter.js';
 const chartModule=await import('/review-day-charts.js').catch(()=>null);
+const qualityFlags=["scopeReview", "compareReviewBase", "blockersOnly", "batchFindings", "focusRecheck", "semanticDedup", "respectDisputes", "secondOpinion", "approveClean"];
 const content = document.querySelector('#content');
 const drawer = document.querySelector('#detail');
 const connectionStatus = document.querySelector('#connection-status');
@@ -524,6 +525,27 @@ function automaticReviewScopeMarkup(changedLines,countedLines,limit) {
     ` ${uiCopy("ui.lines-counted-toward-automatic-review")} ${countedLines.toLocaleString(language)}`:''}
     ${uiCopy("ui.automatic-review-limit")} ${limit.toLocaleString(language)}</div>`;
 }
+function qualityPanel(rows) {
+  const tracked=rows.filter(row=>row.quality?.recent?.length);
+  return '<details class="panel"><summary>'+uiCopy('quality.title')+' · '+tracked.length+'</summary>'+
+    tracked.map(({id,quality:q,changedLines})=>{
+      const total=key=>q.recent.reduce((sum,r)=>sum+r[key],0);
+      const delta=changedLines-q.initialLines;
+      const minutes=q.approvedAt?Math.round((Date.parse(q.approvedAt)-Date.parse(q.first))/60000):null;
+      const metrics={rounds:q.rounds,counts:q.recent.map(r=>r.count).join(' → '),
+        growth:Number.isFinite(delta)?delta:'—',disputed:total('disputed'),
+        ratio:total('unrelated')+' / '+total('classified'),duration:minutes??'—'};
+      return '<p><strong>'+escape(id)+'</strong> · '+Object.entries(metrics).map(([key,value])=>
+        uiCopy('quality.'+key)+' '+escape(String(value))).join(' · ')+'</p>';
+    }).join('')+'</details>';
+}
+
+function qualityDetails(q) {
+  if (!q) return '';
+  return (q.hold?'<strong>'+uiCopy('quality.held')+' · '+uiCopy('quality.'+q.hold)+'</strong>':'')+
+    (q.findings || []).map((f,i)=>f.reason?'<p>'+ (i+1)+' · '+uiCopy('quality.'+(f.hold || f.kind))+' · '+escape(f.reason)+'</p>':'').join('');
+}
+
 function reviewHistory() {
   const history=state.reviewHistory.filter(matchesProject);
   const activeRows=history.filter(item=>!item.removed);
@@ -553,7 +575,7 @@ function reviewHistory() {
     </tr>`;
   }).join('');
   return hero(uiCopy("ui.reviewed-prs"),uiCopy("ui.see-review-outcomes-and-current-pr-status-order-and"),
-    `<div class="actions">${action(uiCopy("ui.find-reviewer-comments"),'reviewer-comments')}${action(uiCopy("ui.add-a-pr"),'track-open')}${action(uiCopy("ui.back-to-review-queue"),'history-back')}</div>`)+trackForm()+
+    `<div class="actions">${action(uiCopy("ui.find-reviewer-comments"),'reviewer-comments')}${action(uiCopy("ui.add-a-pr"),'track-open')}${action(uiCopy("ui.back-to-review-queue"),'history-back')}</div>`)+trackForm()+qualityPanel(activeRows)+
     `<section class="panel"><div class="panel-heading"><div class="actions">
       ${Object.entries(choices).map(([key,name])=>action(name,'history-filter',key,reviewedFilter===key?'primary':'')).join('')}
       ${sorted?action(uiCopy("ui.restore-custom-order"),'table-sort-reset','reviewed'):''}
@@ -1390,6 +1412,11 @@ function settingsPage() {
     <label>${uiCopy("ui.daily-review-limit")} <small><span>${uiCopy("ui.resets-daily-in-the-configured-time-zone-each-pr")}</span> · ${escape(state.quotaTimeZone)}</small><input type="number" name="dailyLimit" min="1" max="100" required value="${config.dailyLimit}"></label>
     <label>${uiCopy("ui.automatic-review-line-limit")} <small>${uiCopy("ui.counts-added-and-deleted-lines-configured-directories-can-be")}</small><input type="number" name="autoReviewMaxLines" min="1" max="100000" required value="${config.autoReviewMaxLines}"></label>
     ${config.provider==='codex'?'':`<label>${uiCopy("ui.review-diff-budget")} <small>${uiCopy("ui.review-diff-budget-help")}</small><input type="number" name="reviewDiffMaxKiB" min="16" max="1024" required value="${escape(config.reviewDiffMaxKiB)}"></label>`}
+    <details><summary>${uiCopy('quality.title')}</summary>
+      <p class="description">${uiCopy('quality.help')}</p>
+      <label>${uiCopy('quality.reviewRoundLimit')}<input type="number" required name="reviewRoundLimit" min="1" max="20" value="${escape(config.reviewRoundLimit??2)}"></label>
+      ${qualityFlags.map(key=>`<label class="check"><input type="checkbox" name="${key}" ${config[key]!==false?'checked':''}>${uiCopy('quality.'+key)}</label>`).join('')}
+    </details>
     <label>${uiCopy("ui.activity-window")} <small>${uiCopy("ui.number-of-days-of-recent-pr-activity")}</small><input type="number" name="days" min="1" max="365" required value="${config.days}"></label>
     <label>${uiCopy("ui.ignored-github-users")} <small>${uiCopy("ui.one-github-id-per-line-ignore-prs-and-requests")}</small><textarea name="ignore">${escape(config.ignore.join('\n'))}</textarea></label>
     <p class="description">${uiCopy("ui.vip-requests-are-reviewed-automatically-direct-mentions-and-pr")}</p>
@@ -2423,6 +2450,7 @@ function detail(key) {
     ${draft.limited?`<p class="notice">${uiCopy("ui.some-files-or-diffs-were-truncated-comments-cover-the")}</p>`:''}
     ${stale?`<p class="notice">${uiCopy("ui.this-draft-is-for-an-older-commit-or-request")}</p>`:''}
     ${uncertain?`<p class="notice">${uiCopy("ui.the-last-publish-could-not-be-confirmed-continuing-checks")}</p>`:''}
+    ${qualityDetails(draft.quality)}
     ${draft.reason?`<div><span class="description">${uiCopy("ui.review-rationale")}</span><p>${escape(draft.reason)}</p></div>`:''}
     ${ciPlanMarkup(draft.ciValidation)}
     ${draft.resolvedThreads?.length?`<div><span class="description">${uiCopy("ui.review-threads-resolved")}</span><ul>${threadRows(draft.resolvedThreads)}</ul></div>`:''}
@@ -2980,11 +3008,11 @@ document.addEventListener('click', async event => {
   } catch (error) { toast(error.message); }
   finally { button.disabled=false; }
 });
-const settingsNames=new Set(['repos','ignore','allowedActors','days','dailyLimit','autoReviewMaxLines','reviewDiffMaxKiB','reviewConcurrency','mode','provider','scan','learn','notify',
+const settingsNames=new Set([...qualityFlags,'reviewRoundLimit','repos','ignore','allowedActors','days','dailyLimit','autoReviewMaxLines','reviewDiffMaxKiB','reviewConcurrency','mode','provider','scan','learn','notify',
   'private','authorEnabled','authorMode','authorAutoPushLimit','maintenance','evolutionMode','evolutionHours','selfTroubleshooting','codexModel','reasoningEffort','reviewModel','reviewEffort']);
 const listSettings=new Set(['repos','ignore']);
-const booleanSettings=new Set(['scan','learn','notify','private','authorEnabled','selfTroubleshooting']);
-const numericSettings=new Set(['days','dailyLimit','autoReviewMaxLines','reviewDiffMaxKiB','reviewConcurrency','authorAutoPushLimit','evolutionHours']);
+const booleanSettings=new Set([...qualityFlags,'scan','learn','notify','private','authorEnabled','selfTroubleshooting']);
+const numericSettings=new Set(['reviewRoundLimit','days','dailyLimit','autoReviewMaxLines','reviewDiffMaxKiB','reviewConcurrency','authorAutoPushLimit','evolutionHours']);
 const pendingFields=new WeakMap();
 const fieldTimers=new WeakMap();
 

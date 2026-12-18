@@ -641,6 +641,9 @@ lines.on('line',line=>{
     field.value=${JSON.stringify(value)};
     field.dispatchEvent(new Event('change',{bubbles:true}));
   })()`);
+  await changeSetting('reviewRoundLimit',3);
+  await until(async()=>settings().reviewRoundLimit===3);
+  assert.equal(await evaluate("document.querySelector('[name=secondOpinion]').checked"),true);
   await changeSetting('provider','workbuddy');
   await until(()=>evaluate("Boolean(document.querySelector('[name=reviewModel] option[value=buddy-two]'))"));
   await changeSetting('reviewModel','buddy-two');

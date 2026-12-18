@@ -1,3 +1,4 @@
+import {qualityFlags} from './review-quality.mjs';
 import {messages as shellCopy} from './public/locale-zh.js';
 import {connectionInstallers,installConnectionTool,installedToolPaths,addToolPaths,connectionAuthState,refreshToolAuth,refreshConnectionAuth,verifiedGitHubLogin,openConnectionLogin} from './connection-tools.mjs';
 import {reviewProviderCapabilities,reviewProviderIds,refreshReviewCatalogs} from './model.mjs';
@@ -507,6 +508,10 @@ async function route(action, input, fromAdmin=false) {
       }
       change.reviewModelPreferences={...change.reviewModelPreferences,[change.provider]:{model:selected,effort}};
     }
+    if (!Number.isInteger(input.reviewRoundLimit) || input.reviewRoundLimit<1 || input.reviewRoundLimit>20 ||
+        qualityFlags.some(k=>typeof input[k]!=='boolean')) throw Error('quality.invalid');
+    change.reviewRoundLimit=input.reviewRoundLimit;
+    for (const key of qualityFlags) change[key]=input[key];
     change.reviewConcurrency=Number(input.reviewConcurrency ?? config.reviewConcurrency);
     if (!Number.isInteger(change.reviewConcurrency) || change.reviewConcurrency<1 || change.reviewConcurrency>20)
       throw Error(shellCopy['api.error.reviewConcurrencyRange']);

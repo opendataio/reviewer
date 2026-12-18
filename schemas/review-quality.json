@@ -1,0 +1,54 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "findings"
+  ],
+  "properties": {
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "reason",
+          "existing",
+          "unrelated",
+          "duplicate",
+          "disputed",
+          "regression"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "blocker",
+              "optional",
+              "followup",
+              "uncertain"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "existing": {
+            "type": "boolean"
+          },
+          "unrelated": {
+            "type": "boolean"
+          },
+          "duplicate": {
+            "type": "boolean"
+          },
+          "disputed": {
+            "type": "boolean"
+          },
+          "regression": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  }
+}
