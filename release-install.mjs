@@ -23,7 +23,8 @@ const state=async(status,error)=>{
 const gitEnv=releaseCommandEnv();
 const restart=()=>run('/bin/launchctl',['kickstart','-k',launch],{timeout:20000});
 async function healthy(expected) {
-  for (let i=0;i<40;i++) {
+  // Allow a cold MongoDB snapshot and the supervisor restart to finish.
+  for (let i=0;i<130;i++) {
     try {
       const response=await fetch(endpoint+'/health',{signal:AbortSignal.timeout(1500)});
       if (response.ok && (await response.json()).version?.commit===expected) return true;

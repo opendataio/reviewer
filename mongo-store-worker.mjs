@@ -16,7 +16,7 @@ let retention;
 let recordSizes=new Map();
 
 async function readRecords() {
-  const snapshot = await records.find({}, {projection:{_id:0, bucket:1, id:1, value:1,storedAt:1, sequence:1}}).toArray();
+  const snapshot = await records.find({}, {timeoutMS:75000,projection:{_id:0, bucket:1, id:1, value:1,storedAt:1, sequence:1}}).toArray();
   if (snapshot.some(row => typeof row.bucket !== 'string' || typeof row.id !== 'string' ||
       typeof row.value !== 'string' || !Number.isSafeInteger(row.sequence) || row.sequence < 1))
     throw Error('Invalid Reviewer record format');
@@ -27,7 +27,8 @@ async function readRecords() {
 async function load() {
   const {MongoClient} = await import('mongodb');
   client = new MongoClient(uri, {
-    appName:admin?'Reviewer admin':'Reviewer', maxPoolSize:4, serverSelectionTimeoutMS:6000,
+    appName:admin?'Reviewer admin':'Reviewer', maxPoolSize:4, serverSelectionTimeoutMS:12000,
+    ...(/[?&]compressors=/i.test(uri)?{}:{compressors:['zlib']}),
     timeoutMS:8000, writeConcern:{w:'majority'},
   });
   const database=client.db('reviewer');
