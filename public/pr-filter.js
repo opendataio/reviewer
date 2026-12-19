@@ -1,6 +1,7 @@
 import {uiCopy} from './i18n.js';
-const qualifiers={repo:uiCopy("ui.repository"),author:uiCopy("ui.author"),reviewer:uiCopy("ui.reviewer"),assignee:uiCopy("ui.assignee"),base:uiCopy("ui.base-branch"),label:uiCopy("ui.label-5"),
-  is:uiCopy("ui.pr-state"),status:uiCopy("ui.reviewer-status"),ci:'CI',merge:uiCopy("ui.merge-status"),source:uiCopy("ui.source"),recommendation:uiCopy("ui.recommendation"),result:uiCopy("ui.review-outcome")};
+const qualifiers={repo:'ui.repository',author:'ui.author',reviewer:'ui.reviewer',assignee:'ui.assignee',base:'ui.base-branch',label:'ui.label-5',
+  is:'ui.pr-state',status:'ui.reviewer-status',ci:null,merge:'ui.merge-status',source:'ui.source',recommendation:'ui.recommendation',result:'ui.review-outcome'};
+const qualifierDetail=key=>key==='ci'?'CI':uiCopy(qualifiers[key]);
 const commonlyUsed={is:['open','closed','merged','draft','approved','conflict','mergeable','running','quota-free','auto-merge-suggested','auto-merge-enabled','ready-for-review','paused','queued'],
   ci:['passed','failed','pending','none','unknown'],merge:['clear','conflicting','unknown'],
   source:['github','slack','manual','assigned']};
@@ -54,7 +55,7 @@ export function suggestPRFilters(query,caret,rows) {
   let options;
   if (colon<0) {
     options=Object.entries(qualifiers).filter(([name])=>name.startsWith(normalize(word)))
-      .map(([name,detail])=>({value:sign+name+':',detail,next:true}));
+      .map(([name])=>({value:sign+name+':',detail:qualifierDetail(name),next:true}));
   } else if (Object.hasOwn(qualifiers,key)) {
     const fragment=normalize(unquote(word.slice(colon+1)));
     const available=new Set([...(logins.has(key)?['@me']:[]),...(commonlyUsed[key] || [])]);
@@ -66,7 +67,7 @@ export function suggestPRFilters(query,caret,rows) {
         Number(!a.startsWith(fragmentFor(a)))-Number(!b.startsWith(fragmentFor(b))))
       .map(value=>{
         const quoted=/[\s"\\]/.test(value)?'"'+value.replace(/["\\]/g,'\\$&')+'"':value;
-        return {value:sign+key+':'+quoted,detail:qualifiers[key]};
+        return {value:sign+key+':'+quoted,detail:qualifierDetail(key)};
       });
   } else options=[];
   return {start,end,options:options.slice(0,14)};
