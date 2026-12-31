@@ -439,7 +439,9 @@ for (const blocker of [{draft:true},{decision:'REVIEW_REQUIRED'},{mergeable:'CON
   {requiredCI:{ci:'failed'}},{requiredCI:{ci:'pending'}},{requiredCI:undefined},{state:'closed',merged:true}]) {
   assert.equal(approvalPRStatus({...cleanApproval,...blocker}).ready,false);
 }
-assert.equal(approvalPRStatus({...cleanApproval,state:'closed',merged:true}).state,'merged');
+const mergedStatus=approvalPRStatus({...cleanApproval,state:'closed',merged:true,merged_at:'2026-12-16T18:53:03Z'});
+assert.equal(mergedStatus.state,'merged');
+assert.equal(mergedStatus.mergedAt,'2026-12-16T18:53:03Z');
 assert.equal(approvalPRStatus({...cleanApproval,state:'closed'}).state,'closed');
 checks.push('approval status uses mergeability, current-head CI, and outstanding review requests');
 const {compilePRFilter,indexPR,suggestPRFilters}=await import('./public/pr-filter.js');

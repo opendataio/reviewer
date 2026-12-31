@@ -232,7 +232,7 @@ lines.on('line',line=>{
   put('approval',approvalId,{...savedApproval,prStatus:briefStatus});
   put('own',approvalId,{id:approvalId,repo,number:2,head:'current-head',phase:'watching',remoteUpdated:new Date().toISOString()});
   const otherBriefs=[
-    {number:61,title:'Merged fixture',prStatus:{...briefStatus,state:'merged'}},
+    {number:61,title:'Merged fixture',prStatus:{...briefStatus,state:'merged',mergedAt:'2026-12-17T05:53:03Z'}},
     {number:62,title:'Pending auto-merge fixture',prStatus:{...briefStatus,ready:false,autoMerge:true,requiredCI:{ci:'pending'},ciRollup:'PENDING'}},
     {number:63,title:'Blocked fixture',prStatus:{...briefStatus,ready:false,requiredCI:{ci:'failed',ciFailures:['Buildkite fixture']},ciRollup:'FAILURE'}},
     {number:64,title:'Legacy status fixture'},
@@ -246,11 +246,11 @@ lines.on('line',line=>{
   const approvalRow=number=>evaluate(`document.querySelector('[data-approval-row="${repo}#${number}"]')?.innerText`);
   await until(async()=>(await approvalRow(2))?.includes('Needs manual merge'));
   assert.match(await approvalRow(2),/My PR · Reviewed by others[\s\S]*Needs manual merge[\s\S]*Auto-merge off[\s\S]*Overall CI passed/);
-  assert.match(await approvalRow(61),/Merged fixture[\s\S]*Merged/);
+  assert.match(await approvalRow(61),/Merged fixture[\s\S]*Merged at · 12\/17/);
   assert.match(await approvalRow(62),/Auto-merge enabled[\s\S]*Required checks pending/);
   assert.match(await approvalRow(63),/Required checks failed[\s\S]*Buildkite fixture[\s\S]*Overall CI failed/);
   assert.match(await approvalRow(64),/Awaiting confirmation[\s\S]*Auto-merge unknown/);
-  assert.match(await approvalRow(65),/Closed fixture[\s\S]*Closed/);
+  assert.match(await approvalRow(65),/Closed fixture[\s\S]*Closed at · —/);
   const hideMerged='[data-action=approval-hide-merged]';
   await evaluate(`document.querySelector('${hideMerged}').click()`);
   assert.equal(await evaluate(`document.querySelector('${hideMerged}').getAttribute('aria-pressed')`),'true');

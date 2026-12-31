@@ -2045,8 +2045,16 @@ function approvalCIMarkup(status) {
   return `<div class="approval-ci">${boardCIStatus(required)}${approvalBadge('approval.ci.'+rollup,tone[rollup])}</div>`;
 }
 function approvalStatusUpdated(item) {
+  const status=item.prStatus;
+  if (status?.state==='merged' || status?.state==='closed') {
+    const merged=status.state==='merged';
+    const at=merged?status.mergedAt:status.closedAt;
+    const label=uiCopy(merged?'approval.mergedAt':'approval.closedAt');
+    const event=label+' · '+when(at);
+    return item.statusUnavailable?event+' · '+uiCopy('approval.lastKnown'):event;
+  }
   return item.statusUnavailable?uiCopy(item.prStatus?'approval.lastKnown':'approval.refreshUnavailable'):
-    item.prStatus?.checkedAt?when(item.prStatus.checkedAt):uiCopy('ui.awaiting-confirmation');
+    status?.checkedAt?uiCopy('approval.checkedAt')+' · '+when(status.checkedAt):uiCopy('ui.awaiting-confirmation');
 }
 function approvalsPage() {
   const projectItems=state.approvals.filter(matchesProject);

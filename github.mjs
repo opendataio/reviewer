@@ -167,7 +167,7 @@ export function lines(files) {
 
 async function queryPRBatch(repo, numbers, details) {
   const [owner, name] = repo.split('/');
-  const fields = number => `number title url state isDraft createdAt updatedAt headRefOid
+  const fields = number => `number title url state isDraft createdAt updatedAt mergedAt closedAt headRefOid
     ${details?'body':''} additions deletions changedFiles mergeable mergeStateStatus reviewDecision baseRefName baseRefOid headRefName
     baseRef { target { oid } }
     autoMergeRequest{enabledAt}
@@ -212,6 +212,7 @@ function mappedPR(pr) {
   const rollup=headCommit(pr)?.oid===pr.headRefOid?ciSnapshot(pr):undefined;
   return {
     number:pr.number,title:pr.title,body:pr.body,html_url:pr.url,state:pr.state==='OPEN'?'open':'closed',merged:pr.state==='MERGED',
+    merged_at:pr.mergedAt,closed_at:pr.closedAt,
     draft:pr.isDraft,created_at:pr.createdAt,updated_at:pr.updatedAt,additions:pr.additions,deletions:pr.deletions,changed_files:pr.changedFiles,
     merge:pr.mergeStateStatus,mergeable:pr.mergeable,decision:pr.reviewDecision,
     ciRollup:rollup?.state,requiredCI:requiredReviewDayCI(rollup),ciFingerprint:ciFingerprint(pr),

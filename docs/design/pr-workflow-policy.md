@@ -125,3 +125,8 @@ per PR report candidate counts, disagreements and scope classifications. Unknown
 classifications are excluded from the denominator. Size delta and elapsed minutes
 start at the first instrumented review. Deltas measure correlation only. Self-evolution
 receives bounded aggregates for up to 40 PRs, without comment bodies.
+
+Approval briefs show GitHub mergedAt or closedAt for terminal PRs and label the
+last status check for open PRs. Missing event dates stay unknown until refreshed.
+The existing bounded poll also revisits merged records missing their merge time.
+The summary check timestamp can advance even when the brief is unchanged.

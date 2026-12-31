@@ -29,13 +29,14 @@ export function approvalPRStatus(pr) {
     ['CLEAN','UNSTABLE'].includes(pr.merge) && ['passed','none'].includes(requiredCI.ci) &&
     !['CHANGES_REQUESTED','REVIEW_REQUIRED'].includes(pr.decision);
   return {head:pr.head?.sha,author:pr.user?.login,state,draft:pr.draft,decision:pr.decision,merge:pr.merge,
+    mergedAt:pr.merged_at,closedAt:pr.closed_at,
     conflict,ready,autoMerge:pr.autoMergeEnabled,requiredCI,ciRollup:pr.ciRollup,
     requestedReviewers:(pr.requested_reviewers || []).map(reviewer=>reviewer.login.toLowerCase())};
 }
 
 export async function refreshApprovalStatuses() {
   const now=Date.now();
-  const due=list('approval').filter(item=>item.prStatus?.state!=='merged' &&
+  const due=list('approval').filter(item=>!(item.prStatus?.state==='merged' && item.prStatus.mergedAt) &&
     (item.statusAttemptedAt || 0)+runtime.intervals.reviewSync<=now &&
     (projectAllowed(item.repo,'review') || projectAllowed(item.repo,'author')));
   due.sort((a,b)=>(a.statusAttemptedAt || 0)-(b.statusAttemptedAt || 0));
