@@ -694,6 +694,8 @@ export const messages = {
   "ui.switch-to-english": "切换英文",
   "ui.switch-to-light-theme": "切换浅色主题",
   "ui.switch-to-dark-theme": "切换深色主题",
+  "ui.trend-hint": "点击图上的点或下方数字，查看截至该时间的 PR",
+  "ui.clear-trend": "清除图表筛选",
   "ui.through": "截至",
   "ui.merged-prs": "合并 PR",
   "ui.reviewed-prs-2": "审查 PR",

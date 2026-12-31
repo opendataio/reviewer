@@ -818,7 +818,7 @@ checks.push('recent reviewers, last comment links, and review-only fallback');
 const {hourlyReviewDay}=await import('./public/review-day-charts.js');
 const stamp=(hour,minute='00')=>'2026-11-27T'+hour+':'+minute+':00Z';
 const bins=hourlyReviewDay([
-  {author:'owner',mergedBy:'ME',mergedAt:stamp('10'),slackSource:{at:stamp('09'),firstAt:stamp('08','20')},reviewEvents:[
+  {id:'first',author:'owner',mergedBy:'ME',mergedAt:stamp('10'),slackSource:{at:stamp('09'),firstAt:stamp('08','20')},reviewEvents:[
     {at:stamp('08'),login:'owner',bindingApproval:true},
     {at:stamp('08','30'),login:'community',bindingApproval:false},
     {at:stamp('09'),login:'me',bindingApproval:true,automated:true},
@@ -835,6 +835,9 @@ assert.deepEqual(bins[1].counts,{merged:0,myMerges:0,reviewed:2,approved:1,myApp
 assert.deepEqual(bins[2].counts,{merged:1,myMerges:1,reviewed:2,approved:1,myApprovals:1,slackShared:2,slackReviewed:2,slackApproved:1,slackMerged:1});
 assert.equal(bins[2].through,Date.parse(stamp('10','30')));
 assert.equal(bins[3].counts,null);
+assert.deepEqual(bins.flatMap(bin=>bin.added.approved || []),['first']);
+assert.deepEqual(bins[2].added.myApprovals,['first']);
+assert.deepEqual(bins[1].added.slackApproved,['first']);
 const slackApprovals=hourlyReviewDay([
   {slackSource:{at:stamp('08','30')},reviewEvents:[
     {at:stamp('08','20'),login:'another',bindingApproval:true},

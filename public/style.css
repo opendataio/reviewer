@@ -243,7 +243,7 @@ th[aria-sort] .column-sort span { opacity:1; }
 .trend-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
 .trend-card { padding:12px 14px 8px; min-width:0; }
 .trend-card h3 { margin:0 0 6px; font-size:14px; }
-.trend-card canvas { width:100%; height:auto; display:block; }
+.trend-card canvas { cursor:pointer; width:100%; height:auto; display:block; }
 .trend-plot { position:relative; }
 .trend-tooltip { position:absolute; top:6px; width:max-content; max-width:100%; padding:6px 9px; pointer-events:none; color:var(--ink); background:var(--surface); border:1px solid var(--line); border-radius:6px; font-size:12px; line-height:1.5; }
 .trend-tooltip span { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:5px; }
@@ -258,6 +258,8 @@ th[aria-sort] .column-sort span { opacity:1; }
 [data-theme=dark] .trend-legend label:has(input:is([data-review-day-series="myMerges"],[data-review-day-series="myApprovals"],[data-review-day-series="slackMerged"])) { --series-color:#ffae74; }
 .trend-legend label::after { content:''; flex:0 0 10px; border-top:2px solid var(--series-color,var(--accent)); }
 .trend-legend label:has(input:is([data-review-day-series="myMerges"],[data-review-day-series="myApprovals"],[data-review-day-series="slackMerged"]))::after { border-top-style:dashed; }
+.trend-card output button { background:none; font:inherit; border:none; padding:6px; color:var(--accent); text-decoration:underline; cursor:pointer; }
+.trend-card output button:disabled { text-decoration:none; color:var(--muted); cursor:default; }
 .trend-card output { display:block; min-height:1.5em; }
 @media(max-width:650px) { .trend-grid { grid-template-columns:1fr; } }
 #review-day-remove-selected:disabled { cursor:default; }

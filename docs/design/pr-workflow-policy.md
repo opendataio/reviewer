@@ -130,3 +130,11 @@ Approval briefs show GitHub mergedAt or closedAt for terminal PRs and label the
 last status check for open PRs. Missing event dates stay unknown until refreshed.
 The existing bounded poll also revisits merged records missing their merge time.
 The summary check timestamp can advance even when the brief is unchanged.
+
+## Review Day chart selection
+
+A point or count filters the board to the distinct PRs contributing to that series
+through the selected time. Use the same first qualifying events as the cumulative
+chart, including Slack share timing. Keep the project scope, reset conflicting
+list filters, and allow clearing the selection. The selection is local to the
+current window and requires no extra GitHub requests.

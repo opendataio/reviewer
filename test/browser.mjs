@@ -48,7 +48,7 @@ try {
   ]});
   seed('Original title');
   put('reviewDayBoard','current',{at,rows:[
-    {id:repo+'#4',repo,number:4,title:'Ready after CI',url:'https://github.com/'+repo+'/pull/4',updated:at,state:'OPEN',head:'gate-head',
+    {id:repo+'#4',repo,number:4,title:'Ready after CI',reviewEvents:[{at:'2020-11-28T01:15:00Z',login:'other',bindingApproval:true}],url:'https://github.com/'+repo+'/pull/4',updated:at,state:'OPEN',head:'gate-head',
       merge:'clear',ci:'pending',approved:true,autoMerge:'suggested'},
     {id:repo+'#5',repo,number:5,title:'Auto-merge already enabled',url:'https://github.com/'+repo+'/pull/5',updated:at,state:'OPEN',
       merge:'clear',ci:'pending',approved:true,autoMerge:'enabled'},
@@ -368,6 +368,19 @@ lines.on('line',line=>{
   await send('Page.reload');
   await until(async()=>JSON.stringify(await dateValues())===expectedDates);
   assert.equal(await syncDisabled(),true);
+  await until(()=>evaluate('!!document.querySelector("[data-trend-key=approved]:enabled")'));
+  await evaluate(`(()=>{
+    const canvas=document.querySelector('[data-review-day-series=approved]').closest('section').querySelector('canvas');
+    const rect=canvas.getBoundingClientRect();
+    canvas.dispatchEvent(new MouseEvent('click',{clientX:rect.left+517*rect.width/540,clientY:rect.top+13*rect.height/170}));
+  })()`);
+  assert.equal(await evaluate("document.querySelectorAll('.review-day-table tbody tr').length"),1);
+  assert.match(await evaluate("document.querySelector('.review-day-table').innerText"),/Ready after CI/);
+  await evaluate("document.querySelector('[data-action=clear-trend]').click()");
+  assert.equal(await evaluate("document.querySelectorAll('.review-day-table tbody tr').length"),2);
+  await evaluate("document.querySelector('[data-trend-key=approved]').click()");
+  assert.equal(await evaluate("document.querySelectorAll('.review-day-table tbody tr').length"),1);
+  await evaluate("document.querySelector('[data-action=clear-trend]').click()");
   const ownDate=new Date().toISOString();
   const own={repo,headRef:'feature',remoteUpdated:ownDate,phase:'needs',ciScopeKnown:true,canPush:true,conflict:true,feedback:[]};
   put('config','settings',{...config.defaults,authorEnabled:true,authorMode:'auto'});

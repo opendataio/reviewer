@@ -10,7 +10,7 @@ export function hourlyReviewDay(rows,window,login,now=Date.now()) {
   const bins=Array.from({length:Math.ceil((end-start)/hour)},(_,index)=>{
     const at=start+index*hour;
     const until=Math.min(at+hour,end);
-    return {at,until,through:Math.min(until,now),counts:at<=now?Object.fromEntries(keys.map(key=>[key,0])):null};
+    return {at,until,added:{},through:Math.min(until,now),counts:at<=now?Object.fromEntries(keys.map(key=>[key,0])):null};
   });
   const mine=login?.toLowerCase();
   for (const row of rows) {
@@ -45,7 +45,11 @@ export function hourlyReviewDay(rows,window,login,now=Date.now()) {
       if (fromSlack && at>=shared) firstSlackReview=Math.min(firstSlackReview,at);
     }
     add('slackReviewed',firstSlackReview);
-    for (const [key,at] of first) bins[Math.floor((at-start)/hour)].counts[key]++;
+    for (const [key,at] of first) {
+      const bin=bins[Math.floor((at-start)/hour)];
+      (bin.added[key] ??= []).push(row.id);
+      bin.counts[key]++;
+    }
   }
   const totals=Object.fromEntries(keys.map(key=>[key,0]));
   for (const {counts} of bins) if (counts) for (const key of keys) {
@@ -59,7 +63,7 @@ const colors={merged:['#17664f','#83d3ad'],myMerges:['#aa4a17','#ffae74'],review
   approved:['#17664f','#83d3ad'],myApprovals:['#aa4a17','#ffae74'],slackShared:['#285eaf','#8eb8ff'],
   slackReviewed:['#17664f','#83d3ad'],slackApproved:['#7854a4','#cfb2f5'],slackMerged:['#aa4a17','#ffae74']};
 
-export function drawReviewDayCharts(root,bins,{language,timeZone,dark,throughLabel}) {
+export function drawReviewDayCharts(root,bins,{language,timeZone,dark,throughLabel,onSelect}) {
   const time=new Intl.DateTimeFormat(language,{timeZone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
   for (const card of root.querySelectorAll('[data-review-day-chart]')) {
     const canvas=card.querySelector('canvas');
@@ -71,7 +75,7 @@ export function drawReviewDayCharts(root,bins,{language,timeZone,dark,throughLab
       output.textContent='';
       tooltip.hidden=true;
       tooltip.replaceChildren();
-      canvas.onpointermove=canvas.onpointerleave=canvas.onblur=canvas.onkeydown=null;
+      canvas.onclick=canvas.onpointermove=canvas.onpointerleave=canvas.onblur=canvas.onkeydown=null;
       continue;
     }
     const entries=[...card.querySelectorAll('[data-review-day-series]')].map(input=>{
@@ -92,6 +96,24 @@ export function drawReviewDayCharts(root,bins,{language,timeZone,dark,throughLab
     const grid=getComputedStyle(card).getPropertyValue('--line');
     const latest=bins.findLastIndex(bin=>bin.counts);
     let point=Math.max(0,latest);
+    function choose(key,index) {
+      onSelect(key,bins[index].through,new Set(bins.slice(0,index+1).flatMap(bin=>bin.added[key] || [])));
+    }
+    function choices(index) {
+      const bin=bins[index];
+      output.replaceChildren();
+      if (!bin?.counts || !selected.length) return;
+      output.append(throughLabel+' '+time.format(bin.through));
+      for (const {key,label} of selected) {
+        const button=document.createElement('button');
+        button.type='button';
+        button.dataset.trendKey=key;
+        button.textContent=label+' '+bin.counts[key];
+        button.disabled=!bin.counts[key];
+        button.onclick=()=>choose(key,index);
+        output.append(button);
+      }
+    }
     function render(cursor) {
       ctx.clearRect(0,0,canvas.width,canvas.height);
       ctx.font='12px system-ui';
@@ -147,7 +169,6 @@ export function drawReviewDayCharts(root,bins,{language,timeZone,dark,throughLab
       });
       const bin=bins[point];
       const timeLabel=bin.counts?throughLabel+' '+time.format(bin.through):time.format(bin.at);
-      output.textContent=selected.length?timeLabel+' · '+selected.map(({key,label})=>label+' '+(bin.counts?.[key] ?? '—')).join(' · '):'';
       tooltip.hidden=!cursor || !bin.counts || !selected.length;
       if (!tooltip.hidden) {
         const heading=document.createElement('strong');
@@ -168,7 +189,7 @@ export function drawReviewDayCharts(root,bins,{language,timeZone,dark,throughLab
         tooltip.style.left=Math.max(0,anchor+10+width<=plotWidth?anchor+10:anchor-10-width)+'px';
       }
     }
-    canvas.onpointermove=event=>{
+    function locate(event) {
       const bounds=canvas.getBoundingClientRect();
       const target=(event.clientX-bounds.left)*canvas.width/bounds.width;
       point=bins.reduce((best,bin,index)=>{
@@ -176,9 +197,23 @@ export function drawReviewDayCharts(root,bins,{language,timeZone,dark,throughLab
         const bestX=pointX(bins[best]);
         if (candidateX===bestX) return bin.counts && !bins[best].counts ? index : best;
         return Math.abs(candidateX-target)<Math.abs(bestX-target) ? index : best;
-        return Math.abs(candidateX-target)<Math.abs(bestX-target) ? index : best;
       },0);
-      render(true);
+      return bounds;
+    }
+    canvas.onpointermove=event=>{locate(event);render(true);};
+    canvas.onclick=event=>{
+      const bounds=locate(event);
+      const bin=bins[point];
+      if (!bin.counts || Math.abs(pointX(bin)*bounds.width/canvas.width-(event.clientX-bounds.left))>14) return;
+      const distance=({key})=>Math.abs(y(bin.counts[key])*bounds.height/canvas.height-(event.clientY-bounds.top));
+      const hits=selected.filter(entry=>bin.counts[entry.key]>0 && distance(entry)<=14);
+      hits.sort((a,b)=>distance(a)-distance(b));
+      if (hits.length && (hits.length===1 || bin.counts[hits[0].key]!==bin.counts[hits[1].key]))
+        return choose(hits[0].key,point);
+      if (hits.length) {
+        choices(point);
+        output.querySelector('button:enabled')?.focus();
+      }
     };
     canvas.onpointerleave=canvas.onblur=()=>{point=Math.max(0,latest);render(false);};
     canvas.onkeydown=event=>{
@@ -186,8 +221,10 @@ export function drawReviewDayCharts(root,bins,{language,timeZone,dark,throughLab
       if (!['ArrowLeft','ArrowRight'].includes(event.key)) return;
       event.preventDefault();
       point=Math.max(0,Math.min(bins.length-1,point+(event.key==='ArrowLeft'?-1:1)));
+      choices(point);
       render(true);
     };
+    choices(latest);
     render(false);
   }
 }

@@ -694,6 +694,8 @@ export const messages = {
   "ui.switch-to-english": "Switch to English",
   "ui.switch-to-light-theme": "Switch to light theme",
   "ui.switch-to-dark-theme": "Switch to dark theme",
+  "ui.trend-hint": "Select a point or count to see PRs through that time",
+  "ui.clear-trend": "Clear chart filter",
   "ui.through": "Through",
   "ui.merged-prs": "Merged PRs",
   "ui.reviewed-prs-2": "Reviewed PRs",

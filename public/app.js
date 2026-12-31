@@ -44,6 +44,7 @@ function tableHeader(view,key,name) {
 let reviewedFilter=savedPrefs.reviewedFilter || 'all';
 let approvalFilter='all';
 let hideMergedApprovals=false;
+let trendFilter;
 let reviewDayGroup=savedPrefs.reviewDayGroup || 'all';
 let reviewDayMerge=savedPrefs.reviewDayMerge || 'all';
 let reviewDaySort=savedPrefs.reviewDaySort || 'merge';
@@ -336,7 +337,17 @@ function updateReviewDayCharts() {
   const {drawReviewDayCharts,hourlyReviewDay}=chartModule;
   const board=state.reviewDay;
   const bins=hourlyReviewDay(board.rows.filter(matchesProject),board.window,state.status.login);
-  drawReviewDayCharts(content,bins,{language,timeZone:board.window?.timezone || state.quotaTimeZone,dark:theme==='dark',throughLabel:translate(uiCopy("ui.through"))});
+  drawReviewDayCharts(content,bins,{language,timeZone:board.window?.timezone || state.quotaTimeZone,dark:theme==='dark',throughLabel:translate(uiCopy("ui.through")),
+    onSelect(key,through,ids) {
+      trendFilter={key,through,ids,windowId:board.window.id,project:selectedProject};
+      reviewDaySelection.clear();
+      reviewDayGroup=reviewDayMerge='all';
+      queries.reviewDay='';
+      render();
+      const banner=content.querySelector('#trend-filter');
+      banner.focus({preventScroll:true});
+      banner.scrollIntoView({block:'start'});
+    }});
 }
 
 function reviewDayCharts(board) {
@@ -351,7 +362,7 @@ function reviewDayCharts(board) {
       <div class="trend-tooltip" aria-hidden="true" hidden></div></div><output></output>
   </section>`;
   return `<section class="review-day-trends"><div class="trend-heading"><h2>${uiCopy("ui.cumulative-trends")}</h2>
-    <span>${time.formatRange(new Date(windowStart),new Date(windowEnd))} · ${escape(timezone)}</span></div>
+    <span>${uiCopy("ui.trend-hint")}</span><span>${time.formatRange(new Date(windowStart),new Date(windowEnd))} · ${escape(timezone)}</span></div>
     <div class="trend-grid">${chart(uiCopy("ui.merged-prs"),['merged','myMerges'])}${chart(uiCopy("ui.reviewed-prs-2"),['reviewed'])}
       ${chart(uiCopy("ui.approved-prs"),['approved','myApprovals'])}${chart(uiCopy("ui.slack-pr-progress"),['slackShared','slackReviewed','slackApproved','slackMerged'])}</div></section>`;
 }
@@ -1929,8 +1940,9 @@ function slackIntakeWarning() {
 function reviewDayPage() {
   const board=state.reviewDay;
   const projects=board.rows.filter(matchesProject);
-  const live=projects.filter(row=>!row.removed);
-  const removed=projects.filter(row=>row.removed);
+  if (trendFilter && (trendFilter.windowId!==board.window?.id || trendFilter.project!==selectedProject)) trendFilter=undefined;
+  const live=projects.filter(row=>!row.removed && (!trendFilter || trendFilter.ids.has(row.id)));
+  const removed=projects.filter(row=>row.removed && !trendFilter);
   const groups={all:uiCopy("ui.all"),small:uiCopy("ui.small-prs-from-the-past-two-weeks"),approved:uiCopy("ui.approved-and-unmerged"),autoMerge:uiCopy("ui.auto-merge-suggested"),removed:uiCopy("ui.removed")};
   const sortKey=Object.hasOwn(boardSortOptions,reviewDaySort)?reviewDaySort:'merge';
   const header=boardSortHeader('review-day-sort',sortKey,reviewDaySortReverse);
@@ -2000,6 +2012,8 @@ function reviewDayPage() {
   return hero(uiCopy('ui.review-day-page'),uiCopy("ui.automatically-import-github-and-slack-prs-during-the-configured"),refresh)+slackIntakeWarning()+reviewDayWindowMarkup(board)+sources+
     (board.error?`<p class="notice">${escape(board.error)}</p>`:'')+
     reviewDayCharts(board)+
+    (trendFilter?`<div id="trend-filter" tabindex="-1" class="notice actions">${chartModule.seriesNames[trendFilter.key]} · ${uiCopy('ui.through')} ${new Intl.DateTimeFormat(language,{timeZone:board.window.timezone,dateStyle:'short',timeStyle:'short'}).format(trendFilter.through)} · ${live.length}
+      ${action(uiCopy('ui.clear-trend'),'clear-trend')}</div>`:'')+
     `<section class="panel"><div class="panel-heading"><div class="actions">${tabs}
       ${list?`<button type="button" id="review-day-remove-selected" class="button" data-action="review-day-remove" disabled>${reviewDayGroup==='removed'?uiCopy("ui.restore-selected"):uiCopy("ui.remove-selected")}<span></span></button>`:''}</div>
       <div class="queue-tools">${select}${toolsMarkup()}</div></div>
@@ -2762,6 +2776,7 @@ document.addEventListener('click', async event => {
     content.querySelector(`[data-action="assigned-sort"][data-id="${id}"]`)?.focus({preventScroll:true});
     return;
   }
+  if (name==='clear-trend') { trendFilter=undefined;reviewDaySelection.clear();render();return; }
   if (name==='review-day-group') { reviewDaySelection.clear();reviewDayGroup=id;persistPreference({reviewDayGroup});render();return; }
   if (name==='review-day-sort') {
     reviewDaySortReverse=reviewDaySort===id && !reviewDaySortReverse;
