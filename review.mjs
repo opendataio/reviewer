@@ -286,10 +286,11 @@ export async function enqueueManual(value,urgent = false,selectedRepo,channelEve
   if (!canQueue() || pr?.paused || (channelEvent && (trackingPaused() || !settings().scan)) || !allowed(target.repo) || blocked(remote.user.login)) return false;
   if (channelEvent && pr?.approvalDismissed) return null;
   const signal=newestTrigger(pr);
+  const enrollment=urgent && !channelEvent && !trackingPaused() && settings().scan && settings().manualFollowupEpoch;
   if (pr?.head===remote.head.sha && (runningReviews.has(key) ||
       (channelEvent && ['queued','ready','quiet','author','approved'].includes(pr.phase) && ['reviewDaySlack','manual'].includes(signal?.kind)) ||
       (pr.phase==='queued' && signal?.kind==='manual' && (!adminReview || signal.adminReview) &&
-        ((urgent && signal.urgent && signal.head===pr.head) || (!urgent && (manualPriority(pr) || !channelEvent)))))) return channelEvent?signal?.id || key:key;
+        ((urgent && signal.urgent && signal.head===pr.head && (!enrollment || enrollment===pr.manualFollowupEpoch)) || (!urgent && (manualPriority(pr) || !channelEvent)))))) return channelEvent?signal?.id || key:key;
   const draft=get('draft',key);
   if (publishing.has(key) || (!pr?.approvalDismissed && draft?.head===remote.head.sha && ['sending','uncertain'].includes(draft.state)))
     throw Error('请先核对上次发布结果');
@@ -302,6 +303,7 @@ export async function enqueueManual(value,urgent = false,selectedRepo,channelEve
   const tracked={...queued,repo:remote.base.repo.full_name,number:remote.number,title:remote.title,url:remote.html_url,
     author:remote.user.login,head:remote.head.sha,private:remote.base.repo.private,githubState:remote.state,
     merged:false,remoteUpdated:remote.updated_at,phase:'queued',approved,approvalDismissed:false,
+    ...(enrollment && {manualFollowupEpoch:enrollment}),
     ...size,urgentReview:urgent || pr?.urgentReview===true};
   put('pr',key,tracked);
   del('retry',key);
@@ -343,6 +345,41 @@ export async function onSlack(payload, message, {direct=false,group=false,channe
   if (accepted) void poll(true);
 }
 
+function selectedForFollowup(pr,config=settings()) {
+  return Boolean(config.scan && config.manualFollowupEpoch && pr?.manualFollowupEpoch===config.manualFollowupEpoch);
+}
+
+function reviewEnabled(pr,config=settings()) {
+  return config.scan && (config.reviewMode==='running' || selectedForFollowup(pr,config));
+}
+
+// Only an explicit, version-matched selection can adopt an existing draft.
+export function configureManualFollowup(enabled,include=[]) {
+  const config=settings();
+  if (typeof enabled!=='boolean' || !Array.isArray(include) || include.length>50 ||
+      (include.length && (!enabled || trackingPaused() || !config.scan))) throw Error(copy['api.error.confirmAutoPublish']);
+  const rows=include.map(({id,version})=>{
+    const pr=get('pr',id),draft=get('draft',id);
+    const signal=newestTrigger(pr);
+    if (!processable(pr) || signal?.kind!=='manual' || !signal.urgent || signal.head!==pr.head ||
+        !draft || draft.version!==version || draft.trigger!==signal.id || draft.head!==pr.head ||
+        !['quiet','draft'].includes(draft.state) || draft.saved || runningReviews.has(id) || publishing.has(id))
+      throw Error(copy['api.error.cannotQueuePR']);
+    return pr;
+  });
+  const manualFollowupEpoch=enabled?(config.manualFollowupEpoch || crypto.randomUUID()):null;
+  put('config','settings',{...config,manualFollowupEpoch});
+  for (const pr of rows) put('pr',pr.id,{...pr,manualFollowupEpoch});
+}
+
+export function publicationToken(pr,draft,config=settings()) {
+  if (!config.scan || trackingPaused() || !pr || !draft) return null;
+  if (config.reviewMode==='running' && config.mode==='auto') return config.autoSince || null;
+  if (!selectedForFollowup(pr,config) || draft.approve || draft.saved || !draft.quality || draft.quality.hold ||
+      draft.limited || draft.reviewSession?.incomplete || !(draft.summary?.trim() || draft.comments?.length)) return null;
+  return 'manual:'+config.manualFollowupEpoch;
+}
+
 export async function resumeCIReview(source,info) {
   if (!source || !processable({...source,...info})) return false;
   const key=source.id;
@@ -352,7 +389,7 @@ export async function resumeCIReview(source,info) {
       !runningReviews.has(key) && !publishing.has(key)) {
     const required=await requiredCheckState({...source,...info});
     const current=old();
-    if (!trackingPaused() && settings().scan && settings().reviewMode==='running' && !current?.paused &&
+    if (!trackingPaused() && reviewEnabled(current) && !current?.paused &&
         current?.head===info.head && get('draft',key)?.version===pendingDraft.version &&
         canResumeCI({...current,...info},pendingDraft,required)) {
       const resumed=current.ciResume?.version===pendingDraft.version;
@@ -467,7 +504,7 @@ async function refresh(target, notices = [], discover = false, metadata) {
       (baseChanged || runnerChanged || previousPolicy.design || previousPolicy.benchmark) && policyBase) {
     const policy=lmcachePolicy(info.head,policyBase,previousPolicy,allItems(parts),old()?.lmcacheBenchmark,runner ?? undefined);
     const resume=(baseChanged || runnerChanged || !policy.design && !policy.benchmark) && !trackingPaused() &&
-      settings().scan && settings().reviewMode==='running' && processable(old()) &&
+      reviewEnabled(old()) && processable(old()) &&
       !runningReviews.has(key) && !publishing.has(key) && priorDraft.trigger===newestTrigger(old())?.id;
     if (resume) {
       put('pr',key,{...old(),...info,lmcachePolicy:policy,phase:'queued',checked:time()});
@@ -889,7 +926,7 @@ async function generate(pr,epoch,manualWhilePaused=false) {
     const config=settings();
     return processable(current) && current.head===pr.head && newestTrigger(current)?.id===signal.id &&
       !outsideReviewScope(current,config.autoReviewMaxLines) && config.reviewEpoch===epoch &&
-      (manualWhilePaused || (!trackingPaused() && (adminReview || (config.scan && config.reviewMode==='running')))) ? current : null;
+      (manualWhilePaused || (!trackingPaused() && (adminReview || reviewEnabled(current,config)))) ? current : null;
   };
   const legacyLines=direct?null:lines(patches);
   if (!currentJob()) return;
@@ -995,10 +1032,10 @@ async function generate(pr,epoch,manualWhilePaused=false) {
   const waitingEvidence=policy?.design || policy?.benchmark;
   log(draft.state==='draft'?'草稿已生成':waitingEvidence?'review.waitingApprovalEvidence':
     ciWait?'等待必需 CI，暂不发布评论':'已审查，暂无可反馈的问题',pr.id);
-  if (!quality.hold && !manualWhilePaused && !trackingPaused() && draft.state==='draft' && opts.mode==='auto' && opts.reviewMode==='running' && opts.scan &&
-      settings().mode==='auto' && settings().reviewMode==='running' && settings().autoSince===opts.autoSince &&
+  const token=publicationToken(ready,draft,opts);
+  if (!quality.hold && token && draft.state==='draft' && token===publicationToken(statusFor(pr),draft) &&
       JSON.stringify(activeProfile)===JSON.stringify(profile())) {
-    const pending={...draft,autoSince:opts.autoSince,autoAfter:0,autoAttempts:0};
+    const pending={...draft,autoSince:token,autoAfter:0,autoAttempts:0};
     put('draft',pr.id,pending);
     await autoPublish(pending);
   } else if (draft.state==='draft') notifyDraft(pr);
@@ -1008,7 +1045,7 @@ const eligibleReviews = () => list('pr').filter(item=>item.phase==='queued' && !
   processable(item) && !outsideReviewScope(item) && !manualQuotaRequired(item));
 
 export function reviewQueue(budget=quota(), now=Date.now(), adminOnly=false) {
-  const eligible=eligibleReviews().filter(pr=>!adminOnly || newestTrigger(pr)?.adminReview===true).sort(compareReviewPriority);
+  const eligible=eligibleReviews().filter(pr=>!adminOnly || newestTrigger(pr)?.adminReview===true || selectedForFollowup(pr)).sort(compareReviewPriority);
   const ready=[], retrying=[];
   const budgetKiB=settings().reviewDiffMaxKiB;
   for (const item of eligible) {
@@ -1037,8 +1074,7 @@ async function autoPublish(draft) {
     await publish(draft.id,draft.version,null,draft.autoSince);
   } catch (error) {
     const current=get('draft',draft.id);
-    if (trackingPaused() || statusFor(draft)?.approvalDismissed || current?.version!==draft.version || settings().mode!=='auto' || !settings().scan ||
-        settings().reviewMode!=='running') return;
+    if (trackingPaused() || statusFor(draft)?.approvalDismissed || current?.version!==draft.version || publicationToken(statusFor(draft),current)!==draft.autoSince) return;
     const attempts=(current.autoAttempts || 0)+1;
     const retryable=transientPublicationFailure(error.message) ||
       (attempts<5 && !/GitHub (?:400|401|403|404|422)|评论结构|行号|请输入评论/.test(error.message));
@@ -1049,13 +1085,15 @@ async function autoPublish(draft) {
 }
 
 function selectReviewJob(config, automatic) {
-  const ready=automatic && config.mode==='auto' && config.autoSince ? list('draft').filter(draft=>{
+  const mayPublish=config.manualFollowupEpoch || (automatic && config.mode==='auto' && config.autoSince);
+  const ready=(mayPublish ? list('draft') : []).filter(draft=>{
+    if (!['draft','sending','uncertain'].includes(draft.state)) return false;
     const pr=get('pr',draft.id);
-    return !runningReviews.has(draft.id) && !publishing.has(draft.id) &&
+    return publicationToken(pr,draft,config) && !runningReviews.has(draft.id) && !publishing.has(draft.id) &&
       (!draft.autoBlocked || transientPublicationFailure(draft.autoError)) &&
-      (draft.autoAfter || 0)<=Date.now() && ['draft','sending','uncertain'].includes(draft.state) &&
+      (draft.autoAfter || 0)<=Date.now() &&
       processable(pr) && !outsideReviewScope(pr) && pr.head===draft.head && newestTrigger(pr)?.id===draft.trigger;
-  }).sort((a,b)=>compareReviewPriority(get('pr',a.id),get('pr',b.id))) : [];
+  }).sort((a,b)=>compareReviewPriority(get('pr',a.id),get('pr',b.id)));
   const [pr]=reviewQueue(quota(),Date.now(),!automatic).scheduled;
   const draft=ready[0];
   if (draft && (!pr || reviewPriority(get('pr',draft.id))>=reviewPriority(pr))) return {id:draft.id,stage:'publish',draft};
@@ -1068,8 +1106,10 @@ async function runReviewJob(task,config) {
   try {
     if (task.stage==='publish') {
       const draft=task.draft;
-      const current=draft.autoSince===config.autoSince ? draft :
-        put('draft',draft.id,{...draft,autoSince:config.autoSince,autoAfter:0,autoAttempts:0});
+      const token=publicationToken(get('pr',task.id),draft);
+      if (!token) return;
+      const current=draft.autoSince===token ? draft :
+        put('draft',draft.id,{...draft,autoSince:token,autoAfter:0,autoAttempts:0});
       await autoPublish(current);
     } else {
       if (!quotaExempt(task.pr)) pendingQuotaClaims.add(task.id);
@@ -1347,7 +1387,7 @@ async function publishTurn(key, version, edited, autoSince) {
       put('pr',key,sized);
       if (autoSince && outsideReviewScope(sized)) throw Error('超出自动审查范围');
     }
-    const fresh = () => (!autoSince || (!trackingPaused() && settings().mode === 'auto' && settings().reviewMode==='running' && settings().scan && settings().autoSince === autoSince)) && processable(statusFor(pr)) && get('draft', key)?.version === version &&
+    const fresh = () => (!autoSince || publicationToken(statusFor(pr),get('draft',key))===autoSince) && processable(statusFor(pr)) && get('draft', key)?.version === version &&
       newestTrigger(statusFor(pr))?.id === draft.trigger && (!autoSince || !outsideReviewScope(statusFor(pr)));
     if (!fresh() || !same(user.login, status.login) || current.state !== 'open' || current.draft ||
         current.head.sha !== draft.head || blocked(current.user.login)) throw Error('GitHub 上的 PR 状态已变化');
@@ -1469,7 +1509,7 @@ async function publishTurn(key, version, edited, autoSince) {
     }
     if (approve && (reviewReceipt?.state!=='APPROVED' || reviewReceipt.commit_id!==draft.head))
       throw Error('GitHub 批准结果待核对');
-    if (draft.resolutions?.length) {
+    if (draft.resolutions?.length && !autoSince?.startsWith('manual:')) {
       const remaining=draft.resolutions.filter(item=>!(draft.resolvedThreads || []).some(done=>done.id===item.id));
       if (remaining.length) {
         const threads=await reviewThreadsFor(pr.repo,pr.number,draft.head);

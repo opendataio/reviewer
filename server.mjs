@@ -19,7 +19,7 @@ import { actorIgnored, cleanVipNames, saveIdentity, removeIdentity, recentSlackP
 import { checkedProject, projectAllowed, validRepo } from './projects.mjs';
 import { authorFollowupPolicy, checkedAuthorFollowup } from './repository-policy.mjs';
 import { authorStatus, authorAttention, authorFetchRetry, authorPatchStatus, authorPublishRetry, authorValidationStatus, sweepCILogs, sweepAuthorWorkspaces, pollAuthor, nextAuthor, pauseOwn, applyLabels, runAuthor } from './author.mjs';
-import { activityFloor, newestTrigger, trackingTrigger, quota, inRange, maintainable, reviewQueue, setReviewMode } from './review.mjs';
+import { activityFloor, newestTrigger, trackingTrigger, quota, inRange, maintainable, reviewQueue, setReviewMode, configureManualFollowup } from './review.mjs';
 import { backfillReviewHistory, reviewedRows, changeReviewHistory } from './review-history.mjs';
 import { checkRate, viewer } from './github.mjs';
 import { saveConnection } from './connection-config.mjs';
@@ -545,6 +545,7 @@ async function route(action, input, fromAdmin=false) {
       throw Error(shellCopy['api.error.workerReviewerUnavailable']);
     if (change.mode === 'auto' && config.mode !== 'auto' && input.confirmAuto !== true) throw Error(shellCopy['api.error.confirmAutoPublish']);
     change.reviewMode=config.reviewMode;
+    change.manualFollowupEpoch=config.manualFollowupEpoch;
     const modelChanged=change.provider!==config.provider ||
       (updatingProviderModel && JSON.stringify(change.reviewModelPreferences)!==JSON.stringify(config.reviewModelPreferences || {})) ||
       (change.provider==='codex' && (change.codexModel!==config.codexModel || change.reasoningEffort!==config.reasoningEffort));
@@ -678,7 +679,11 @@ async function route(action, input, fromAdmin=false) {
     return;
   }
   if (action === 'review-control') {
-    setReviewMode(input.mode);
+    if (Object.hasOwn(input,'manualFollowup')) {
+      if (input.manualFollowup && input.confirmAuto!==true) throw Error(shellCopy['api.error.confirmAutoPublish']);
+      configureManualFollowup(input.manualFollowup,input.include);
+    }
+    else setReviewMode(input.mode);
     background(nextReview);
     return;
   }

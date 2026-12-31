@@ -146,6 +146,19 @@ Trend counts and reports still use only events in the duty window.
 
 Review Day, Assigned, and queue actions use the same manual dispatch path.
 During a global pause an explicit Review now request starts only the selected
-PR and saves a draft. A new click after a head change binds to the current
+PR and saves a draft by default. The queue can separately enable follow-up for
+manually selected PRs. The worker stores a non-portable authorization ID in
+settings and on each PR explicitly selected while enabled. Existing requests
+require explicit adoption by PR ID and matching manual draft version.
+Turning the option off invalidates all prior selections, including on re-enable.
+
+While automatic review is paused, selected PRs can run on new commits, author
+responses and CI recovery. Only verified comments may be posted under this
+option. Approval, thread resolution, edited drafts and quality holds do not
+receive publication permission. Global tracking pause, individual pause and
+disabled scanning take priority. Ordinary automatic publication retains its
+own separate authorization.
+
+A new click after a head change binds to the current
 commit. Codex review session turns use runtime.codexReviewTimeoutMs (default
 600000, range 1000 to 3600000 milliseconds), independent of other AI jobs.

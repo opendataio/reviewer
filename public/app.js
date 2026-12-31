@@ -665,7 +665,8 @@ function queue() {
     return `<tr ${searchAttributes(pr,{source:sourceKind,quotaFree:quotaFree.has(pr.id),running:Boolean(job),
       extra:[slackSignal?.slackSource?.workspaceName,slackSignal?.slackSource?.channelName].filter(Boolean),
       ...(pr.phase==='draftPR'?{draft:true}:{})})}><td><button class="link-button pr-title" data-action="detail" data-id="${escape(pr.id)}">${escape(pr.title || label(pr))}</button>
-      <div class="pr-meta">${escape(label(pr))}${pr.author ? ' · @'+escape(pr.author):''} · ${changedLinesMarkup(pr.changedLines)}</div></td>
+      <div class="pr-meta">${escape(label(pr))}${pr.author ? ' · @'+escape(pr.author):''} · ${changedLinesMarkup(pr.changedLines)}</div>
+      ${state.config.manualFollowupEpoch && pr.manualFollowupEpoch===state.config.manualFollowupEpoch && !pr.paused?'<small>'+uiCopy('review.manualSelected')+'</small>':''}</td>
       <td>${!job && pr.sourceIncomplete && !pr.paused?chip('sourceIncomplete'):retryAt || deferred.has(pr.id) || positions.has(pr.id)?`<span class="chip queued">${retryAt?filters.retrying:deferred.has(pr.id)?filters.deferred:uiCopy("ui.queued-for-automatic-review")}</span>`:!job && pr.phase==='quiet' && lmcachePendingPolicy(pr)?'':chip(job?job.stage==='publish'?'publishing':'reviewing':queuePhase(pr))}${queuePhase(pr)==='manualReview'?manualReviewExplanation(pr):''}${prStatusMarkup(pr)}
       ${job?`<div class="pr-meta">${uiCopy("ui.started-at")} ${when(job.startedAt)}</div>`:retryAt?`<div class="description">${retryReasons.has(pr.id)?escape(uiCopy(retryReasons.get(pr.id)))+' · ':''}${uiCopy("ui.earliest-retry")} ${when(retryAt)}</div>`:pr.phase==='oversize'?automaticReviewScopeMarkup(pr.changedLines,pr.reviewScope?.lines ?? pr.changedLines,state.config.autoReviewMaxLines):''}</td>
       <td>${waitingOnAuthor(pr) && !pr.paused && !hasCurrentConflict(pr)
@@ -674,13 +675,14 @@ function queue() {
       <td><div class="row-actions">${action(hasDraft ? uiCopy("ui.view-draft"):uiCopy("ui.details"),'detail',pr.id,'ghost')}${!job && pr.phase==='approvalDismissed'?action(uiCopy("ui.review-again"),'generate-urgent',pr.id,'ghost'):''}${!job && (pr.otherReview || ['queued','oversize','manualReview'].includes(pr.phase)) && (state.trackingPaused || !state.manualPriority.includes(pr.id))?action(uiCopy("ui.review-now"),'generate-urgent',pr.id,'ghost'):''}${!['closed','merged','ignored','own','filtered','old'].includes(pr.phase) ? action(pr.paused?uiCopy("ui.resume"):uiCopy("ui.pause"),'pause',pr.id) : ''}</div></td></tr>`;
   }).join('');
   const {status, config} = state;
-  const reviewMode=state.trackingPaused?uiCopy("ui.all-automatic-tracking-paused"):!config.scan?uiCopy("ui.intake-paused"):config.reviewMode==='paused'?uiCopy("ui.review-paused-new-requests-still-arrive"):uiCopy("ui.automatic-review-enabled");
+  const reviewMode=state.trackingPaused?uiCopy("ui.all-automatic-tracking-paused"):!config.scan?uiCopy("ui.intake-paused"):config.reviewMode==='paused'?uiCopy(config.manualFollowupEpoch?'review.manualOnly':'ui.review-paused-new-requests-still-arrive'):uiCopy("ui.automatic-review-enabled");
   const countInProject=group=>prs.filter(pr=>group.has(pr.id)).length;
   const retryCount=countInProject(retrying);
   const deferredCount=countInProject(deferred);
   const controls=`<div class="panel-heading"><div><h2>${reviewMode}</h2><p class="description">${uiCopy("ui.global-review-slots")} ${running.size} / ${config.reviewConcurrency} ${uiCopy("ui.daily-quota-used")} ${state.budget.used} / ${state.budget.limit}</p></div>
   <div class="actions">${action(uiCopy("ui.in-progress-3")+countInProject(running),'show-running','','primary')}${action(uiCopy("ui.reviewed-prs"),'show-reviewed')} ${action(uiCopy("ui.automatic-review-queue-2")+countInProject(positions),'show-automatic')}${action(uiCopy("ui.requests-without-quota-limit"),'show-quota-free')}
   ${retryCount?action(uiCopy("ui.waiting-to-retry-2")+retryCount,'show-retrying'):''}${deferredCount?action(uiCopy("ui.waiting-for-daily-quota-2")+deferredCount,'show-deferred'):''}
+  ${action(uiCopy(config.manualFollowupEpoch?'review.manualOff':'review.manualOn'),'manual-followup')}
   ${action(config.reviewMode==='paused'?uiCopy("ui.resume-review"):uiCopy("ui.pause-review"),config.reviewMode==='paused'?'review-resume':'review-pause')}</div></div>`;
   return hero(uiCopy("ui.review-queue"),uiCopy("ui.automatically-accept-explicit-mentions-or-add-a-pr-yourself"),action(uiCopy("ui.add-a-pr"),'track-open','','primary')) + slackIntakeWarning() + trackForm() +
     `<div class="metrics">${metrics}</div><section class="panel control-panel">${controls}</section>` +
@@ -2970,6 +2972,11 @@ document.addEventListener('click', async event => {
       await request('review-history',{id,op,neighbor});
       if (op==='remove') toast(uiCopy("ui.removed-from-the-list-restore-it-under-removed"));
       if (op==='restore') toast(uiCopy("ui.restored"));
+    }
+    if (name==='manual-followup') {
+      const manualFollowup=!state.config.manualFollowupEpoch;
+      if (manualFollowup && !confirmUI(uiCopy('review.manualConfirm'))) return;
+      await request('review-control',{manualFollowup,confirmAuto:manualFollowup});
     }
     if (['review-resume','review-pause'].includes(name)) {
       const mode=name==='review-resume'?'running':'paused';

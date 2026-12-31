@@ -125,7 +125,7 @@ process.stdin.on('end',()=>{
       import assert from 'node:assert/strict';
       import {writeFileSync,existsSync,readFileSync,unlinkSync} from 'node:fs';
       import {put,get,del,settings,trackingPaused} from './store.mjs';
-      import {resumeCIReview,publish,status,activeReviews,nextReview,startPausedManualReview,dispatchManualReview,reviewQueue} from './review.mjs';
+      import {resumeCIReview,publish,status,activeReviews,nextReview,startPausedManualReview,dispatchManualReview,reviewQueue,configureManualFollowup,publicationToken} from './review.mjs';
       import {quota,quotaExempt,outsideReviewScope} from './review-policy.mjs';
       status.login='reviewer';
       async function waitForReview() {
@@ -262,6 +262,36 @@ process.stdin.on('end',()=>{
       assert.equal(get('draft',id).trigger,'manual-now');
       assert.equal(get('retry',id),null);
       assert.equal(readFileSync(process.env.REVIEWER_STATE+'/writes','utf8').trim(),'review');
+      put('config','settings',{...settings(),reviewMode:'paused'});
+      const selectedDraft=get('draft',id);
+      assert.throws(()=>configureManualFollowup(true,[{id,version:'stale'}]));
+      configureManualFollowup(true,[{id,version:selectedDraft.version}]);
+      const enrolled=get('pr',id);
+      const comment={...selectedDraft,approve:false,quality:{...selectedDraft.quality,hold:null},summary:'Please check the changed behavior.'};
+      assert.ok(publicationToken(enrolled,comment));
+      assert.equal(publicationToken(enrolled,{...comment,approve:true}),null);
+      assert.equal(publicationToken(enrolled,{...comment,saved:{}}),null);
+      assert.equal(publicationToken(selected,comment),null);
+      put('pr',id,{...enrolled,phase:'queued'});
+      put('pr',other,{...get('pr',other),paused:false});
+      assert.deepEqual(reviewQueue(quota(),Date.now(),true).scheduled.map(row=>row.id),[id]);
+      put('config','trackingPaused',{paused:true});
+      assert.equal(publicationToken(enrolled,comment),null);
+      put('config','trackingPaused',{paused:false});
+      unlinkSync(process.env.REVIEWER_STATE+'/late-approval');
+      put('pr',id,{...enrolled,phase:'ready'});
+      put('draft',id,{...comment,autoBlocked:false});
+      await nextReview();
+      await waitForReview();
+      assert.equal(get('draft',id).state,'sent',get('draft',id).autoError);
+      assert.equal(JSON.parse(readFileSync(process.env.REVIEWER_STATE+'/approval.json','utf8')).event,'COMMENT');
+      await nextReview();
+      await waitForReview();
+      assert.equal(readFileSync(process.env.REVIEWER_STATE+'/writes','utf8').trim().split('review').length,3);
+      assert.equal(get('pr',other).phase,'queued');
+      configureManualFollowup(false);
+      configureManualFollowup(true);
+      assert.equal(publicationToken(enrolled,comment),null);
       process.exit(0);
     `],{cwd:root,env:{...process.env,REVIEWER_STATE:state,REVIEWER_CONFIG:join(state,'config.json'),
       REVIEWER_MODE:'reviewer',REVIEWER_STORAGE:'sqlite',REVIEWER_CODEX_PROJECT_DIR:join(state,'reviewer'),PATH:state+':'+process.env.PATH},timeout:30000});
