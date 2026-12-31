@@ -179,10 +179,16 @@ const sharedBatch=coalescePRPolls(async (repo,numbers,details)=>{
 const batches=await Promise.all([sharedBatch(repo,[1,2],false),sharedBatch(repo,[2,3],false)]);
 assert.deepEqual(batches.map(rows=>[...rows.keys()]),[[1,2],[2,3]]);
 assert.deepEqual(coalescedCalls,[{repo,numbers:[1,2,3],details:false}]);
-const {reviewDayDiscussionNeeded}=await import('./review-day.mjs');
+const {reviewDayDiscussionNeeded,mergedDuringDuty}=await import('./review-day.mjs');
 const historical={createdAt:'2026-01-02T00:00:00Z',approvalHint:{nodes:[{submittedAt:'2026-01-03T00:00:00Z'}]}};
 const dutyStart='2026-02-03T00:00:00Z';
 assert.equal(reviewDayDiscussionNeeded(historical,false,dutyStart),false);
+const shift={windowStart:'2026-02-03T00:00:00.000Z',windowEnd:'2026-02-04T00:00:00.000Z'};
+const mergedBeforeDiscovery={...historical,state:'MERGED',mergedAt:dutyStart,additions:5000};
+assert.equal(reviewDayDiscussionNeeded(mergedBeforeDiscovery,false,shift.windowStart),true);
+assert.equal(mergedDuringDuty(mergedBeforeDiscovery,shift),true);
+assert.equal(mergedDuringDuty({...mergedBeforeDiscovery,mergedAt:shift.windowEnd},shift),false);
+assert.equal(mergedDuringDuty({...mergedBeforeDiscovery,mergedAt:'2026-02-02T23:59:59Z'},shift),false);
 assert.equal(reviewDayDiscussionNeeded(historical,true,dutyStart),true);
 assert.equal(reviewDayDiscussionNeeded({...historical,approvalHint:{nodes:[{submittedAt:dutyStart}]}},false,dutyStart),true);
 assert.equal(reviewDayDiscussionNeeded({...historical,approvalHint:undefined},false,dutyStart),true);

@@ -138,14 +138,17 @@ function recentSmall(created,size,now) {
   return Number.isSafeInteger(size) && size<=lineLimit && Date.parse(created)>=now-windowMs;
 }
 
-async function targets(repo, cutoff) {
+async function targets(repo, cutoff, window) {
   const terms=['created:>='+cutoff,'review:approved'].map(qualifier=>
     `is:pr is:open draft:false repo:${repo} ${qualifier}`);
-  const numbers=new Set();
+  // Open searches cannot discover PRs merged before the first successful poll.
+  const utc=value=>new Date(value).toISOString().replace('.000Z','Z');
+  terms.push(`is:pr repo:${repo} merged:${utc(window.windowStart)}..${utc(window.windowEnd)}`);
+  const numbers=new Set(),mergeUpdates=new Map();
   let pages=terms.map((term,index)=>({term,index,cursor:null}));
   for (let page=0;pages.length && page<10;page++) {
     const aliases=pages.map(({term,index,cursor})=>`s${index}:search(type:ISSUE,first:100,
-      query:${JSON.stringify(term)},after:${JSON.stringify(cursor)}){pageInfo{hasNextPage endCursor} nodes{... on PullRequest{number ${index===0?'additions deletions':''}}}}`);
+      query:${JSON.stringify(term)},after:${JSON.stringify(cursor)}){pageInfo{hasNextPage endCursor} nodes{... on PullRequest{number ${index===0?'additions deletions':index===2?'updatedAt':''}}}}`);
     const result=await gh('graphql',{query:'query{'+aliases.join(' ')+'}'});
     if (result.errors?.length || !result.data) throw Error('GitHub 搜索结果不完整');
     pages=pages.flatMap(item=>{
@@ -154,13 +157,15 @@ async function targets(repo, cutoff) {
       for (const row of response.nodes) {
         // The independent approval search includes larger PRs regardless of age.
         if (item.index===0 && changedLines(row)>lineLimit) continue;
-        if (Number.isSafeInteger(row?.number)) numbers.add(row.number);
+        if (!Number.isSafeInteger(row?.number)) continue;
+        numbers.add(row.number);
+        if (item.index===2) mergeUpdates.set(row.number,row.updatedAt);
       }
       return response.pageInfo.hasNextPage && response.pageInfo.endCursor?[{...item,cursor:response.pageInfo.endCursor}]:[];
     });
   }
   if (pages.length) throw Error('GitHub 搜索结果不完整');
-  return [...numbers];
+  return {candidates:[...numbers],mergeUpdates};
 }
 
 const discussionCache=new Map();
@@ -224,7 +229,7 @@ async function boardDiscussions(repo,owner,name,rows) {
 }
 
 export function reviewDayDiscussionNeeded(row,known,windowStart,now=Date.now()) {
-  return known || recentSmall(row.createdAt,changedLines(row),now) || row.createdAt>=windowStart || !Array.isArray(row.approvalHint?.nodes) ||
+  return known || Date.parse(row.mergedAt)>=Date.parse(windowStart) || recentSmall(row.createdAt,changedLines(row),now) || row.createdAt>=windowStart || !Array.isArray(row.approvalHint?.nodes) ||
     row.approvalHint.nodes.some(review=>review?.submittedAt>=windowStart);
 }
 
@@ -362,6 +367,11 @@ export async function syncAssignedPRs() {
   }
 }
 
+export function mergedDuringDuty(row,window) {
+  const at=Date.parse(row.mergedAt);
+  return row.state==='MERGED' && at>=Date.parse(window.windowStart) && at<Date.parse(window.windowEnd);
+}
+
 function savedRows() {
   return new Map((get(boardBucket,'current')?.rows || []).map(row=>[row.id,row]));
 }
@@ -389,16 +399,22 @@ export async function syncReviewDay(manual=false) {
       const tracked=[...rows.values()].filter(row=>row.repo.toLowerCase()===repo.toLowerCase() &&
         visibleSource(row,slack) && !get('reviewDayRemoved',row.id) && (!row.private || settings().private));
       try {
-        const candidates=await targets(repo,cutoff);
-        const numbers=[...new Set([...tracked.map(row=>row.number),...candidates])];
+        const {candidates,mergeUpdates}=await targets(repo,cutoff,window);
+        const numbers=[...new Set([...tracked.map(row=>row.number),...candidates])]
+          .filter(number=>{
+            const prior=rows.get(key(repo,number));
+            return manual || !prior?.mergedAt || prior.stale ||
+              (mergeUpdates.has(number) && mergeUpdates.get(number)!==prior.updated);
+          });
         const inspected=await inspect(repo,numbers,now,undefined,currentWindow,manual?null:window.windowStart,rows);
         if (!currentWindow()) return;
         for (const row of inspected) {
           const previous=rows.get(row.id);
           const inWindow=at=>at>=window.windowStart && at<window.windowEnd;
-          if (!manual && !previous && !row.small && !inWindow(row.created) && !row.reviewEvents.some(event=>event.bindingApproval && inWindow(event.at))) continue;
-          if (prTrackingPaused(row.id) || get('reviewDayRemoved',row.id) || (!previous && (row.draft || row.state!=='OPEN' || (!row.small && !row.approved)))) continue;
-          rows.set(row.id,{...previous,...row,
+          const merged=mergedDuringDuty(row,window);
+          if (!merged && !manual && !previous && !row.small && !inWindow(row.created) && !row.reviewEvents.some(event=>event.bindingApproval && inWindow(event.at))) continue;
+          if (prTrackingPaused(row.id) || get('reviewDayRemoved',row.id) || (!previous && !merged && (row.draft || row.state!=='OPEN' || (!row.small && !row.approved)))) continue;
+          rows.set(row.id,{...previous,...row,mergeBackfill:previous?.mergeBackfill ?? (!previous && merged),
             githubSource:Boolean(previous?.githubSource || !previous?.slackSource || candidates.includes(row.number)),stale:false});
         }
       }
@@ -413,6 +429,9 @@ export async function syncReviewDay(manual=false) {
     for (const row of savedRows().values()) {
       const previous=rows.get(row.id);
       if (row.slackSource || !previous) rows.set(row.id,previous?{...previous,slackSource:row.slackSource}:row);
+    }
+    for (const [id,row] of rows) {
+      if (row.mergeBackfill && !row.slackSource && !mergedDuringDuty(row,window)) rows.delete(id);
     }
     const at=failures.length===projects.length?existing?.at || '':time();
     put(boardBucket,'current',{at,discovery:failures.length<projects.length ? at : existing?.discovery || '',rows:[...rows.values()]});
