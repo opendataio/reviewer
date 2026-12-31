@@ -162,3 +162,8 @@ own separate authorization.
 A new click after a head change binds to the current
 commit. Codex review session turns use runtime.codexReviewTimeoutMs (default
 600000, range 1000 to 3600000 milliseconds), independent of other AI jobs.
+
+For a single PR head, ignore a cancelled check when a later run of the same
+workflow replaces the same job name and required status. Preserve failures,
+unmatched cancellations and GitHub's merge decision. Approval briefs show
+pending required check names while the replacement is queued or running.

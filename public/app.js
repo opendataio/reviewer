@@ -1872,8 +1872,9 @@ function boardMergeStatus(row) {
         `<div class="description">${row.fullMissing?uiCopy("ui.missing-full-label"):uiCopy("ui.merge-requirements-remain")}</div>`:''}`;
 }
 function boardCIStatus(row) {
+  const names=row.ci==='pending'?row.ciPending:row.ciFailures;
   return `<span class="chip ${row.ci==='failed'?'error':row.ci==='passed'?'watching':'checking'}">${{failed:uiCopy("ui.required-checks-failed"),passed:uiCopy("ui.required-checks-passed"),pending:uiCopy("ui.required-checks-pending"),none:uiCopy("ui.no-required-checks-reported"),unknown:uiCopy("ui.required-checks-unconfirmed")}[row.ci] || uiCopy("ui.required-checks-unconfirmed")}</span>
-        ${row.ciFailures?.length?`<div class="pr-meta">${escape(row.ciFailures.slice(0,2).join(' · '))}</div>`:''}`;
+        ${names?.length?`<div class="pr-meta">${escape(names.slice(0,2).join(' · '))}</div>`:''}`;
 }
 function reviewDayDateTimeFields(name, title, value) {
   const [date='', hour='', minute='']=value.split(/[T :]/);

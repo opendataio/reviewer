@@ -1,4 +1,4 @@
-import { requiredReviewDayCI } from './pr-status.mjs';
+import { currentRollup, requiredReviewDayCI } from './pr-status.mjs';
 export { requiredReviewDayCI } from './pr-status.mjs';
 import { createHash } from 'node:crypto';
 import { gh, parsePR, pull, pullReviews, viewer } from './github.mjs';
@@ -245,7 +245,7 @@ async function inspect(repo,numbers,now,assignee,isActive=()=>true,windowStart,k
       commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){
         pageInfo{hasNextPage}
         nodes{
-          ... on CheckRun{name conclusion isRequired(pullRequestNumber:${n})}
+          ... on CheckRun{name startedAt checkSuite{workflowRun{id workflow{id}}} conclusion isRequired(pullRequestNumber:${n})}
           ... on StatusContext{context state isRequired(pullRequestNumber:${n})}
         }
       }}}}}
@@ -278,7 +278,7 @@ async function inspect(repo,numbers,now,assignee,isActive=()=>true,windowStart,k
       const fullMissing=Boolean(approved && full && !row.labels?.nodes?.some(label=>label.name===full));
       const commit=row.commits?.nodes?.[0]?.commit;
       const rollup=commit?.oid===row.headRefOid?commit?.statusCheckRollup:null;
-      const {ci,ciFailures}=requiredReviewDayCI(rollup);
+      const {ci,ciFailures}=requiredReviewDayCI(currentRollup(rollup));
       const followup=authorFollowup(row,result.data.viewer?.login);
       const autoMerge=autoMergeAdvice({state:row.state,draft:row.isDraft,enabled:Boolean(row.autoMergeRequest),canEnable:row.viewerCanEnableAutoMerge,
         approved,merge,mergeState:row.mergeStateStatus,ci,fullMissing,decision:row.reviewDecision,authorFollowup:followup});

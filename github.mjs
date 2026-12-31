@@ -1,4 +1,4 @@
-import { requiredReviewDayCI } from './pr-status.mjs';
+import { currentRollup, requiredReviewDayCI } from './pr-status.mjs';
 import { createHash } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 import { messages as copy } from './public/locale-zh.js';
@@ -173,7 +173,7 @@ async function queryPRBatch(repo, numbers, details) {
     autoMergeRequest{enabledAt}
     comments(last:1){totalCount nodes{id updatedAt}} reviews(last:1){totalCount nodes{id state submittedAt}}
     commits(last:1){nodes{commit{oid statusCheckRollup{state contexts(first:100){pageInfo{hasNextPage} totalCount nodes{
-      ... on CheckRun{databaseId status conclusion isRequired(pullRequestNumber:${number}) ${details?'name':''}}
+      ... on CheckRun{databaseId status conclusion isRequired(pullRequestNumber:${number}) ${details?'name startedAt checkSuite{workflowRun{id workflow{id}}}':''}}
       ... on StatusContext{id state isRequired(pullRequestNumber:${number}) ${details?'context':''}}
     }}}}}}
     headRepository { nameWithOwner defaultBranchRef { name } owner { login } }
@@ -209,7 +209,7 @@ function summaryFingerprint(pr) {
   return JSON.stringify([metadata,ciFingerprint(pr)]);
 }
 function mappedPR(pr) {
-  const rollup=headCommit(pr)?.oid===pr.headRefOid?ciSnapshot(pr):undefined;
+  const rollup=headCommit(pr)?.oid===pr.headRefOid?currentRollup(ciSnapshot(pr)):undefined;
   return {
     number:pr.number,title:pr.title,body:pr.body,html_url:pr.url,state:pr.state==='OPEN'?'open':'closed',merged:pr.state==='MERGED',
     merged_at:pr.mergedAt,closed_at:pr.closedAt,
