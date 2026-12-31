@@ -108,7 +108,6 @@ function projectList() {
 
 export function reviewDaySnapshot() {
   const now=Date.now();
-  const cutoff=now-windowMs;
   const projects=projectList();
   const board=get(boardBucket,'current');
   const slack=reviewDaySlackConfig();
@@ -120,7 +119,7 @@ export function reviewDaySnapshot() {
       const tracked=slackSource && get('pr',row.id);
       const automaticReviewScope=tracked && !tracked.paused && tracked.head===row.head && row.state==='OPEN' &&
         outsideReviewScope(tracked,limit)?{changedLines:tracked.changedLines,countedLines:reviewScopeLines(tracked),limit}:undefined;
-      return {...row,small:row.changedLines!==undefined && row.changedLines<=lineLimit && Date.parse(row.created)>=cutoff,
+      return {...row,small:recentSmall(row.created,row.changedLines,now),
         slackSource,automaticReviewScope,
         localReviewAt:localReviewTime(row.id),
         reviewers:(row.reviewers || []).filter(reviewer=>Date.parse(reviewerActivityAt(reviewer))>=now-reviewerWindowMs),
@@ -135,6 +134,10 @@ export function reviewDaySnapshot() {
     slackWorkspaces:(localConfig.slackAccounts || []).map(({workspace,name})=>({workspace,name})),...status};
 }
 
+function recentSmall(created,size,now) {
+  return Number.isSafeInteger(size) && size<=lineLimit && Date.parse(created)>=now-windowMs;
+}
+
 async function targets(repo, cutoff) {
   const terms=['created:>='+cutoff,'review:approved'].map(qualifier=>
     `is:pr is:open draft:false repo:${repo} ${qualifier}`);
@@ -142,13 +145,17 @@ async function targets(repo, cutoff) {
   let pages=terms.map((term,index)=>({term,index,cursor:null}));
   for (let page=0;pages.length && page<10;page++) {
     const aliases=pages.map(({term,index,cursor})=>`s${index}:search(type:ISSUE,first:100,
-      query:${JSON.stringify(term)},after:${JSON.stringify(cursor)}){pageInfo{hasNextPage endCursor} nodes{... on PullRequest{number}}}`);
+      query:${JSON.stringify(term)},after:${JSON.stringify(cursor)}){pageInfo{hasNextPage endCursor} nodes{... on PullRequest{number ${index===0?'additions deletions':''}}}}`);
     const result=await gh('graphql',{query:'query{'+aliases.join(' ')+'}'});
     if (result.errors?.length || !result.data) throw Error('GitHub 搜索结果不完整');
     pages=pages.flatMap(item=>{
       const response=result.data['s'+item.index];
       if (!Array.isArray(response?.nodes) || !response.pageInfo) throw Error('GitHub 搜索结果不完整');
-      for (const row of response.nodes) if (Number.isSafeInteger(row?.number)) numbers.add(row.number);
+      for (const row of response.nodes) {
+        // The independent approval search includes larger PRs regardless of age.
+        if (item.index===0 && changedLines(row)>lineLimit) continue;
+        if (Number.isSafeInteger(row?.number)) numbers.add(row.number);
+      }
       return response.pageInfo.hasNextPage && response.pageInfo.endCursor?[{...item,cursor:response.pageInfo.endCursor}]:[];
     });
   }
@@ -216,8 +223,8 @@ async function boardDiscussions(repo,owner,name,rows) {
   return rows.map((row,index)=>({...row,...details[index]}));
 }
 
-export function reviewDayDiscussionNeeded(row,known,windowStart) {
-  return known || row.createdAt>=windowStart || !Array.isArray(row.approvalHint?.nodes) ||
+export function reviewDayDiscussionNeeded(row,known,windowStart,now=Date.now()) {
+  return known || recentSmall(row.createdAt,changedLines(row),now) || row.createdAt>=windowStart || !Array.isArray(row.approvalHint?.nodes) ||
     row.approvalHint.nodes.some(review=>review?.submittedAt>=windowStart);
 }
 
@@ -257,13 +264,13 @@ async function inspect(repo,numbers,now,assignee,isActive=()=>true,windowStart,k
     if (!result.data?.repository || result.errors?.length) throw Error('GitHub 未能读取 PR 状态');
     const eligible=Object.values(result.data.repository).filter(row=>row && !prTrackingPaused(key(repo,row.number)) &&
       (!row.baseRepository?.isPrivate || settings().private) &&
-      (!windowStart || reviewDayDiscussionNeeded(row,knownRows.has(key(repo,row.number)),windowStart)) &&
+      (!windowStart || reviewDayDiscussionNeeded(row,knownRows.has(key(repo,row.number)),windowStart,now)) &&
       (!assignee || row.state==='OPEN' && row.assignees.nodes.some(user=>user.login.toLowerCase()===assignee)));
     for (const row of await boardDiscussions(repo,owner,name,eligible)) {
       if (!isActive()) return rows;
       if (prTrackingPaused(key(repo,row.number))) continue;
       const size=changedLines(row);
-      const small=size!==undefined && size<=lineLimit && Date.parse(row.createdAt)>=now-windowMs;
+      const small=recentSmall(row.createdAt,size,now);
       const approved=hasBindingApproval(row);
       const merge=row.mergeable==='CONFLICTING' || row.mergeStateStatus==='DIRTY'?'conflicting':
         row.mergeable==='MERGEABLE'?'clear':'unknown';
@@ -382,14 +389,14 @@ export async function syncReviewDay(manual=false) {
       const tracked=[...rows.values()].filter(row=>row.repo.toLowerCase()===repo.toLowerCase() &&
         visibleSource(row,slack) && !get('reviewDayRemoved',row.id) && (!row.private || settings().private));
       try {
-        const candidates=await targets(repo,manual?cutoff:window.windowStart);
+        const candidates=await targets(repo,cutoff);
         const numbers=[...new Set([...tracked.map(row=>row.number),...candidates])];
         const inspected=await inspect(repo,numbers,now,undefined,currentWindow,manual?null:window.windowStart,rows);
         if (!currentWindow()) return;
         for (const row of inspected) {
           const previous=rows.get(row.id);
           const inWindow=at=>at>=window.windowStart && at<window.windowEnd;
-          if (!manual && !previous && !inWindow(row.created) && !row.reviewEvents.some(event=>event.bindingApproval && inWindow(event.at))) continue;
+          if (!manual && !previous && !row.small && !inWindow(row.created) && !row.reviewEvents.some(event=>event.bindingApproval && inWindow(event.at))) continue;
           if (prTrackingPaused(row.id) || get('reviewDayRemoved',row.id) || (!previous && (row.draft || row.state!=='OPEN' || (!row.small && !row.approved)))) continue;
           rows.set(row.id,{...previous,...row,
             githubSource:Boolean(previous?.githubSource || !previous?.slackSource || candidates.includes(row.number)),stale:false});

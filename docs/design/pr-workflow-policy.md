@@ -138,3 +138,8 @@ through the selected time. Use the same first qualifying events as the cumulativ
 chart, including Slack share timing. Keep the project scope, reset conflicting
 list filters, and allow clearing the selection. The selection is local to the
 current window and requires no extra GitHub requests.
+
+During an active shift, scheduled and manual discovery both look back the
+configured number of days for small open, non-draft PRs. Check additions plus
+deletions before fetching details. Approval discovery is independent of size.
+Trend counts and reports still use only events in the duty window.
