@@ -14,7 +14,7 @@ import { readFile } from 'node:fs/promises';
 import { randomBytes, createHash } from 'node:crypto';
 import { get, list, put, record, del, log, settings, time, storage, storageFailure, storageTarget, stateDir,
   adminMode, trackingPaused, refreshAdminStorage, sharedRuntime,mongoControl,storageRecords,saveRetention,deleteStorageRecords,sweepRetention,deploymentMongoConfigured,prepareDeploymentStorage } from './store.mjs';
-import { status, poll, nextReview, nextLMCacheBenchmark, lmcacheBenchmarkRunnerStatus, startPausedManualReview, nextReviewMaintenance, activeReviews, enqueueManual, regenerate, publish, saveDraft, saveFeedback, confirmHumanComment, learningProposalVisible, learn, onSlack } from './review.mjs';
+import { status, poll, nextReview, nextLMCacheBenchmark, lmcacheBenchmarkRunnerStatus, dispatchManualReview, nextReviewMaintenance, activeReviews, enqueueManual, regenerate, publish, saveDraft, saveFeedback, confirmHumanComment, learningProposalVisible, learn, onSlack } from './review.mjs';
 import { actorIgnored, cleanVipNames, saveIdentity, removeIdentity, recentSlackProfiles, refreshSlackProfiles, suggestSlackProfiles, observedSlackProfile, identifySlack } from './identity.mjs';
 import { checkedProject, projectAllowed, validRepo } from './projects.mjs';
 import { authorFollowupPolicy, checkedAuthorFollowup } from './repository-policy.mjs';
@@ -448,8 +448,8 @@ async function route(action, input, fromAdmin=false) {
     const assigned=action==='assigned-queue';
     const row=(assigned?assignedPRSnapshot():reviewDaySnapshot()).rows.find(item=>item.id===input.id);
     if (!row || row.removed || (row.state && row.state!=='OPEN') || row.draft) throw Error(shellCopy['api.error.cannotQueuePR']);
-    await enqueueManual(row.url,true,row.repo,undefined,{assigned,adminReview:fromAdmin});
-    background(nextReview);
+    const id=await enqueueManual(row.url,true,row.repo,undefined,{assigned,adminReview:fromAdmin});
+    dispatchManualReview(id,true,background);
     return;
   }
   if (action==='slack-profiles') { refreshSlackProfiles(input.workspace,input.profiles); return; }
@@ -464,8 +464,7 @@ async function route(action, input, fromAdmin=false) {
   if (action === 'sync') { if (!settings().scan) throw Error(shellCopy['api.error.resumeTracking']); background(poll,true); return; }
   if (action === 'track') {
     const id = await enqueueManual(input.pr,input.urgent===true,input.repo,undefined,{adminReview:fromAdmin && input.urgent===true});
-    if (id && input.urgent===true && (trackingPaused() || !settings().scan || settings().reviewMode==='paused')) startPausedManualReview(id);
-    else background(nextReview);
+    dispatchManualReview(id,input.urgent===true,background);
     return;
   }
   if (action === 'settings') {
@@ -761,8 +760,7 @@ async function route(action, input, fromAdmin=false) {
   }
   if (action === 'generate') {
     const id = await regenerate(pr.id,input.urgent===true,fromAdmin);
-    if (id && input.urgent===true && (trackingPaused() || !settings().scan || settings().reviewMode==='paused')) startPausedManualReview(id);
-    else background(nextReview);
+    dispatchManualReview(id,input.urgent===true,background);
     return;
   }
   if (action === 'draft-save') {await saveDraft(pr.id,input); return;}

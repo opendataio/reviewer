@@ -8,7 +8,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stateDir } from './store.mjs';
-import { localConfig, runtime } from './local-config.mjs';
+import { localConfig, runtime, codexReviewTimeoutMs } from './local-config.mjs';
 import { organizeCodexReview } from './codex-review-sidebar.mjs';
 import {doubaoBin,doubaoCatalog,doubaoReview} from './doubao-review.mjs';
 import {codexModels,refreshCodexModels} from './model-options.mjs';
@@ -24,7 +24,7 @@ function codexError(stderr,timedOut) {
 }
 
 function runCodexSession(bin,args,prompt,session) {
-  const timeout=AbortSignal.timeout(180000);
+  const timeout=AbortSignal.timeout(codexReviewTimeoutMs);
   const signal=jobSignal();
   const env={...environment};
   for (const key of ['GH_TOKEN','GITHUB_TOKEN','GH_CONFIG_DIR']) if (process.env[key]) env[key]=process.env[key];

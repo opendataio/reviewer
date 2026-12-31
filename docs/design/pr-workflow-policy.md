@@ -143,3 +143,9 @@ During an active shift, scheduled and manual discovery both look back the
 configured number of days for small open, non-draft PRs. Check additions plus
 deletions before fetching details. Approval discovery is independent of size.
 Trend counts and reports still use only events in the duty window.
+
+Review Day, Assigned, and queue actions use the same manual dispatch path.
+During a global pause an explicit Review now request starts only the selected
+PR and saves a draft. A new click after a head change binds to the current
+commit. Codex review session turns use runtime.codexReviewTimeoutMs (default
+600000, range 1000 to 3600000 milliseconds), independent of other AI jobs.

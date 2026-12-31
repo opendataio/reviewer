@@ -10,6 +10,9 @@ if (!localConfig.runtime || !localConfig.defaults || !Array.isArray(localConfig.
   throw Error('Invalid Reviewer configuration structure');
 
 export const runtime=localConfig.runtime;
+export const codexReviewTimeoutMs=runtime.codexReviewTimeoutMs ?? 600000;
+if (!Number.isInteger(codexReviewTimeoutMs) || codexReviewTimeoutMs<1000 || codexReviewTimeoutMs>3600000)
+  throw Error('Invalid Codex review timeout');
 export const port=Number(process.env.REVIEWER_PORT || runtime.port);
 if (!Number.isInteger(port) || port<1 || port>65535) throw Error('Invalid Reviewer port');
 if (typeof runtime.quotaTimeZone!=='string') throw Error('Missing Reviewer quota time zone');

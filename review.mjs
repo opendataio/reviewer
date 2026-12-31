@@ -289,7 +289,7 @@ export async function enqueueManual(value,urgent = false,selectedRepo,channelEve
   if (pr?.head===remote.head.sha && (runningReviews.has(key) ||
       (channelEvent && ['queued','ready','quiet','author','approved'].includes(pr.phase) && ['reviewDaySlack','manual'].includes(signal?.kind)) ||
       (pr.phase==='queued' && signal?.kind==='manual' && (!adminReview || signal.adminReview) &&
-        (manualPriority(pr) || (!urgent && !channelEvent))))) return channelEvent?signal?.id || key:key;
+        ((urgent && signal.urgent && signal.head===pr.head) || (!urgent && (manualPriority(pr) || !channelEvent)))))) return channelEvent?signal?.id || key:key;
   const draft=get('draft',key);
   if (publishing.has(key) || (!pr?.approvalDismissed && draft?.head===remote.head.sha && ['sending','uncertain'].includes(draft.state)))
     throw Error('请先核对上次发布结果');
@@ -1103,6 +1103,14 @@ async function runReviewJob(task,config) {
     status.busy=activeReviews()[0]?.id || '';
     if (!jobSignal()) setImmediate(()=>void nextReview());
   }
+}
+
+export function dispatchManualReview(id,urgent,background) {
+  if (!id) return;
+  const config=settings();
+  if (urgent && (trackingPaused() || !config.scan || config.reviewMode==='paused')) {
+    startPausedManualReview(id);
+  } else background(nextReview);
 }
 
 // Only the explicit request's PR may bypass the global pause. The scheduler

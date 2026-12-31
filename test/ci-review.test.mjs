@@ -125,7 +125,7 @@ process.stdin.on('end',()=>{
       import assert from 'node:assert/strict';
       import {writeFileSync,existsSync,readFileSync,unlinkSync} from 'node:fs';
       import {put,get,del,settings,trackingPaused} from './store.mjs';
-      import {resumeCIReview,publish,status,activeReviews,nextReview,startPausedManualReview,reviewQueue} from './review.mjs';
+      import {resumeCIReview,publish,status,activeReviews,nextReview,startPausedManualReview,dispatchManualReview,reviewQueue} from './review.mjs';
       import {quota,quotaExempt,outsideReviewScope} from './review-policy.mjs';
       status.login='reviewer';
       async function waitForReview() {
@@ -204,7 +204,7 @@ process.stdin.on('end',()=>{
       put('config','trackingPaused',{paused:true});
       await nextReview();
       assert.deepEqual(activeReviews(),[]);
-      startPausedManualReview(id);
+      dispatchManualReview(id,true,()=>assert.fail("paused manual request entered automatic scheduler"));
       assert.deepEqual(activeReviews().map(job=>job.id),[id]);
       await waitForReview();
       assert.equal(get('draft',id).state,'draft',status.modelError);
@@ -217,8 +217,14 @@ process.stdin.on('end',()=>{
       writeFileSync(process.env.REVIEWER_STATE+'/model-approval','');
       writeFileSync(process.env.REVIEWER_STATE+'/checks.json',JSON.stringify([{name:'required',bucket:'pending',state:'QUEUED'}]));
       put('pr',id,selected);
-      startPausedManualReview(id);
+      put('config','trackingPaused',{paused:false});
+      put('config','settings',{...settings(),reviewMode:'paused'});
+      dispatchManualReview(id,true,()=>assert.fail('manual request entered paused scheduler'));
+      assert.deepEqual(activeReviews().map(job=>job.id),[id]);
       await waitForReview();
+      assert.equal(get('pr',other).phase,'queued');
+      put('config','trackingPaused',{paused:true});
+      put('config','settings',{...settings(),reviewMode:'running'});
       assert.equal(get('draft',id).state,'draft',status.modelError);
       assert.equal(get('draft',id).approve,true);
       assert.equal(get('draft',id).reviewSession.codexThreadId,'00000000-0000-4000-8000-000000000042');

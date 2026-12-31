@@ -10,6 +10,7 @@
     "authorLinuxHosts": [],
     "lmcacheBenchmarkCommand": null,
     "authorWorkspaceRetention": {"maxAgeHours": 48, "maxEntries": 24, "maxMiB": 8192},
+    "codexReviewTimeoutMs": 600000,
     "reviewDay": {
       "days": 14,
       "lineLimit": 100,
