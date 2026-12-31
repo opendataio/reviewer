@@ -1166,6 +1166,7 @@ export const messages = {
   "ui.last-comment": "Last comment",
   "ui.last-review": "Last review",
   "ui.changes-requested-2": "Changes requested",
+  "ui.you-approved": "You approved",
   "ui.pending-review": "Pending review",
   "ui.more-reviewers": "More reviewers",
   "ui.auto-merge-suggested": "Auto-merge suggested",

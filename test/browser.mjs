@@ -314,6 +314,20 @@ lines.on('line',line=>{
   assert.match((await boardRows())[0],/Ready after CI/);
   await until(()=>fetch(base+'/api/state').then(r=>r.json()).then(s=>s.config.preferences.reviewDayGroup==='autoMerge'));
   const gatesId=repo+'#4';
+  const manual={id:gatesId,repo,number:4,title:'Ready after CI',head:'gate-head',githubState:'open',
+    checked:at,intake:{kind:'manual'},triggers:[{kind:'manual',id:'manual-review',head:'gate-head'}]};
+  put('pr',gatesId,{...manual,phase:'ready'});
+  put('draft',gatesId,{id:gatesId,head:manual.head,trigger:'manual-review',state:'draft',approve:true,at});
+  await evaluate("fixtureRefresh()");
+  const readyRow=await until(()=>boardRows().then(rows=>rows.find(row=>row.includes('View draft'))));
+  assert.match(readyRow,/Draft ready/);
+  assert.doesNotMatch(readyRow,/Queued for review|Pending review/);
+  put('pr',gatesId,{...manual,phase:'approved'});
+  put('draft',gatesId,{id:gatesId,head:manual.head,trigger:'manual-review',state:'approved',approve:true,at});
+  await evaluate("fixtureRefresh()");
+  const approvedRow=await until(()=>boardRows().then(rows=>rows.find(row=>row.includes('You approved'))));
+  assert.doesNotMatch(approvedRow,/Queue for review|Pending review|View draft/);
+  del('draft',gatesId);
   put('pr',gatesId,{id:gatesId,repo,number:4,title:'Ready after CI',head:'gate-head',githubState:'open',phase:'quiet',
     checked:new Date().toISOString(),remoteUpdated:new Date().toISOString(),intake:{kind:'manual'},triggers:[{kind:'manual',id:'gate-trigger'}],
     lmcachePolicy:{head:'gate-head',base:'gate-base',design:true,benchmark:true},

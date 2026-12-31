@@ -1841,7 +1841,18 @@ function boardSortHeader(action,sortKey,reverse,ascending=boardSortAscending) {
   };
 }
 
-function boardReviewStatus(row) {
+function boardReviewProgress(row) {
+  const pr=trackedPRs.get(row.id);
+  if (!row.head || pr?.head!==row.head || boardEnded(row) || row.removed) return '';
+  const job=state.activeReviews.find(item=>item.id===row.id);
+  if (job && !pr.sourceIncomplete) return job.stage==='publish'?'publishing':'reviewing';
+  const draft=state.drafts[row.id];
+  if (draft?.head!==row.head || draft.trigger!==pr.triggers?.at(-1)?.id || pr.approvalDismissed) return '';
+  if (pr.phase==='approved' && draft.state==='approved') return 'approved';
+  return pr.phase==='ready' && draft.state==='draft' && !pr.paused?'ready':'';
+}
+
+function boardReviewStatus(row,progress=boardReviewProgress(row)) {
   const followup=!boardEnded(row) && !row.stale && github(row.authorFollowup?.url);
   const tracked=trackedPRs.get(row.id);
   const incomplete=tracked?.sourceIncomplete && tracked.head===row.head && !boardEnded(row);
@@ -1855,9 +1866,10 @@ function boardReviewStatus(row) {
     return `<div class="description"><strong data-no-translate>@${escape(item.login)}</strong> ·
       ${item.lastCommentAt?uiCopy("ui.last-comment"):uiCopy("ui.last-review")} ${url?`<a href="${url}" target="_blank" rel="noreferrer">${at} ↗</a>`:at}</div>`;
   });
-  return `${row.approved?`<span class="chip approved">${uiCopy("ui.approved")}</span>`:''}
+  return `${row.approved || progress==='approved'?`<span class="chip approved">${uiCopy(progress==='approved'?'ui.you-approved':'ui.approved')}</span>`:''}
         ${incomplete?chip(tracked.paused?'paused':running?'reviewing':'sourceIncomplete'):followup?`<a class="chip author" href="${followup}" target="_blank" rel="noreferrer">${uiCopy("ui.commented-waiting-for-author")}</a>`:
-          row.decision==='CHANGES_REQUESTED'?`<span class="chip author">${uiCopy("ui.changes-requested-2")}</span>`:row.approved || gates?'':uiCopy("ui.pending-review")}
+          row.decision==='CHANGES_REQUESTED'?`<span class="chip author">${uiCopy("ui.changes-requested-2")}</span>`:row.approved || gates || progress?'':uiCopy("ui.pending-review")}
+        ${progress && progress!=='approved'?chip(progress):''}
         ${status}
         ${row.draft?'<span class="chip draftPR">Draft PR</span>':''}
         ${recentReviews.slice(0,3).join('')}${recentReviews.length>3?`<details><summary>${uiCopy("ui.more-reviewers")}</summary>${recentReviews.slice(3).join('')}</details>`:''}`;
@@ -1971,7 +1983,8 @@ function reviewDayPage() {
     const tracked=state.pullRequests.find(item=>item.id===row.id && item.head===row.head);
     const scope=row.automaticReviewScope;
     const slackAdmitted=source && tracked?.triggers.some(event=>event.kind==='reviewDaySlack' && event.head===row.head);
-    const queued=tracked && ['queued','checking','ready'].includes(tracked.phase) && state.quotaExempt.includes(row.id);
+    const progress=boardReviewProgress(row);
+    const queued=tracked && ['queued','checking'].includes(tracked.phase) && state.quotaExempt.includes(row.id);
     return `<tr ${searchAttributes(row,boardSearch(row,source?['slack', ...(row.githubSource?['github']:[])]:['github']))}>
       <td><input type="checkbox" data-review-day-select="${escape(row.id)}" aria-label="${escape(label(row))}" ${reviewDaySelection.has(row.id)?'checked':''}></td>
       <td><a class="pr-title" href="${link}" target="_blank" rel="noreferrer" data-no-translate>${escape(row.title)} ↗</a>
@@ -1980,14 +1993,15 @@ function reviewDayPage() {
       <td>${source?`${slackURL?`<a href="${slackURL}" target="_blank" rel="noreferrer" data-no-translate>${sourceLabel} ↗</a>`:sourceLabel}
         ${row.githubSource?' · GitHub':''}${source.name?`<div class="pr-meta">${escape(source.name)}</div>`:''}`:'GitHub'}${requestSourceMarkup(row.id)}</td>
       <td>${row.changedLines ?? '—'}</td>
-      <td>${scope?`${chip('oversize')}${automaticReviewScopeMarkup(scope.changedLines,scope.countedLines,scope.limit)}`:boardReviewStatus(row)}</td>
+      <td>${scope && !progress?`${chip('oversize')}${automaticReviewScopeMarkup(scope.changedLines,scope.countedLines,scope.limit)}`:boardReviewStatus(row,progress)}</td>
       <td>${boardMergeStatus(row)}</td>
       <td>${boardCIStatus(row)}
         ${ciPlanMarkup(row.validation)}
         ${row.canAnalyzeCI && !row.removed?action(row.validation?uiCopy("ui.reanalyze-ci-scope"):uiCopy("ui.analyze-ci-scope"),'review-day-ci-plan',row.id,'ghost'):''}</td>
       <td>${when(row.updated)}</td>
       <td><div class="row-actions">${row.removed || boardEnded(row)?'':`
-        ${scope && !own?action(uiCopy("ui.review-now"),'review-day-queue',row.id,'ghost'):
+        ${progress==='ready'?action(uiCopy('ui.view-draft'),'detail',row.id,'ghost'):
+          progress?'':scope && !own?action(uiCopy("ui.review-now"),'review-day-queue',row.id,'ghost'):
           slackAdmitted?action(uiCopy("ui.slack-priority-no-quota-charge"),'show-quota-free','','ghost'):
           queued?`<span class="chip watching">${uiCopy("ui.queued-for-review")}</span>`:!own && !row.draft && !lmcachePendingPolicy(tracked)?action(uiCopy("ui.queue-for-review-no-quota-charge"),'review-day-queue',row.id,'ghost'):''}
         ${row.merge==='conflicting' && !row.stale?(reminder?`<a href="${reminder}" target="_blank" rel="noreferrer">${uiCopy("ui.view-conflict-reminder")}</a>`:

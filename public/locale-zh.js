@@ -1166,6 +1166,7 @@ export const messages = {
   "ui.last-comment": "上次评论",
   "ui.last-review": "上次审查",
   "ui.changes-requested-2": "还有修改请求",
+  "ui.you-approved": "你已批准",
   "ui.pending-review": "待审查",
   "ui.more-reviewers": "更多审查者",
   "ui.auto-merge-suggested": "建议自动合并",
